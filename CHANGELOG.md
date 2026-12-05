@@ -1,5 +1,20 @@
 # Changelog
 
+## [v1.4.2] - 2026-12-05
+**When Škoda's login service refuses a sign-in (HTTP 403 "Access Denied"), iVDrive no longer tells you your password is wrong, stops asking after the second refusal, and lets a Public API key take over.** Refs #246.
+
+### Fixed
+- **A refused sign-in was reported as "email or password is incorrect".** Škoda's token service answers 403 as plain text and judges nothing about the password. That response is now its own case: the reconnect dialog says the login service refused the sign-in and the password was not rejected, and the vehicle banner points to the official API key instead of asking for a new password.
+- **A refusal was repeated.** After the second refused token exchange within 30 minutes every MyŠkoda login in the app now pauses (30 min, doubling to 6 h on repeats), so one refusing service is not hit again by every vehicle, the trip sync and every Save press. A vehicle waits after the first refusal and stops after the second; a successful login clears the count.
+- **A dead Login session blocked the Public API key.** In "auto" mode a Login session Škoda no longer accepts kept winning over a saved Public API key, so the car stayed silent. Now the key takes over while the Login session is in the failed state; a working Login session still wins.
+- **Choosing "Public API" did not stick while Login was failing.** Settings → Vehicles ran the Login attempt first and stopped at its error, so the API key and the source choice after it were never saved. They are now saved first, and a failed login only adds an error message.
+
+### Notes
+- Rebuild **api**, **collector** and **web**. No migration.
+- This does not make Škoda accept the login again; it cannot, and the cause on Škoda's side is unknown. Cars with an official API key keep reporting; for the rest the Login connection may need a new sign-in once Škoda accepts it.
+- Verification: full backend suite 472 passed, 1 skipped, three runs in a row; the new tests were each confirmed to fail when the behaviour they cover is removed. Not verified: a live Škoda login, the reconnect dialog in a browser.
+- Not part of this release: the trip-history gaps reported in #247.
+
 ## [v1.4.1] - 2026-11-16
 **An install that has not run the v1.4.0 migration yet no longer breaks: the API and collector now create the missing session-version column themselves, as v1.4.0's notes said they would.**
 

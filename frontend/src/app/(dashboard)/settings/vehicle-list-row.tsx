@@ -87,20 +87,32 @@ export function VehicleListRow({
   const saveConnection = async () => {
     setBusy(true);
     try {
-      if (email.trim() && password) {
-        await vehiclesApi.reauthenticateVehicle(v.id, {
-          skoda_username: email.trim(),
-          skoda_password: password,
-          skoda_spin: spin.trim() || undefined,
-        });
-      }
+      // Save what does not need Škoda's login first: a refused login must not stop the API key or the
+      // source choice from being kept (that is how a car stayed on "auto" while Login was refused).
+      const savedOther = Boolean(apiKey.trim()) || source !== (v.telemetry_source || "auto");
       if (apiKey.trim()) await skodaApi.setVehicleApiKey(v.id, apiKey.trim());
       if (source !== (v.telemetry_source || "auto")) await skodaApi.setVehicleSource(v.id, source);
-      setEmail("");
-      setPassword("");
-      setSpin("");
-      setApiKey("");
-      onToast("success", "Saved");
+      let loginError: string | null = null;
+      if (email.trim() && password) {
+        try {
+          await vehiclesApi.reauthenticateVehicle(v.id, {
+            skoda_username: email.trim(),
+            skoda_password: password,
+            skoda_spin: spin.trim() || undefined,
+          });
+        } catch (e) {
+          loginError = e instanceof Error ? e.message : "Login failed";
+        }
+      }
+      if (loginError) {
+        onToast("error", savedOther ? `${loginError} The other changes were saved.` : loginError);
+      } else {
+        setEmail("");
+        setPassword("");
+        setSpin("");
+        setApiKey("");
+        onToast("success", "Saved");
+      }
       onSaved();
     } catch (e) {
       onToast("error", e instanceof Error ? e.message : "Save failed");

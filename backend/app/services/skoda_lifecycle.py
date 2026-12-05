@@ -4,7 +4,9 @@ import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.vehicle import ConnectorSession, ConnectorAuthEvent
-from app.services.login_guard import LoginError, LoginInvalidCredentialsError, LoginThrottledError
+from app.services.login_guard import (
+    LoginError, LoginInvalidCredentialsError, LoginRefusedError, LoginThrottledError,
+)
 from app.services.skoda_auth import SkodaAuthClient
 from app.services.crypto import encrypt_field, decrypt_field
 
@@ -26,6 +28,7 @@ class LoginDeferred(Exception):
 #: Failures that are not a throttle or a wrong password (e.g. Škoda's terms page). The third one
 #: suspends the vehicle until the user acts; network errors never count.
 MAX_LOGIN_STRIKES = 3
+MAX_REFUSALS = 2  # token-exchange refusals (403) before a vehicle stops trying; see login_guard
 
 class SkodaTokenLifecycle:
     def __init__(self, session: AsyncSession):
@@ -163,6 +166,20 @@ class SkodaTokenLifecycle:
             cs.last_auth_error = "Password is invalid"
             await self._record_event(cs, "silent_login_failed", "password invalid")
             raise AuthRequiredError("MyŠkoda email or password is incorrect — update login in Settings.")
+        except LoginRefusedError as e:
+            # Škoda's token service said 403. The password was not judged, so nobody is told it is wrong,
+            # and a refusal is not repeated: the second one stops this vehicle's logins until the user acts.
+            cs.consecutive_auth_failures += 1
+            cs.last_auth_error = str(e)[:255]
+            await self._record_event(cs, "silent_login_refused", str(e)[:200], {"strike": cs.consecutive_auth_failures})
+            if cs.consecutive_auth_failures >= MAX_REFUSALS:
+                cs.status = "auth_failed"
+                cs.needs_user_reauth_reason = (
+                    "MyŠkoda's login service is refusing sign-ins right now (your password was not rejected). "
+                    "Connect this car with an official Škoda API key in Settings → Vehicles, or try Reconnect later."
+                )
+                raise AuthRequiredError(f"MyŠkoda refused the login {cs.consecutive_auth_failures} times")
+            raise LoginDeferred(30 * 60, str(e))
         except LoginError as e:
             cs.consecutive_auth_failures += 1
             cs.last_auth_error = str(e)[:255]
