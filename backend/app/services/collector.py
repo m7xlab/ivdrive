@@ -1575,8 +1575,9 @@ class DataCollector:
                 user_vehicle_id=vid,
                 captured_at=now,
                 is_online=snap.is_online,
-                in_motion=bool(snap.is_moving),
-                ignition_on=bool(snap.is_moving),
+                # Škoda omits blocks it has no data for: that is unknown (NULL), not parked.
+                in_motion=snap.is_moving,
+                ignition_on=snap.is_moving,
             ))
             self._last_connection_state[vid] = snap.is_online
 

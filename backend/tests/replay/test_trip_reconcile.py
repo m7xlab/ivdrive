@@ -99,3 +99,18 @@ async def test_phantom_trip_detection_spares_trips_with_odometer_evidence(replay
     async with replay_sessionmaker() as s:
         found = await find_phantom_trips(s, vehicle_id)
     assert [x.start_date for x in found] == [t("08:00")]
+
+
+@pytest.mark.asyncio
+async def test_partial_overlap_does_not_hide_the_uncovered_rest(replay_sessionmaker, vehicle_id):
+    """#247: a trip covering 100-118 of a 100-125 increase leaves 7 km that nothing accounts for."""
+    from app.models.telemetry import OdometerReading, Trip
+    async with replay_sessionmaker() as s:
+        for hh, odo in (("07:00", 100), ("07:30", 100), ("08:00", 125), ("08:30", 125)):
+            s.add(OdometerReading(user_vehicle_id=vehicle_id, captured_at=t(hh), mileage_in_km=odo))
+        s.add(Trip(user_vehicle_id=vehicle_id, start_date=t("07:40"), end_date=t("07:55"),
+                   start_odometer=100, end_odometer=118, distance_km=18))
+        await s.commit()
+    async with replay_sessionmaker() as s:
+        gaps = await find_uncovered_gaps(s, vehicle_id)
+    assert [(g.start_odometer, g.end_odometer) for g in gaps] == [(118, 125)]

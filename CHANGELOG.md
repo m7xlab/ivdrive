@@ -1,5 +1,20 @@
 # Changelog
 
+## [v1.4.3] - 2026-12-05
+**Cars that were already stopped by a refused Škoda sign-in now show the true reason, and the trip tools stop hiding or inventing numbers: unknown energy is shown as unknown, missing motion data is stored as unknown, and a partly covered odometer jump is no longer treated as fully explained.** Refs #246, #247.
+
+### Fixed
+- **A car already stopped for a "wrong password" kept that banner.** The collector skips stopped cars, so the v1.4.2 wording never reached them. A refused manual reconnect now rewrites the banner of a stopped car to the real reason (Škoda refused the sign-in, the password was not rejected). Cars that are working are not touched.
+- **An API key could be sent twice.** After a refused login the key was already saved but stayed in the form, so the next Save sent it again. The field is now cleared once the key is stored.
+- **Unknown trip energy was shown as 0 kWh/100 km.** A short trip whose state of charge did not move between two coarse readings reported exactly zero. A trip that covered distance cannot use zero energy, so the trip list now shows it as unknown. The daily summary says how many of the kilometres its efficiency figure is based on when some trips have no energy value.
+- **Missing motion data was stored as "parked".** When Škoda's official API leaves out its parking block, the collector now stores the motion flag as unknown instead of false. Trip detection treats unknown the same as before, so trips are opened and closed exactly as in v1.4.2.
+- **The trip-gap report hid partly covered jumps.** A trip that overlapped only a corner of an odometer increase made the whole increase look explained. The report (`backfill_trips`) now subtracts what trips cover and lists the rest. It is still a report: nothing is created unless an operator runs it with `--create-reconstructed`.
+
+### Notes
+- Rebuild **api**, **collector** and **web**. No migration.
+- Not in this release: trips are still not created automatically for odometer movement that no poll saw, trip start values are still taken from the first poll that saw the car moving, and state-of-charge history is still compacted into duration rows. These need a design of their own (issue #247) and are planned for a later release.
+- Verification: full backend suite 494 passed, 1 skipped, three runs in a row; each fix was confirmed to fail its test when removed. Not verified: the dashboard text in a browser, and production data.
+
 ## [v1.4.2] - 2026-12-05
 **When Škoda's login service refuses a sign-in (HTTP 403 "Access Denied"), iVDrive no longer tells you your password is wrong, stops asking after the second refusal, and lets a Public API key take over.** Refs #246.
 
