@@ -7,6 +7,9 @@ Rules, enforced in one place (SkodaAuthClient.login), for the collector, trip sy
   * Škoda says "throttled": freeze **all** logins for 30 min, doubling on each repeat up to 6 h.
     Polling with a valid token needs no login and goes on.
   * Wrong password: counts one strike; 5 strikes in 30 min (any users) freeze all logins the same way.
+  * Škoda's token exchange answers 403 "Access Denied" (the login service refuses us, it is not a password
+    problem): the second refusal in 30 min freezes all logins the same way, so a refusing service is never
+    hammered by every vehicle and every Save press.
   * Logins leave at most one per ``MIN_GAP_S`` seconds, so a restart cannot send a burst.
   * A person pressing Save/Retry gets one attempt per minute per vehicle.
 State lives in Valkey (the API and the collector are separate containers); if Valkey is down it is
@@ -27,11 +30,13 @@ MAX_FREEZE_S = 6 * 3600
 LEVEL_TTL_S = 12 * 3600           # repeats within this window lengthen the freeze
 STRIKE_WINDOW_S = 30 * 60
 STRIKES_TO_FREEZE = 5             # wrong-password strikes, across all users
+REFUSALS_TO_FREEZE = 2            # token-exchange refusals (403), across all users
 MIN_GAP_S = 10.0
 MAX_WAIT_FOR_SLOT_S = 30.0
 MANUAL_GAP_S = 60
 
-_K_FREEZE, _K_LEVEL, _K_STRIKES, _K_SLOT = (f"skoda:login:{n}" for n in ("freeze_until", "level", "strikes", "slot"))
+_K_FREEZE, _K_LEVEL, _K_STRIKES, _K_SLOT, _K_REFUSED = (
+    f"skoda:login:{n}" for n in ("freeze_until", "level", "strikes", "slot", "refused"))
 
 
 class LoginError(RuntimeError):
@@ -50,6 +55,11 @@ class LoginThrottledError(LoginError):
 
 class LoginInvalidCredentialsError(LoginError):
     """Škoda rejected the email or password."""
+
+
+class LoginRefusedError(LoginError):
+    """Škoda's login service refused the token exchange (HTTP 403 "Access Denied"). The password was not
+    judged: nothing here says it is wrong, so callers must not tell the user it is."""
 
 
 # ── storage: Valkey, or this process when Valkey is unreachable ────────────────────────────
@@ -154,8 +164,20 @@ async def record_invalid_credentials() -> None:
         await _set(_K_STRIKES, json.dumps(stamps), ex=STRIKE_WINDOW_S)
 
 
+async def record_refused() -> None:
+    """The token exchange was refused. The second refusal in STRIKE_WINDOW_S freezes every login."""
+    raw = await _get(_K_REFUSED)
+    stamps = [t for t in (json.loads(raw) if raw else []) if t > _now() - STRIKE_WINDOW_S] + [_now()]
+    if len(stamps) >= REFUSALS_TO_FREEZE:
+        await _del(_K_REFUSED)
+        await _freeze(f"{len(stamps)} refused token exchanges in {STRIKE_WINDOW_S // 60} min")
+    else:
+        await _set(_K_REFUSED, json.dumps(stamps), ex=STRIKE_WINDOW_S)
+
+
 async def record_success() -> None:
     await _del(_K_STRIKES)
+    await _del(_K_REFUSED)
     await _del(_K_LEVEL)
 
 

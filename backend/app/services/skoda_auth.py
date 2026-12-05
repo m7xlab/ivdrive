@@ -135,6 +135,9 @@ class SkodaAuthClient:
         except guard.LoginInvalidCredentialsError:
             await guard.record_invalid_credentials()
             raise
+        except guard.LoginRefusedError:
+            await guard.record_refused()
+            raise
         await guard.record_success()
         return tokens
 
@@ -273,6 +276,9 @@ class SkodaAuthClient:
         logger.info("Obtained authorization code, exchanging for tokens")
 
         # Step 4: exchange code for tokens
+        return await self._exchange_code(code, verifier)
+
+    async def _exchange_code(self, code: str, verifier: str) -> dict:
         exchange_url = (
             f"{settings.skoda_base_url}/api/v1/authentication/"
             "exchange-authorization-code?tokenType=CONNECT"
@@ -285,6 +291,10 @@ class SkodaAuthClient:
                 "redirectUri": settings.skoda_auth_redirect_uri,
             },
         )
+        if exchange_resp.status_code == 403:
+            # "Access Denied" (text/plain) from Škoda's token service, not a verdict on the password.
+            from app.services import login_guard as guard
+            raise guard.LoginRefusedError("Škoda's login service refused the sign-in (HTTP 403 Access Denied)")
         exchange_resp.raise_for_status()
         return exchange_resp.json()
 

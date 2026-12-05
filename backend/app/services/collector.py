@@ -59,6 +59,15 @@ def _extract_render_url(data: dict, preferred_view: str) -> str | None:
 MANUAL_REFRESH_QUEUE = "ivdrive:manual_refresh"
 
 
+
+def use_login_source(pref: str, has_login: bool, login_status: str | None, has_public_key: bool) -> bool:
+    """MyŠkoda Login wins in "auto" when connected, unless Škoda has stopped accepting that session and a
+    Public API key exists: a dead Login session must not shadow a working key."""
+    if pref == "login":
+        return True
+    return pref == "auto" and has_login and not (login_status == "auth_failed" and has_public_key)
+
+
 class DataCollector:
     def __init__(self) -> None:
         self._scheduler = AsyncIOScheduler()
@@ -620,7 +629,9 @@ class DataCollector:
                 has_public = bool(
                     vehicle.user and getattr(vehicle.user, "skoda_public_api_key_encrypted", None)
                 )
-            use_login = pref == "login" or (pref == "auto" and has_login)
+            use_login = use_login_source(
+                pref, has_login, vehicle.connector_session.status if has_login else None, has_public
+            )
 
             if not use_login:
                 public_done = await self._try_collect_public(session, vehicle, force=force)

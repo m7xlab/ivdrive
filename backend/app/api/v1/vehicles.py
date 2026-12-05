@@ -66,7 +66,7 @@ from app.services.crypto import decrypt_field, encrypt_field, hash_field
 from app.services.events import publish_vehicle_deleted, publish_vehicle_linked, publish_vehicle_refresh, publish_vehicle_updated
 from app.services.external_apis import reverse_geocode_address
 from app.services import login_guard
-from app.services.login_guard import LoginInvalidCredentialsError, LoginThrottledError
+from app.services.login_guard import LoginInvalidCredentialsError, LoginRefusedError, LoginThrottledError
 from app.services.skoda_auth import SkodaAuthClient
 
 logger = logging.getLogger(__name__)
@@ -539,9 +539,13 @@ async def reauthenticate_vehicle(
         logger.warning("Re-auth failed for vehicle %s", vehicle.id, exc_info=True)
         # Credentials are saved even if login fails this second — user can retry.
         await db.commit()
-        detail = ("MyŠkoda rejected this email or password."
-                  if isinstance(e, LoginInvalidCredentialsError)
-                  else "Could not log in to MyŠkoda right now. Try again in a few minutes.")
+        if isinstance(e, LoginInvalidCredentialsError):
+            detail = "MyŠkoda rejected this email or password."
+        elif isinstance(e, LoginRefusedError):
+            detail = ("MyŠkoda's login service refused the sign-in (HTTP 403). Your password was not rejected. "
+                      "Try again later, or connect this car with an official Škoda API key instead.")
+        else:
+            detail = "Could not log in to MyŠkoda right now. Try again in a few minutes."
         raise HTTPException(status_code=400, detail=detail)
     finally:
         await auth.close()
