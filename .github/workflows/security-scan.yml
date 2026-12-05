@@ -73,7 +73,9 @@ jobs:
           cache-dir: .trivy-cache
 
       - name: Upload Trivy image SARIF
-        if: always()
+        # The merge queue's temporary branch is deleted once the PR merges, so the upload would fail with
+        # "ref not found". The same results were already uploaded for the pull request.
+        if: always() && github.event_name != 'merge_group'
         uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: 'trivy-image.sarif'
@@ -131,7 +133,9 @@ jobs:
           exit-code: '1'
 
       - name: Upload Trivy fs SARIF
-        if: always()
+        # The merge queue's temporary branch is deleted once the PR merges, so the upload would fail with
+        # "ref not found". The same results were already uploaded for the pull request.
+        if: always() && github.event_name != 'merge_group'
         uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: 'trivy-fs.sarif'
