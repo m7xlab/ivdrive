@@ -57,6 +57,12 @@ class LoginInvalidCredentialsError(LoginError):
     """Škoda rejected the email or password."""
 
 
+REFUSED_LOGIN_REASON = (
+    "MyŠkoda's login service is refusing sign-ins right now (your password was not rejected). "
+    "Connect this car with an official Škoda API key in Settings → Vehicles, or try Reconnect later."
+)
+
+
 class LoginRefusedError(LoginError):
     """Škoda's login service refused the token exchange (HTTP 403 "Access Denied"). The password was not
     judged: nothing here says it is wrong, so callers must not tell the user it is."""

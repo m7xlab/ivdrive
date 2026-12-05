@@ -110,13 +110,31 @@ async def reconcile_zero_distance_trips(
     return fixes
 
 
+def uncovered_parts(a: float, b: float, ranges: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """The parts of the odometer interval (a, b) that no trip's (lo, hi) range accounts for. A trip that
+    only overlaps a corner of the interval leaves the rest uncovered; it does not hide the whole increment."""
+    parts: list[tuple[float, float]] = []
+    cursor = a
+    for lo, hi in sorted(ranges):
+        if hi <= cursor or lo >= b:
+            continue
+        if lo > cursor:
+            parts.append((cursor, lo))
+        cursor = max(cursor, hi)
+        if cursor >= b:
+            break
+    if cursor < b:
+        parts.append((cursor, b))
+    return parts
+
+
 async def find_uncovered_gaps(
     session: AsyncSession,
     vehicle_id: UUID,
     *,
     since: datetime | None = None,
 ) -> list[Gap]:
-    """Odometer increases between consecutive readings that no trip's odometer range covers."""
+    """Odometer increases between consecutive readings, minus the parts that a trip's odometer range covers."""
     rq = select(OdometerReading.captured_at, OdometerReading.mileage_in_km).where(
         OdometerReading.user_vehicle_id == vehicle_id
     ).order_by(OdometerReading.captured_at)
@@ -136,15 +154,11 @@ async def find_uncovered_gaps(
             DeletedTrip.start_odometer.is_not(None), DeletedTrip.end_odometer.is_not(None)))).all()]
     ranges.sort()
 
-    def covered(a: float, b: float) -> bool:
-        # any trip whose odometer span overlaps (a, b)
-        return any(lo < b and hi > a for lo, hi in ranges)
-
     gaps: list[Gap] = []
     for (t0, o0), (t1, o1) in zip(readings, readings[1:]):
-        o0, o1 = float(o0), float(o1)
-        if o1 - o0 >= MIN_GAP_KM and not covered(o0, o1):
-            gaps.append(Gap(t0, t1, o0, o1))
+        for lo, hi in uncovered_parts(float(o0), float(o1), ranges):
+            if hi - lo >= MIN_GAP_KM:
+                gaps.append(Gap(t0, t1, lo, hi))
     return gaps
 
 

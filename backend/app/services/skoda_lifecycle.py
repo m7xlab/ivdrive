@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.vehicle import ConnectorSession, ConnectorAuthEvent
 from app.services.login_guard import (
-    LoginError, LoginInvalidCredentialsError, LoginRefusedError, LoginThrottledError,
+    LoginError, LoginInvalidCredentialsError, LoginRefusedError, LoginThrottledError, REFUSED_LOGIN_REASON,
 )
 from app.services.skoda_auth import SkodaAuthClient
 from app.services.crypto import encrypt_field, decrypt_field
@@ -29,6 +29,16 @@ class LoginDeferred(Exception):
 #: suspends the vehicle until the user acts; network errors never count.
 MAX_LOGIN_STRIKES = 3
 MAX_REFUSALS = 2  # token-exchange refusals (403) before a vehicle stops trying; see login_guard
+
+def apply_refusal_to_stopped_session(cs) -> bool:
+    """A car already stopped for a wrong password keeps that banner forever (the collector skips it), so a
+    refused manual reconnect rewrites the banner to the true reason. Working sessions are left alone."""
+    if cs is None or cs.status != "auth_failed":
+        return False
+    cs.needs_user_reauth_reason = REFUSED_LOGIN_REASON
+    cs.last_auth_error = "Škoda's login service refused the sign-in (HTTP 403)"
+    return True
+
 
 class SkodaTokenLifecycle:
     def __init__(self, session: AsyncSession):
@@ -174,10 +184,7 @@ class SkodaTokenLifecycle:
             await self._record_event(cs, "silent_login_refused", str(e)[:200], {"strike": cs.consecutive_auth_failures})
             if cs.consecutive_auth_failures >= MAX_REFUSALS:
                 cs.status = "auth_failed"
-                cs.needs_user_reauth_reason = (
-                    "MyŠkoda's login service is refusing sign-ins right now (your password was not rejected). "
-                    "Connect this car with an official Škoda API key in Settings → Vehicles, or try Reconnect later."
-                )
+                cs.needs_user_reauth_reason = REFUSED_LOGIN_REASON
                 raise AuthRequiredError(f"MyŠkoda refused the login {cs.consecutive_auth_failures} times")
             raise LoginDeferred(30 * 60, str(e))
         except LoginError as e:

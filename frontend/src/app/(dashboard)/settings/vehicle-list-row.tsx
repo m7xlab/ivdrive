@@ -104,13 +104,13 @@ export function VehicleListRow({
           loginError = e instanceof Error ? e.message : "Login failed";
         }
       }
+      if (apiKey.trim()) setApiKey("");   // already stored above; a retry must not send it again
       if (loginError) {
         onToast("error", savedOther ? `${loginError} The other changes were saved.` : loginError);
       } else {
         setEmail("");
         setPassword("");
         setSpin("");
-        setApiKey("");
         onToast("success", "Saved");
       }
       onSaved();

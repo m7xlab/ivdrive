@@ -414,7 +414,8 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
       totalTime: displayTrips.reduce((acc, trip) => acc + (trip.duration_minutes || 0), 0),
 
-      avgEfficiency: calculatedEff
+      avgEfficiency: calculatedEff,
+      efficiencyKm: totalDist,
 
     };
 
@@ -597,6 +598,9 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
               <p className="text-2xl font-bold text-iv-cyan">{summary.avgEfficiency > 0 ? kwhPer100ToDisplay(summary.avgEfficiency).toFixed(2) : '—'}</p>
 
               {summary.avgEfficiency > 0 && <p className="text-[10px] text-iv-muted mt-1">{consumptionLabel}</p>}
+              {summary.avgEfficiency > 0 && summary.efficiencyKm < summary.totalDistance - 0.05 && (
+                <p className="text-[10px] text-iv-muted mt-1">based on {formatDistance(summary.efficiencyKm, 1)} of {formatDistance(summary.totalDistance, 1)} (energy unknown for the rest)</p>
+              )}
 
             </div>
 

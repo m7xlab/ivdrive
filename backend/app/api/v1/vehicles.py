@@ -66,10 +66,19 @@ from app.services.crypto import decrypt_field, encrypt_field, hash_field
 from app.services.events import publish_vehicle_deleted, publish_vehicle_linked, publish_vehicle_refresh, publish_vehicle_updated
 from app.services.external_apis import reverse_geocode_address
 from app.services import login_guard
-from app.services.login_guard import LoginInvalidCredentialsError, LoginRefusedError, LoginThrottledError
+from app.services.login_guard import (
+    LoginInvalidCredentialsError, LoginRefusedError, LoginThrottledError,
+)
+from app.services.skoda_lifecycle import apply_refusal_to_stopped_session
 from app.services.skoda_auth import SkodaAuthClient
 
 logger = logging.getLogger(__name__)
+
+
+def _known_energy(value: float | None) -> float | None:
+    """A trip that covered distance cannot have used exactly zero energy: a 0 here is a missing value
+    (state of charge did not change between two coarse readings), so it is reported as unknown."""
+    return value if value is not None and value > 0 else None
 
 
 def _login_limited(e: "LoginThrottledError") -> HTTPException:
@@ -537,15 +546,20 @@ async def reauthenticate_vehicle(
         raise _login_limited(e)
     except Exception as e:
         logger.warning("Re-auth failed for vehicle %s", vehicle.id, exc_info=True)
-        # Credentials are saved even if login fails this second — user can retry.
-        await db.commit()
         if isinstance(e, LoginInvalidCredentialsError):
             detail = "MyŠkoda rejected this email or password."
         elif isinstance(e, LoginRefusedError):
             detail = ("MyŠkoda's login service refused the sign-in (HTTP 403). Your password was not rejected. "
                       "Try again later, or connect this car with an official Škoda API key instead.")
+            # A car already stopped for a wrong password keeps that banner otherwise: the collector skips it.
+            stopped = (await db.execute(
+                select(ConnectorSession).where(ConnectorSession.user_vehicle_id == vehicle.id)
+            )).scalar_one_or_none()
+            apply_refusal_to_stopped_session(stopped)
         else:
             detail = "Could not log in to MyŠkoda right now. Try again in a few minutes."
+        # Credentials are saved even if login fails this second — user can retry.
+        await db.commit()
         raise HTTPException(status_code=400, detail=detail)
     finally:
         await auth.close()
@@ -1130,7 +1144,7 @@ async def get_trips_analytics(
             duration_minutes=row.duration_minutes,
             average_speed_kmh=row.average_speed_kmh,
             kwh_used=row.kwh_used,
-            efficiency_kwh_100km=row.efficiency_kwh_100km,
+            efficiency_kwh_100km=_known_energy(row.efficiency_kwh_100km),
         )
         for row in rows
     ]
