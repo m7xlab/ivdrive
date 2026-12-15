@@ -212,6 +212,23 @@ export const statisticsApi = {
     return res.json();
   },
 
+  /** Pin the charging place of a session by hand (null = Unknown). Matching never overwrites it. */
+  async setChargingSessionPlace(id: string, sessionId: string | number, geofenceId: string | null) {
+    const res = await apiFetch(`/api/v1/vehicles/${id}/charging/sessions/${sessionId}/place`, {
+      method: "PUT",
+      body: JSON.stringify({ geofence_id: geofenceId }),
+    });
+    return res.json();
+  },
+
+  /** Drop the manual place choice and let matching pick the place again. */
+  async resetChargingSessionPlace(id: string, sessionId: string | number) {
+    const res = await apiFetch(`/api/v1/vehicles/${id}/charging/sessions/${sessionId}/place`, {
+      method: "DELETE",
+    });
+    return res.json();
+  },
+
   async getTimeBudget(id: string, fromDate?: string, toDate?: string): Promise<TimeBudget> {
     const params = new URLSearchParams();
     if (fromDate) params.set("from_date", fromDate);

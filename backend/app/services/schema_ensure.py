@@ -37,6 +37,15 @@ _STATEMENTS = (
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1",
     # v1.3.15 (migration e7f9a1b3c5d7): a method with no result is stored as NULL, not 0 %
     "ALTER TABLE battery_health_analytics ALTER COLUMN soh_pct DROP NOT NULL",
+    # #188 phase 1 (migration b7c1d9e3f5a2): charging places and per-place tariffs. The API reads
+    # these on every geofence / charging-session query and the collector writes geofence_id when a
+    # session closes, so both must exist before either process serves its first request.
+    "ALTER TABLE geofences ADD COLUMN IF NOT EXISTS tariff_eur_per_kwh NUMERIC(8,4)",
+    "ALTER TABLE geofences ADD COLUMN IF NOT EXISTS charging_loss_pct NUMERIC(5,2)",
+    "ALTER TABLE geofences ADD COLUMN IF NOT EXISTS is_charging_place BOOLEAN NOT NULL DEFAULT FALSE",
+    "ALTER TABLE charging_sessions ADD COLUMN IF NOT EXISTS geofence_id UUID REFERENCES geofences(id) ON DELETE SET NULL",
+    "ALTER TABLE charging_sessions ADD COLUMN IF NOT EXISTS place_manual BOOLEAN NOT NULL DEFAULT FALSE",
+    "CREATE INDEX IF NOT EXISTS ix_charging_sessions_geofence_id ON charging_sessions (geofence_id)",
 )
 
 # Tables that only ever existed as migration DDL (no ORM model). The documented fresh install is
@@ -222,7 +231,13 @@ _PRESENT = text("""
           'geocoded_locations', 'ai_embeddings', 'ai_embeddings_queue', 'ai_missed_intents', 'battery_soh_estimates',
           'battery_soh_alerts', 'battery_tier_configs', 'battery_user_overrides', 'battery_soh_usage_log')) AS mtbl,
       (SELECT count(*) FROM pg_indexes
-        WHERE schemaname = current_schema() AND indexname = 'idx_queue_pending_dedup') AS dedup_idx
+        WHERE schemaname = current_schema() AND indexname = 'idx_queue_pending_dedup') AS dedup_idx,
+      (SELECT count(*) FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'geofences'
+          AND column_name IN ('tariff_eur_per_kwh', 'charging_loss_pct', 'is_charging_place')) AS gcol,
+      (SELECT count(*) FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'charging_sessions'
+          AND column_name IN ('geofence_id', 'place_manual')) AS cscol
 """)
 
 
@@ -253,7 +268,8 @@ async def ensure_trip_edit_schema(engine: AsyncEngine, attempts: int = 3) -> boo
         try:
             async with engine.connect() as conn:
                 row = (await conn.execute(_PRESENT)).one()
-            core_ok = row.cols == 3 and row.tbl == 1 and row.ucol == 2 and row.soh_nullable == 1
+            core_ok = (row.cols == 3 and row.tbl == 1 and row.ucol == 2 and row.soh_nullable == 1
+                       and row.gcol == 3 and row.cscol == 2)   # charging places (#188)
             tables_ok = row.mtbl == len(MIGRATION_ONLY_TABLE_NAMES) and row.dedup_idx == 1
             if core_ok and tables_ok:
                 return True

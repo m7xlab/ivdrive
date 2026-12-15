@@ -15,6 +15,7 @@ from app.models.telemetry import (
     ChargingSession,
 )
 from app.models.vehicle import UserVehicle
+from app.services.charging_places import assign_place_on_close
 from app.services.external_apis import fetch_nordpool_price
 
 from app.services.external_apis import reverse_geocode_country
@@ -482,6 +483,8 @@ async def process_completed_trips_and_charges(
                             np_price = await fetch_nordpool_price()
                             ch.base_cost_eur = added_kwh * np_price
 
+                # #188: recognise the charging place (user geofence) now that the session is closed.
+                await assign_place_on_close(session, ch, getattr(veh, "user_id", None) if veh else None)
                 logger.info("Ended ChargingSession for %s (Cost: %s EUR)", user_vehicle_id, ch.base_cost_eur)
 
             # Odometer evidence only counts when energy is not flowing: the odometer can lag and

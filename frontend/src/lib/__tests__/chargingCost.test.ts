@@ -1,0 +1,31 @@
+import { describe, it, expect } from "vitest";
+import { placeLabel, sessionCostDisplay } from "../chargingCost";
+
+describe("sessionCostDisplay (#188)", () => {
+  it("shows the plan allocation first", () => {
+    expect(sessionCostDisplay({ plan_cost_eur: 3.2, cost_label: "On plan", actual_cost_eur: 9, estimated_cost_eur: 8 }))
+      .toEqual({ amountEur: 3.2, label: "On plan" });
+  });
+
+  it("a receipt beats the place tariff", () => {
+    expect(sessionCostDisplay({ actual_cost_eur: 5.5, estimated_cost_eur: 8.13, cost_basis: "receipt", place_name: "Home" }))
+      .toEqual({ amountEur: 5.5, label: "Paid" });
+  });
+
+  it("uses the place tariff when nothing was paid", () => {
+    expect(sessionCostDisplay({ actual_cost_eur: null, estimated_cost_eur: 8.13, cost_basis: "place_tariff", place_name: "Home", base_cost_eur: 9.9 }))
+      .toEqual({ amountEur: 8.13, label: "Home tariff" });
+  });
+
+  it("an unknown place never shows a tariff, only the base estimate", () => {
+    expect(sessionCostDisplay({ actual_cost_eur: null, estimated_cost_eur: null, cost_basis: "none", place_name: null, base_cost_eur: 9.9 }))
+      .toEqual({ amountEur: 9.9, label: "Est. Base" });
+    expect(sessionCostDisplay({ actual_cost_eur: null, cost_basis: "none" })).toEqual({ amountEur: null, label: "" });
+  });
+
+  it("labels the place and a manual choice", () => {
+    expect(placeLabel("Home", false)).toBe("Home");
+    expect(placeLabel("Home", true)).toBe("Home (set by you)");
+    expect(placeLabel(null, false)).toBe("Unknown place");
+  });
+});

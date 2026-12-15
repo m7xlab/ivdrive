@@ -33,8 +33,20 @@ class ChargingSessionItem(BaseModel):
     latitude: float | None = None
     longitude: float | None = None
     charging_plan_id: uuid.UUID | None = None
+    # Charging place (#188): matched user geofence, or None = Unknown.
+    geofence_id: uuid.UUID | None = None
+    place_name: str | None = None
+    place_manual: bool = False
+    # receipt (actual_cost_eur) | place_tariff (billing kWh x place tariff) | none
+    cost_basis: str = "none"
+    estimated_cost_eur: float | None = None
 
     model_config = {"from_attributes": True}
+
+
+class ChargingSessionPlaceSet(BaseModel):
+    """Set the place of a charging session by hand. geofence_id None = Unknown, kept that way by matching."""
+    geofence_id: uuid.UUID | None = None
 
 
 class ChargingSessionCreate(BaseModel):

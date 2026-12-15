@@ -99,9 +99,16 @@ class ChargingSession(Base):
     charging_plan_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("user_charging_plans.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    # Charging place (#188): the user's geofence this charge happened at, NULL = unknown.
+    # place_manual: the user picked (or cleared) the place by hand; matching never overwrites it.
+    geofence_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("geofences.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    place_manual: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
 
     user_vehicle: Mapped["UserVehicle"] = relationship(back_populates="charging_sessions")  # noqa: F821
     charging_plan: Mapped["UserChargingPlan | None"] = relationship()  # noqa: F821
+    geofence: Mapped["Geofence | None"] = relationship()  # noqa: F821
 
 
 class ChargingState(Base):

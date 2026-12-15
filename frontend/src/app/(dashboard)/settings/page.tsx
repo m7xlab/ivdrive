@@ -154,6 +154,12 @@ interface Geofence {
 
   address: string | null;
 
+  is_charging_place?: boolean;
+
+  tariff_eur_per_kwh?: number | null;
+
+  charging_loss_pct?: number | null;
+
   created_at: string;
 
 }
@@ -455,6 +461,12 @@ export default function SettingsPage() {
   const [gfRadius, setGfRadius] = useState("100");
 
   const [gfAddress, setGfAddress] = useState("");
+
+  // Charging place (#188): tariff and loss price the charges matched to this geofence.
+  const [gfIsChargingPlace, setGfIsChargingPlace] = useState(false);
+  const [gfTariff, setGfTariff] = useState("");
+  const [gfLoss, setGfLoss] = useState("");
+  const [gfEditingId, setGfEditingId] = useState<string | null>(null);
 
   const [gfSaving, setGfSaving] = useState(false);
 
@@ -794,21 +806,46 @@ export default function SettingsPage() {
 
 
 
+  const resetGeofenceForm = () => {
+    setGfName(""); setGfLat(""); setGfLon(""); setGfRadius("100"); setGfAddress("");
+    setGfIsChargingPlace(false); setGfTariff(""); setGfLoss(""); setGfEditingId(null); setShowAddForm(false);
+  };
+
+  const handleEditGeofence = (gf: Geofence) => {
+    setGfEditingId(gf.id); setGfName(gf.name); setGfLat(String(gf.latitude)); setGfLon(String(gf.longitude));
+    setGfRadius(String(gf.radius_meters)); setGfAddress(gf.address || "");
+    setGfIsChargingPlace(!!gf.is_charging_place);
+    setGfTariff(gf.tariff_eur_per_kwh != null ? String(gf.tariff_eur_per_kwh) : "");
+    setGfLoss(gf.charging_loss_pct != null ? String(gf.charging_loss_pct) : "");
+    setShowAddForm(true);
+  };
+
   const handleAddGeofence = async () => {
 
     if (!gfName || !gfLat || !gfLon || !gfRadius) { showToast("error", "Name, latitude, longitude, and radius are required"); return; }
+
+    const tariff = gfIsChargingPlace && gfTariff !== "" ? parseFloat(gfTariff) : null;
+    const loss = gfIsChargingPlace && gfLoss !== "" ? parseFloat(gfLoss) : null;
+    if (tariff != null && (!Number.isFinite(tariff) || tariff < 0)) { showToast("error", "Tariff must be a non-negative number"); return; }
+    if (loss != null && (!Number.isFinite(loss) || loss < 0 || loss > 100)) { showToast("error", "Charging loss must be between 0 and 100 %"); return; }
 
     setGfSaving(true);
 
     try {
 
-      await api.createGeofence({ name: gfName, latitude: parseFloat(gfLat), longitude: parseFloat(gfLon), radius_meters: parseInt(gfRadius, 10), address: gfAddress || undefined });
+      const body = {
+        name: gfName, latitude: parseFloat(gfLat), longitude: parseFloat(gfLon), radius_meters: parseInt(gfRadius, 10),
+        address: gfAddress || undefined, is_charging_place: gfIsChargingPlace, tariff_eur_per_kwh: tariff, charging_loss_pct: loss,
+      };
+      if (gfEditingId) await api.updateGeofence(gfEditingId, { ...body, address: gfAddress || null });
+      else await api.createGeofence(body);
 
-      setGfName(""); setGfLat(""); setGfLon(""); setGfRadius("100"); setGfAddress(""); setShowAddForm(false);
+      const wasEditing = !!gfEditingId;
+      resetGeofenceForm();
 
-      await loadGeofences(); showToast("success", "Geofence created");
+      await loadGeofences(); showToast("success", wasEditing ? "Geofence updated" : "Geofence created");
 
-    } catch (err) { showToast("error", err instanceof Error ? err.message : "Failed to create geofence"); }
+    } catch (err) { showToast("error", err instanceof Error ? err.message : "Failed to save geofence"); }
 
     finally { setGfSaving(false); }
 
@@ -1949,7 +1986,20 @@ export default function SettingsPage() {
 
                     </p>
 
+                    {gf.is_charging_place && (
+                      <p className="text-xs text-iv-green truncate">
+                        Charging place
+                        {gf.tariff_eur_per_kwh != null ? ` · ${formatMoneyFromEur(gf.tariff_eur_per_kwh, 4)}/kWh` : " · no tariff"}
+                        {gf.charging_loss_pct != null && gf.charging_loss_pct > 0 ? ` · ${gf.charging_loss_pct}% loss` : ""}
+                      </p>
+                    )}
+
                   </div>
+
+                  <button type="button" onClick={() => handleEditGeofence(gf)} aria-label={`Edit ${gf.name}`}
+                    className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg text-iv-muted hover:text-iv-cyan hover:bg-iv-cyan/10 transition-colors">
+                    <PlugZap size={14} />
+                  </button>
 
                   <button type="button" onClick={() => handleDeleteGeofence(gf.id)} disabled={gfDeleting === gf.id}
 
@@ -2021,13 +2071,35 @@ export default function SettingsPage() {
 
               </div>
 
+              <label htmlFor="gf-charging-place" className="flex items-center gap-2 text-sm text-iv-text">
+                <input id="gf-charging-place" type="checkbox" checked={gfIsChargingPlace} onChange={(e) => setGfIsChargingPlace(e.target.checked)} className="h-4 w-4 rounded border-iv-border accent-iv-green" />
+                Charging place
+                <span className="text-xs text-iv-muted">charges that end inside this geofence are matched to it</span>
+              </label>
+
+              {gfIsChargingPlace && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="gf-tariff" className="block text-xs font-medium text-iv-muted mb-1">Tariff (EUR per billed kWh, optional)</label>
+                    <input id="gf-tariff" type="number" step="0.0001" min="0" value={gfTariff} onChange={(e) => setGfTariff(e.target.value)} placeholder="0.2500" className={inputClasses} />
+                  </div>
+                  <div>
+                    <label htmlFor="gf-loss" className="block text-xs font-medium text-iv-muted mb-1">Charging loss (%, optional)</label>
+                    <input id="gf-loss" type="number" step="0.1" min="0" max="100" value={gfLoss} onChange={(e) => setGfLoss(e.target.value)} placeholder="10" className={inputClasses} />
+                  </div>
+                  <p className="col-span-2 text-xs text-iv-muted">
+                    Billed kWh = battery kWh × (1 + loss / 100); cost = billed kWh × tariff. A paid amount entered on a charge always wins. Charges at an unknown place get no tariff.
+                  </p>
+                </div>
+              )}
+
               <div className="flex justify-end gap-2 pt-1">
 
-                <button type="button" onClick={() => setShowAddForm(false)} className="rounded-lg px-4 py-2 text-sm text-iv-muted hover:text-iv-text transition-colors">Cancel</button>
+                <button type="button" onClick={resetGeofenceForm} className="rounded-lg px-4 py-2 text-sm text-iv-muted hover:text-iv-text transition-colors">Cancel</button>
 
                 <button type="button" onClick={handleAddGeofence} disabled={gfSaving} className={btnPrimaryClasses}>
 
-                  {gfSaving ? <span className="flex items-center gap-2"><Loader2 size={14} className="animate-spin" />Creating...</span> : "Create Geofence"}
+                  {gfSaving ? <span className="flex items-center gap-2"><Loader2 size={14} className="animate-spin" />Saving...</span> : gfEditingId ? "Save Geofence" : "Create Geofence"}
 
                 </button>
 

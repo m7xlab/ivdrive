@@ -3,16 +3,30 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { format, parseISO } from "date-fns";
-import { Plug, Zap, Banknote, Edit, Plus, Trash2, X } from "lucide-react";
+import { Plug, Zap, Banknote, Edit, MapPin, Plus, Trash2, X } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { useLocale } from "@/lib/locale";
 import { useToast } from "@/components/ui/feedback";
+import { placeLabel, sessionCostDisplay } from "@/lib/chargingCost";
 
 interface ChargingPlan {
   id: string;
   name: string;
   plan_type: string;
 }
+
+/** A user geofence flagged as a charging place (#188). */
+interface ChargingPlace {
+  id: string;
+  name: string;
+  is_charging_place: boolean;
+  tariff_eur_per_kwh: number | null;
+  charging_loss_pct: number | null;
+}
+
+/** Value of the place picker: "" = automatic matching, "unknown" = pinned to Unknown, else a geofence id. */
+const PLACE_AUTO = "";
+const PLACE_UNKNOWN = "unknown";
 
 interface SuggestCost {
   plan_id: string | null;
@@ -60,6 +74,7 @@ type FormFields = {
   actual_cost_eur: string;
   provider_name: string;
   charging_plan_id: string;
+  place: string;
 };
 
 const EMPTY_FORM: FormFields = {
@@ -71,7 +86,13 @@ const EMPTY_FORM: FormFields = {
   actual_cost_eur: "",
   provider_name: "",
   charging_plan_id: "",
+  place: PLACE_AUTO,
 };
+
+function placeFormValue(session: SessionRow): string {
+  if (!session.place_manual) return PLACE_AUTO;
+  return session.geofence_id || PLACE_UNKNOWN;
+}
 
 function toDatetimeLocal(iso: string | null | undefined): string {
   if (!iso) return "";
@@ -105,6 +126,12 @@ interface SessionRow {
   cost_label?: string | null;
   provider_name: string | null;
   charging_plan_id?: string | null;
+  // Charging place (#188): matched geofence or null = Unknown; cost from the place tariff when no receipt.
+  geofence_id?: string | null;
+  place_name?: string | null;
+  place_manual?: boolean;
+  cost_basis?: "receipt" | "place_tariff" | "none";
+  estimated_cost_eur?: number | null;
 }
 
 export function ChargingSessionsDashboard({
@@ -118,6 +145,7 @@ export function ChargingSessionsDashboard({
   const toast = useToast();
   const [sessions, setSessions] = useState<SessionRow[]>([]);
   const [plans, setPlans] = useState<ChargingPlan[]>([]);
+  const [places, setPlaces] = useState<ChargingPlace[]>([]);
   const [loading, setLoading] = useState(true);
   const [formMode, setFormMode] = useState<"create" | "edit" | null>(null);
   const [editingSession, setEditingSession] = useState<SessionRow | null>(null);
@@ -145,6 +173,10 @@ export function ChargingSessionsDashboard({
 
   useEffect(() => {
     api.getChargingPlans().then(setPlans).catch(() => setPlans([]));
+    api
+      .getGeofences()
+      .then((all: ChargingPlace[]) => setPlaces((all ?? []).filter((g) => g.is_charging_place)))
+      .catch(() => setPlaces([]));
   }, []);
 
   const closeForm = () => {
@@ -199,6 +231,7 @@ export function ChargingSessionsDashboard({
       actual_cost_eur: hasPaid ? String(fromEur(session.actual_cost_eur) ?? "") : "",
       provider_name: session.provider_name || "",
       charging_plan_id: session.charging_plan_id || "",
+      place: placeFormValue(session),
     });
     try {
       const s = await api.suggestChargingSessionCost(
@@ -296,6 +329,17 @@ export function ChargingSessionsDashboard({
           ...body,
           charging_plan_id: editForm.charging_plan_id || null,
         });
+        if (editForm.place !== placeFormValue(editingSession)) {
+          if (editForm.place === PLACE_AUTO) {
+            await api.resetChargingSessionPlace(vehicleId, editingSession.id);
+          } else {
+            await api.setChargingSessionPlace(
+              vehicleId,
+              editingSession.id,
+              editForm.place === PLACE_UNKNOWN ? null : editForm.place
+            );
+          }
+        }
         toast.success("Charge updated");
       }
       closeForm();
@@ -357,20 +401,7 @@ export function ChargingSessionsDashboard({
       )}
 
       {sessions.map((session) => {
-        const hasPlanCost = session.plan_cost_eur != null;
-        const hasPaid = session.actual_cost_eur != null && Number(session.actual_cost_eur) > 0;
-        const displayCost = hasPlanCost
-          ? session.plan_cost_eur
-          : hasPaid
-            ? session.actual_cost_eur
-            : session.base_cost_eur;
-        const costLabel = hasPlanCost
-          ? (session.cost_label || "On plan")
-          : hasPaid
-            ? "Paid"
-            : displayCost != null
-              ? "Est. Base"
-              : "";
+        const { amountEur: displayCost, label: costLabel } = sessionCostDisplay(session);
         return (
           <div key={session.id} className="glass rounded-xl p-4 sm:p-5 hover:bg-iv-surface/50 transition-colors border border-iv-border">
             <div className="flex items-center justify-between">
@@ -411,6 +442,10 @@ export function ChargingSessionsDashboard({
                       </button>
                     )}
                   </div>
+                  <p className="flex items-center gap-1 text-xs text-iv-text-muted">
+                    <MapPin className="h-3 w-3" />
+                    {placeLabel(session.place_name, session.place_manual)}
+                  </p>
                 </div>
               </div>
               <div className="flex items-center gap-6 text-right">
@@ -564,6 +599,35 @@ export function ChargingSessionsDashboard({
                   <Link href="/settings" className="mt-1 inline-block text-xs text-iv-cyan hover:underline">
                     Add plan in Settings
                   </Link>
+                </div>
+              )}
+              {formMode === "edit" && (
+                <div>
+                  <label htmlFor="cs-place" className="block text-sm font-medium text-iv-text-muted mb-1">Charging place</label>
+                  <select
+                    id="cs-place"
+                    value={editForm.place}
+                    onChange={(e) => setEditForm({ ...editForm, place: e.target.value })}
+                    className="w-full rounded-lg bg-iv-surface border border-iv-border px-4 py-2.5 text-iv-text focus:border-iv-cyan focus:ring-1 focus:ring-iv-cyan outline-none transition-all"
+                  >
+                    <option value={PLACE_AUTO}>
+                      Automatic{editingSession && !editingSession.place_manual ? ` (${editingSession.place_name || "Unknown"})` : ""}
+                    </option>
+                    <option value={PLACE_UNKNOWN}>Unknown (no tariff)</option>
+                    {places.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}{p.tariff_eur_per_kwh != null ? ` · ${formatMoneyFromEur(p.tariff_eur_per_kwh, 4)}/kWh` : ""}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="mt-1 text-xs text-iv-text-muted">
+                    A place you pick is kept; automatic matching never overwrites it. The place tariff prices the charge only when no amount was paid.
+                  </p>
+                  {places.length === 0 && (
+                    <Link href="/settings" className="mt-1 inline-block text-xs text-iv-cyan hover:underline">
+                      Mark a geofence as a charging place in Settings
+                    </Link>
+                  )}
                 </div>
               )}
               {formMode === "edit" &&
