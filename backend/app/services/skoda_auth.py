@@ -189,12 +189,13 @@ class SkodaAuthClient:
             )
 
         if tm.get("registerCredentialsPath") == "register":
-            raise RuntimeError(
-                f"Account {username} does not exist in Skoda Connect"
-            )
+            # Not a RuntimeError: that fell through to the collector's catch-all, which applied no
+            # strike, so one deleted account was retried every 10 minutes for a week. No email in
+            # the message: it ends up in logs.
+            raise guard.LoginAccountNotFoundError("This email has no MyŠkoda account")
 
         if tm.get("error"):
-            raise RuntimeError(f"Login error from Skoda: {tm['error']}")
+            raise guard.LoginError(f"Login error from Skoda: {tm['error']}")
 
         post_action = tm.get("postAction")
         if not post_action:

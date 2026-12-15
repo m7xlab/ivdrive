@@ -13,7 +13,7 @@ from app.database import async_session
 from app.models.telemetry import (
     ChargingSession, VehiclePosition, ChargingState, ConnectionState,
     VehicleState, AirConditioningState, MaintenanceReport, OdometerReading,
-    DriveLevel, DriveRange, Drive, BatteryHealth, PowerUsage, ChargingCurve,
+    DriveLevel, DriveRange, Drive, PowerUsage, ChargingCurve,
     ChargingPower, DriveRangeEstimatedFull, DriveConsumption, ClimatizationState,
     OutsideTemperature, BatteryTemperature, CollectorRawResponse
 )
@@ -58,6 +58,18 @@ def _extract_render_url(data: dict, preferred_view: str) -> str | None:
 
 MANUAL_REFRESH_QUEUE = "ivdrive:manual_refresh"
 
+
+
+
+def backoff_after_unknown_auth_error(cs, now: datetime | None = None) -> int:
+    """A refresh/login failure nobody classified: count a strike and hold this vehicle's logins
+    for 30 min, doubling to 6 h, so an answer Škoda keeps giving is not asked for every cycle.
+    Returns the wait in seconds."""
+    now = now or datetime.now(UTC)
+    cs.consecutive_auth_failures = (cs.consecutive_auth_failures or 0) + 1
+    wait_s = min(30 * 60 * 2 ** (cs.consecutive_auth_failures - 1), 6 * 3600)
+    cs.backoff_until = now + timedelta(seconds=wait_s)
+    return wait_s
 
 
 def use_login_source(pref: str, has_login: bool, login_status: str | None, has_public_key: bool) -> bool:
@@ -717,7 +729,11 @@ class DataCollector:
                 logger.info("Login deferred for vehicle %s: %s", user_vehicle_id, e)
                 return
             except Exception:
-                logger.exception("Unknown token refresh error for vehicle %s", user_vehicle_id)
+                # Whatever this was, the next cycle must not simply try again: without a strike one
+                # unexpected answer was retried every 10 minutes for a week (audit 2026-12-15).
+                wait_s = backoff_after_unknown_auth_error(cs)
+                logger.exception("Unknown token refresh error for vehicle %s (next try in %d min)", user_vehicle_id, wait_s // 60)
+                await session.commit()
                 return
 
             vin = decrypt_field(vehicle.vin_encrypted)
@@ -1162,47 +1178,12 @@ class DataCollector:
                 if charging and getattr(charging, "battery", None) is not None:
                     _charging_soc = charging.battery.state_of_charge_in_percent
                 _soc: int | None = _driving_soc if _driving_soc is not None else _charging_soc
-                if _soc is not None:
-                    session.add(BatteryHealth(
-                        user_vehicle_id=user_vehicle_id,
-                        captured_at=now,
-                        # twelve_v fields — not exposed by Skoda API
-                        twelve_v_battery_voltage=None,
-                        twelve_v_battery_soc=None,
-                        twelve_v_battery_soh=None,
-                        # HV battery — SOC from driving-range (fallback: charging.battery)
-                        hv_battery_voltage=None,  # not exposed by current Skoda API
-                        hv_battery_current=None,  # not exposed by current Skoda API
-                        hv_battery_temperature=None,  # not exposed by current Skoda API
-                        hv_battery_soh=None,  # not exposed by current Skoda API
-                        hv_battery_degradation_pct=None,  # not exposed by current Skoda API
-                        # Cell-level data — not exposed by Skoda API
-                        cell_voltage_min=None,
-                        cell_voltage_max=None,
-                        cell_voltage_avg=None,
-                        cell_temperature_min=None,
-                        cell_temperature_max=None,
-                        cell_temperature_avg=None,
-                        imbalance_mv=None,
-                    ))
-                    logger.debug(
-                        "BatteryHealth written for %s (soc=%s%%, source=%s)",
-                        user_vehicle_id, _soc,
-                        "driving_range" if _driving_soc is not None else "charging",
-                    )
-                else:
-                    # Both driving-range and charging endpoints returned no SOC for
-                    # this vehicle on this poll. Don't silently skip — log so this
-                    # failure mode is visible in operations. A persistent absence
-                    # means either Skoda temporarily didn't return the field or
-                    # myskoda mapped it elsewhere; both warrant investigation.
-                    logger.warning(
-                        "BatteryHealth skipped for vehicle %s: no SOC returned by "
-                        "driving-range (primary_engine_range.current_so_c_in_percent) "
-                        "or charging (charging.battery.state_of_charge_in_percent). "
-                        "myskoda version or Skoda API may have moved this field.",
-                        user_vehicle_id,
-                    )
+                # Škoda's API exposes none of the battery_health columns (SoH, cell voltages, 12 V,
+                # temperatures); the SoC seen above is stored by the charging/driving-range rows.
+                # Until a source exists, no row is written: an all-NULL row per poll (100,560 of
+                # them on production by 2026-12-15) is noise for every reader of this table.
+                if _soc is None:
+                    logger.debug("No SOC in driving-range or charging for %s this poll", user_vehicle_id)
 
                 # --- PowerUsage: only write when charging (Skoda provides charge_power_kw) ---
                 if is_charging and charging and charging.status:
