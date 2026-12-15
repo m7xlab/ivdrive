@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import { MapPin, Loader2, Zap, Car, Clock, Home, Briefcase, ParkingSquare, WifiOff, KeyRound } from "lucide-react";
+import { MapPin, Loader2, Zap, Car, Clock, Home, Briefcase, WifiOff, KeyRound, CircleDashed } from "lucide-react";
 import "leaflet/dist/leaflet.css";
 import { api } from "@/lib/api";
 import { useTheme } from "next-themes";
 import { formatSmartDuration } from "@/lib/format";
 import { getCartoTileUrl } from "@/lib/map-utils";
+import { buildTimeBudgetCards, type BudgetCardKey, type TimeBudget } from "@/lib/time-budget";
 import type { TimelineRange } from "./StatisticsShell";
 import { useMounted } from "@/lib/hooks/use-mounted";
 
@@ -28,14 +29,6 @@ interface Geofence {
   latitude: number;
   longitude: number;
   radius_meters: number;
-}
-
-interface TimeBudget {
-  parked_seconds: number;
-  driving_seconds: number;
-  charging_seconds: number;
-  ignition_seconds: number;
-  offline_seconds: number;
 }
 
 interface StayEvent {
@@ -170,6 +163,15 @@ function StayIcon({ label, isCharging }: { label: string; isCharging: boolean })
   return <MapPin size={15} className="text-iv-muted" />;
 }
 
+/** Card styling per time-budget bucket. No "Parked" card: it is the remainder of the window. */
+const BUDGET_STYLES: Record<BudgetCardKey, { barColor: string; textColor: string; accent: string; icon: React.ReactNode }> = {
+  driving:  { barColor: "bg-iv-cyan",          textColor: "text-iv-cyan",    accent: "border-iv-cyan/30",    icon: <Car size={16} className="text-iv-cyan" /> },
+  charging: { barColor: "bg-iv-green",         textColor: "text-iv-green",   accent: "border-iv-green/30",   icon: <Zap size={16} className="text-iv-green" /> },
+  ignition: { barColor: "bg-yellow-500/70",    textColor: "text-yellow-400", accent: "border-yellow-500/30", icon: <KeyRound size={16} className="text-yellow-400" /> },
+  offline:  { barColor: "bg-iv-border",        textColor: "text-iv-muted",   accent: "border-iv-border",     icon: <WifiOff size={16} className="text-iv-muted" /> },
+  unknown:  { barColor: "bg-iv-text-muted/40", textColor: "text-iv-muted",   accent: "border-dashed border-iv-border", icon: <CircleDashed size={16} className="text-iv-muted" /> },
+};
+
 /** Shared fixed height for Top Places + Activity Timeline cards (scroll inside body). */
 const MOVEMENT_PANEL_CLASS =
   "glass rounded-xl p-5 flex flex-col min-h-0 h-[570px] max-h-[70vh] overflow-hidden";
@@ -217,8 +219,7 @@ export function MovementDashboard({ vehicleId, dateRange }: MovementDashboardPro
   const timeline = buildActivityTimeline(locations, geofences);
   const stayEvents = timeline.filter((e) => e.type === "stay").map((e) => e.data as StayEvent);
 
-  // Top Places: now from /overview/top-places (SQL view: geofence-matched, period-filtered)
-  // Top Places from /overview/top-places API (geofence-matched, period-filtered, SQL-driven)
+  // Top Places from /overview/top-places: stays built poll by poll (geofence-matched, period-clamped)
   const topPlaceStats = topPlacesApi.map((p) => ({
     label: p.place_name,
     lat: p.latitude,
@@ -228,19 +229,11 @@ export function MovementDashboard({ vehicleId, dateRange }: MovementDashboardPro
     stayCount: p.stay_count,
   }));
 
-  const tb = timeBudget;
-  const totalS = Math.max(
-    (tb?.parked_seconds ?? 0) + (tb?.driving_seconds ?? 0) + (tb?.charging_seconds ?? 0) +
-    (tb?.ignition_seconds ?? 0) + (tb?.offline_seconds ?? 0), 1
-  );
-  const allBuckets = tb ? [
-    { label: "Parked",   seconds: tb.parked_seconds,   barColor: "bg-iv-text-muted/50", textColor: "text-iv-text",    accent: "border-iv-border",    icon: <ParkingSquare size={16} className="text-iv-muted" /> },
-    { label: "Driving",  seconds: tb.driving_seconds,  barColor: "bg-iv-cyan",          textColor: "text-iv-cyan",    accent: "border-iv-cyan/30",   icon: <Car size={16} className="text-iv-cyan" /> },
-    { label: "Charging", seconds: tb.charging_seconds,  barColor: "bg-iv-green",          textColor: "text-iv-green",   accent: "border-iv-green/30",  icon: <Zap size={16} className="text-iv-green" /> },
-    { label: "Ignition", seconds: tb.ignition_seconds, barColor: "bg-yellow-500/70",     textColor: "text-yellow-400", accent: "border-yellow-500/30", icon: <KeyRound size={16} className="text-yellow-400" /> },
-    { label: "Offline",  seconds: tb.offline_seconds,  barColor: "bg-iv-border",         textColor: "text-iv-muted",   accent: "border-iv-border",    icon: <WifiOff size={16} className="text-iv-muted" /> },
-  ] : [];
+  // Shares are over the selected window; the unlabelled remainder of the bar is parked time.
+  const budget = timeBudget ? buildTimeBudgetCards(timeBudget) : null;
+  const allBuckets = budget ? budget.cards.map((c) => ({ ...c, ...BUDGET_STYLES[c.key] })) : [];
   const visibleBuckets = allBuckets.filter((b) => b.seconds > 60);
+  const windowHours = budget ? budget.windowSeconds / 3600 : 0;
 
   return (
     <div className="space-y-6">
@@ -260,38 +253,41 @@ export function MovementDashboard({ vehicleId, dateRange }: MovementDashboardPro
           <>
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
               {allBuckets.map((b) => {
-                const pct = (b.seconds / totalS) * 100;
                 const hours = b.seconds / 3600;
                 return (
-                  <div key={b.label} className={`bg-iv-surface/60 rounded-xl p-4 border ${b.accent} space-y-1`}>
+                  <div key={b.key} className={`bg-iv-surface/60 rounded-xl p-4 border ${b.accent} space-y-1`}>
                     <div className="flex items-center gap-2">
                       {b.icon}
                       <span className="text-xs font-semibold text-iv-muted uppercase tracking-wide">{b.label}</span>
                     </div>
                     <p className={`text-2xl font-bold ${b.textColor}`}>{formatSmartDuration(b.seconds / 60)}</p>
-                    <p className="text-xs text-iv-muted">{pct.toFixed(1)}%</p>
+                    <p className="text-xs text-iv-muted">{b.pct.toFixed(1)}% of the period</p>
                     <p className="text-xs text-iv-muted/70">{hours.toFixed(1)}h total</p>
                   </div>
                 );
               })}
             </div>
 
-            {visibleBuckets.length > 0 && (
+            {budget && (
               <div className="space-y-2">
-                <div className="flex rounded-full overflow-hidden h-2.5 gap-px bg-iv-border/30">
+                <div className="flex rounded-full overflow-hidden h-2.5 gap-px bg-iv-border/30"
+                  title={`Period: ${windowHours.toFixed(1)}h; the unmarked rest is parked`}>
                   {visibleBuckets.map((b) => (
-                    <div key={b.label} className={`${b.barColor} transition-all`}
-                      style={{ width: `${(b.seconds / totalS) * 100}%` }}
-                      title={`${b.label}: ${formatSmartDuration(b.seconds / 60)}`} />
+                    <div key={b.key} className={`${b.barColor} transition-all`}
+                      style={{ width: `${b.pct}%` }}
+                      title={`${b.label}: ${formatSmartDuration(b.seconds / 60)} (${b.pct.toFixed(1)}%)`} />
                   ))}
                 </div>
-                <div className="flex gap-4 flex-wrap">
+                <div className="flex gap-4 flex-wrap items-center">
                   {visibleBuckets.map((b) => (
-                    <span key={b.label} className="flex items-center gap-1.5 text-xs text-iv-muted">
+                    <span key={b.key} className="flex items-center gap-1.5 text-xs text-iv-muted">
                       <span className={`inline-block w-2 h-2 rounded-full ${b.barColor}`} />
                       {b.label} · {formatSmartDuration(b.seconds / 60)}
                     </span>
                   ))}
+                  <span className="ml-auto text-xs text-iv-muted" data-testid="coverage-line">
+                    {budget.coveragePct.toFixed(1)} % of the period observed
+                  </span>
                 </div>
               </div>
             )}

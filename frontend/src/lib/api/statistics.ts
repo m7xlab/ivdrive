@@ -1,4 +1,5 @@
 import { apiFetch } from "./core";
+import type { TimeBudget } from "@/lib/time-budget";
 
 export const statisticsApi = {
   async getBatteryHistory(id: string, limit = 10000, fromDate?: string, toDate?: string, signal?: AbortSignal) {
@@ -211,7 +212,7 @@ export const statisticsApi = {
     return res.json();
   },
 
-  async getTimeBudget(id: string, fromDate?: string, toDate?: string): Promise<{ parked_seconds: number; driving_seconds: number; charging_seconds: number; ignition_seconds: number; offline_seconds: number; total_seconds: number }> {
+  async getTimeBudget(id: string, fromDate?: string, toDate?: string): Promise<TimeBudget> {
     const params = new URLSearchParams();
     if (fromDate) params.set("from_date", fromDate);
     if (toDate) params.set("to_date", toDate);
@@ -220,7 +221,7 @@ export const statisticsApi = {
     const res = await apiFetch(url);return res.json();
   },
 
-  async getMovementStats(id: string, fromDate: string, toDate: string): Promise<{ parked_seconds: number; driving_seconds: number; charging_seconds: number; offline_seconds: number; ignition_seconds: number; total_seconds: number }> {
+  async getMovementStats(id: string, fromDate: string, toDate: string): Promise<TimeBudget> {
     const params = new URLSearchParams({ from_date: fromDate, to_date: toDate });
     const res = await apiFetch(`/api/v1/vehicles/${id}/analytics/movement-stats?${params.toString()}`);return res.json();
   },
