@@ -33,8 +33,8 @@ const QUALITY: Record<string, { label: string; tip: string; cls: string }> = {
     cls: "bg-amber-500/10 text-amber-500",
   },
   reconstructed: {
-    label: "Rebuilt",
-    tip: "Rebuilt from odometer readings. There is no route for this trip.",
+    label: "Reconstructed",
+    tip: "No poll saw the car move: this distance was reconstructed from two odometer readings. The times are those readings, so the drive happened somewhere in between, and there is no route.",
     cls: "bg-amber-500/10 text-amber-500",
   },
   skoda_history: {

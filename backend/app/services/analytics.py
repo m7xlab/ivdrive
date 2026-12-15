@@ -19,7 +19,9 @@ from app.services.charging_places import assign_place_on_close
 from app.services.external_apis import fetch_nordpool_price
 
 from app.services.external_apis import reverse_geocode_country
-from app.services.trip_reconcile import find_phantom_trips, reconcile_zero_distance_trips
+from app.services.trip_reconcile import (
+    find_phantom_trips, reconcile_zero_distance_trips, reconstruct_unseen_movement, soc_at,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -238,7 +240,10 @@ async def process_completed_trips_and_charges(
                 trip.end_lat = e_pos.latitude if e_pos else None
                 trip.end_lon = e_pos.longitude if e_pos else None
                 trip.end_odometer = e_odo.mileage_in_km if e_odo else None
-                trip.end_soc = e_chg.battery_pct if e_chg else None
+                # The level at the first parked observation after the last moving poll, from the
+                # immutable SoC history; the charging-state band is only a fallback (#247).
+                end_soc = await soc_at(session, user_vehicle_id, end_dt, window=floor_age)
+                trip.end_soc = end_soc if end_soc is not None else (e_chg.battery_pct if e_chg else None)
                 if trip.start_odometer is not None and trip.end_odometer is not None:
                     trip.distance_km = float(trip.end_odometer - trip.start_odometer)
                 capacity_kwh = getattr(veh_t, "battery_capacity_kwh", None) or 77.0
@@ -311,14 +316,52 @@ async def process_completed_trips_and_charges(
                             if latest_odom.mileage_in_km - floor >= MIN_BACKFILL_KM:
                                 start_quality = "estimated_start"
                             start_odo = floor
+                    start_dt = latest_conn.captured_at
+                    start_soc = await soc_at(session, user_vehicle_id, latest_conn.captured_at, window=floor_age)
+                    if start_soc is None and latest_charge is not None:
+                        start_soc = latest_charge.battery_pct
+                    # #247: the first moving poll is late by up to one parked interval. When it
+                    # already shows a lower SoC or a higher odometer than the last parked
+                    # observation, the car was underway before we looked: anchor the start (time,
+                    # SoC, odometer) at that observation and say so. A stale odometer with an
+                    # unchanged SoC gives no such evidence; the start stays at the moving poll.
+                    anchor = (await session.execute(
+                        select(ConnectionState).where(
+                            ConnectionState.user_vehicle_id == user_vehicle_id,
+                            ConnectionState.captured_at < latest_conn.captured_at,
+                            ConnectionState.captured_at >= latest_conn.captured_at - floor_age,
+                            ConnectionState.in_motion.is_(False),
+                            ConnectionState.ignition_on.is_not(True),
+                        ).order_by(ConnectionState.captured_at.desc()).limit(1)
+                    )).scalar_one_or_none()
+                    if anchor is not None:
+                        anchor_soc = await soc_at(session, user_vehicle_id, anchor.captured_at, window=floor_age)
+                        anchor_odo = await _latest_before(OdometerReading, OdometerReading.captured_at, anchor.captured_at)
+                        anchor_km = anchor_odo.mileage_in_km if anchor_odo is not None and _as_naive_utc(
+                            anchor_odo.captured_at) >= _as_naive_utc(anchor.captured_at) - floor_age else None
+                        soc_dropped = anchor_soc is not None and start_soc is not None and start_soc < anchor_soc
+                        moved = (
+                            anchor_km is not None and latest_odom is not None
+                            and MIN_BACKFILL_KM <= latest_odom.mileage_in_km - anchor_km <= MAX_BACKFILL_KM
+                        )
+                        taken = (await session.execute(
+                            select(Trip.id).where(Trip.user_vehicle_id == user_vehicle_id, Trip.start_date == anchor.captured_at).limit(1)
+                        )).first() is not None
+                        if (soc_dropped or moved) and not taken:
+                            start_dt = anchor.captured_at
+                            start_quality = "estimated_start"
+                            if anchor_soc is not None:
+                                start_soc = anchor_soc
+                            if anchor_km is not None and (latest_odom is None or 0 <= latest_odom.mileage_in_km - anchor_km <= MAX_BACKFILL_KM):
+                                start_odo = anchor_km
                     new_trip = Trip(
                         user_vehicle_id=user_vehicle_id,
-                        start_date=latest_conn.captured_at,
+                        start_date=start_dt,
                         data_quality=start_quality,
                         start_lat=latest_pos.latitude if latest_pos else None,
                         start_lon=latest_pos.longitude if latest_pos else None,
                         start_odometer=start_odo,
-                        start_soc=latest_charge.battery_pct if latest_charge else None,
+                        start_soc=start_soc,
                         avg_temp_celsius=latest_pos.outside_temp_celsius if latest_pos else None
                     )
                     session.add(new_trip)
@@ -361,6 +404,11 @@ async def process_completed_trips_and_charges(
             await reconcile_zero_distance_trips(
                 session, user_vehicle_id, since=clock - timedelta(hours=3), apply=True
             )
+            # Odometer movement no poll saw (a drive completed between two parked polls) becomes a
+            # labelled `reconstructed` trip for this vehicle once it is 3 h old (#247).
+            rebuilt = await reconstruct_unseen_movement(session, user_vehicle_id, now=clock)
+            if rebuilt:
+                logger.info("Reconstructed %d unseen movement(s) as labelled trips for %s", rebuilt, user_vehicle_id)
             # What is still 0 km three hours later never got a distance: a single-poll flicker.
             # Remove it, as `backfill_trips --purge-phantom` does by hand (1,201 such rows on
             # production, 119 of them from the last 30 days, audit 2026-12-15).

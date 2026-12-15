@@ -416,6 +416,7 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
       avgEfficiency: calculatedEff,
       efficiencyKm: totalDist,
+      reconstructedDistance: displayTrips.filter(t => t.data_quality === "reconstructed").reduce((acc, t) => acc + (t.distance_km || 0), 0),
 
     };
 
@@ -580,6 +581,10 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
               <p className="text-[10px] font-bold text-iv-muted uppercase mb-1">Total Distance</p>
 
               <p className="text-2xl font-bold text-iv-text">{formatDistance(summary.totalDistance, 1)}</p>
+
+              {summary.reconstructedDistance > 0 && (
+                <p className="text-[10px] text-iv-muted mt-1">incl. {formatDistance(summary.reconstructedDistance, 1)} reconstructed from the odometer (no poll saw the car move)</p>
+              )}
 
             </div>
 
@@ -788,7 +793,9 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
                         <p className="text-sm font-medium text-iv-text truncate">
 
-                          {getLocationName(trip.start_latitude, trip.start_longitude)} <span className="text-iv-muted">→</span> {getLocationName(trip.destination_latitude, trip.destination_longitude)}
+                          {trip.data_quality === "reconstructed"
+                            ? <span className="text-iv-muted">Unseen movement (reconstructed from the odometer, no route)</span>
+                            : <>{getLocationName(trip.start_latitude, trip.start_longitude)} <span className="text-iv-muted">→</span> {getLocationName(trip.destination_latitude, trip.destination_longitude)}</>}
 
                         </p>
 

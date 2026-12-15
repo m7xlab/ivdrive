@@ -11,7 +11,7 @@ import httpx
 from sqlalchemy import select, update
 from app.database import async_session
 from app.models.telemetry import (
-    ChargingSession, VehiclePosition, ChargingState, ConnectionState,
+    BatteryLevel, ChargingSession, VehiclePosition, ChargingState, ConnectionState,
     VehicleState, AirConditioningState, MaintenanceReport, OdometerReading,
     DriveLevel, DriveRange, Drive, PowerUsage, ChargingCurve,
     ChargingPower, DriveRangeEstimatedFull, DriveConsumption, ClimatizationState,
@@ -856,6 +856,7 @@ class DataCollector:
                                 ignition_on=conn_resp.ignition_on if conn_resp else None,
                             ))
                             self._last_connection_state[user_vehicle_id] = is_online
+                        _record_battery_level(session, user_vehicle_id, now, _login_soc(charging, None), "login")
                         _apply_health(cs, conn_resp is not None, cycle_errors, now)
                         await session.commit()
                         return
@@ -898,6 +899,7 @@ class DataCollector:
                             user_vehicle_id, is_online,
                         )
 
+                    _record_battery_level(session, user_vehicle_id, now, _login_soc(charging, None), "login")
                     _apply_health(cs, conn_resp is not None, cycle_errors, now)
                     await session.commit()
                     return
@@ -997,6 +999,9 @@ class DataCollector:
                         max_gap_s=max_gap_s,
                         **cs_data,
                     )
+
+                # --- Immutable SoC point for this poll (#247) ---
+                _record_battery_level(session, user_vehicle_id, now, _login_soc(charging, driving), "login")
 
                 # --- Warning lights ---
                 if warning_lights_resp and "warningLights" in warning_lights_resp:
@@ -1610,6 +1615,9 @@ class DataCollector:
                 mileage_in_km=snap.odometer_km,
             ))
 
+        # Every SoC the Public API reports is kept as its own immutable point (#247).
+        _record_battery_level(session, vid, now, snap.soc, "public")
+
         if not vehicle.incognito_mode and snap.lat is not None and snap.lon is not None:
             session.add(VehiclePosition(
                 user_vehicle_id=vid,
@@ -2011,6 +2019,25 @@ async def _update_or_insert_duration_state(
         insert_data["user_vehicle_id"] = user_vehicle_id
         
     session.add(model_cls(**insert_data))
+
+
+def _login_soc(charging, driving) -> float | None:
+    """The SoC a MyŠkoda Login poll reported: the charging block first, the driving-range block as fallback."""
+    status = getattr(charging, "status", None)
+    battery = getattr(status, "battery", None) if status is not None else None
+    soc = getattr(battery, "state_of_charge_in_percent", None) if battery is not None else None
+    if soc is None:
+        eng = getattr(driving, "primary_engine_range", None) if driving is not None else None
+        soc = getattr(eng, "current_so_c_in_percent", None) if eng is not None else None
+    return soc
+
+
+def _record_battery_level(session, user_vehicle_id: UUID, now: datetime, soc, source: str) -> None:
+    """Insert one immutable battery_levels row for this poll (#247). Never updates an earlier row:
+    the charging-state band keeps being refreshed, this table keeps what the car said at `now`."""
+    if soc is None:
+        return
+    session.add(BatteryLevel(user_vehicle_id=user_vehicle_id, captured_at=now, soc_pct=int(round(float(soc))), source=source))
 
 
 async def _safe(coro, label: str, vehicle_id: UUID, errors: list | None = None):
