@@ -81,9 +81,11 @@ jobs:
           --health-cmd "pg_isready -U ivdrive" --health-interval 5s --health-timeout 5s --health-retries 20
     env:
       DATABASE_URL: postgresql+asyncpg://ivdrive:ivdrive@localhost:5432/ivdrive
-      # Real-looking secrets: the settings refuse placeholders and warn on short keys.
-      JWT_SECRET_KEY: ci-only-jwt-secret-key-0123456789abcdef0123456789abcdef
-      ENCRYPTION_KEY: ci-only-encryption-key-0123456789abcdef0123456789abcdef
+      # Required by the settings validator; no Valkey runs here and every caller falls back.
+      VALKEY_URL: valkey://localhost:6379/0
+      # Throw-away CI values: the settings refuse placeholder-looking secrets and warn on short keys.
+      JWT_SECRET_KEY: 4f1c9e2b7a6d4c3e8b9f0a1d2c3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e
+      ENCRYPTION_KEY: 9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b
     defaults:
       run:
         working-directory: backend
