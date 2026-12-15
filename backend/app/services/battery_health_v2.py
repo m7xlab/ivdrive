@@ -885,14 +885,11 @@ def _extract_kwh(m: MethodResult) -> float | None:
     imbalance_mv, throughput stores cycles). We persist whatever's closest to
     the concept of "estimated capacity" so the v2 cache row isn't NULL.
     """
+    # Only a real kWh figure belongs here. mV, cycles and a retention percentage used to be stored
+    # in this column too, which made "range drift" read as a 106 kWh pack on a 58 kWh car; those
+    # numbers stay in extra_json.
     if m.method == "tesla_capacity":
         return m.extra.get("median_kwh")
-    if m.method == "cell_imbalance":
-        return m.extra.get("median_imbalance_mv")
-    if m.method == "throughput":
-        return m.extra.get("cycles")
-    if m.method == "range_drift_over_time":
-        return m.extra.get("retention_pct")
     return None
 
 

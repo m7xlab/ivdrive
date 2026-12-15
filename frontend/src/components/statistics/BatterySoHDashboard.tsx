@@ -31,7 +31,7 @@ interface BatteryHealthAnalytics {
 }
 
 const METHOD_LABELS: Record<string, { name: string; icon: string; blurb: string }> = {
-  tesla_capacity: { name: "Tesla Capacity", icon: "🔋", blurb: "Charger power integrated per session ÷ SoC added (median)" },
+  tesla_capacity: { name: "Charge-based Capacity", icon: "🔋", blurb: "Charger power integrated per session ÷ SoC added (median)" },
   charging_curve_taper: { name: "Charging Taper", icon: "⚡", blurb: "DC power at same SOC over time" },
   cell_imbalance: { name: "Cell Imbalance", icon: "📊", blurb: "Monthly imbalance_mv trend" },
   throughput: { name: "Throughput", icon: "📈", blurb: "Total kWh throughput vs expected" },

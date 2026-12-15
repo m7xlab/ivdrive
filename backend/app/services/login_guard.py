@@ -58,9 +58,15 @@ class LoginInvalidCredentialsError(LoginError):
 
 
 REFUSED_LOGIN_REASON = (
-    "MyŠkoda's login service is refusing sign-ins right now (your password was not rejected). "
-    "Connect this car with an official Škoda API key in Settings → Vehicles, or try Reconnect later."
+    "MyŠkoda refuses sign-ins for this account (your password was not rejected; other accounts sign "
+    "in normally). Open the MyŠkoda app and check for new terms, a password change or an account "
+    "notice, then press Reconnect. Or connect this car with an official Škoda API key in Settings → Vehicles."
 )
+
+
+class LoginAccountNotFoundError(LoginError):
+    """Škoda's sign-in page says this email has no account (it offers registration instead).
+    As definitive as a wrong password: retrying cannot change it."""
 
 
 class LoginRefusedError(LoginError):

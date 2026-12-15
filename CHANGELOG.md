@@ -1,5 +1,21 @@
 # Changelog
 
+## [v1.4.4] - 2026-12-15
+**Fixes from the production audit of 15 December: a vehicle whose MyŠkoda account no longer exists was asked for again every 10 minutes for a week, the collector wrote an empty battery-health row on every poll, a charging car could open a "trip", 0 km flicker trips were never removed, and the battery page stored percentages and millivolts in its kWh column.** Refs #246, #247.
+
+### Fixed
+- **A deleted MyŠkoda account was retried every poll.** Škoda answers the email step with its registration form; iVDrive raised a generic error that nothing classified, so no strike was counted and the same account was asked for every 10 minutes (about 940 refused refreshes plus a login attempt each, 96 % of all Škoda errors in six days). That answer is now "no account for this email": the car stops on the first strike with a message that says so. The owner's email is no longer written to the log. Any other unclassified login error now counts a strike and waits 30 minutes, doubling to 6 hours.
+- **Refusal message.** A live sign-in with a working account succeeded during the audit, so Škoda's 403 "Access Denied" is specific to some accounts, not a general outage. The banner and the reconnect error now say that, and ask the owner to check the MyŠkoda app for new terms or an account notice before trying again.
+- **Empty battery-health rows.** Škoda's API exposes none of the columns of that table, so every poll stored a row with nothing in it (100,560 rows on production). No row is written until a source exists.
+- **A charging car no longer starts a trip.** A "moving" flag next to a fresh, actively charging row is a flicker; it is ignored, so no trip opens and an open one closes. On production 61 "trips" had 0 km and a rising battery level.
+- **0 km flicker trips are removed automatically.** A closed trip with 0 km, under 15 minutes and no odometer rise is deleted three hours after it closed (the odometer gets that long to catch up, as before). This used to need the manual `backfill_trips --purge-phantom`; production had 1,201 such rows, 119 from the last 30 days. User-edited trips are never touched.
+- **Battery page: kWh column.** The "range drift", "cell imbalance" and "throughput" methods stored a retention percentage, millivolts and cycle counts in the estimated-kWh field, which read as a 106 kWh pack on a 58 kWh car. Only the capacity method stores a kWh figure now; the other numbers stay in each method's details. The capacity method is labelled "Charge-based Capacity" instead of "Tesla Capacity".
+
+### Notes
+- Rebuild **api**, **collector** and **web**. No migration.
+- Existing rows are not changed by this release. The invented battery, power and charging-curve values written by the simulator removed in April (about 32,000 + 32,000 + 13,000 rows, 28 Feb to 5 May, 13 vehicles), the 100,560 empty battery-health rows and the existing 0 km trips older than two days still need a one-off cleanup on the production database; the battery page keeps using the invented rows until then. That cleanup is a separate, approved step with a backup first.
+- Verification: full backend suite 507 passed, 1 skipped, three runs in a row; each fix was confirmed to fail its test when removed; one live MyŠkoda login and token refresh with the owner's account succeeded. Not verified: the battery page in a browser.
+
 ## [v1.4.3] - 2026-12-05
 **Cars that were already stopped by a refused Škoda sign-in now show the true reason, and the trip tools stop hiding or inventing numbers: unknown energy is shown as unknown, missing motion data is stored as unknown, and a partly covered odometer jump is no longer treated as fully explained.** Refs #246, #247.
 

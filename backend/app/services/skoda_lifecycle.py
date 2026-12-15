@@ -5,7 +5,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.vehicle import ConnectorSession, ConnectorAuthEvent
 from app.services.login_guard import (
-    LoginError, LoginInvalidCredentialsError, LoginRefusedError, LoginThrottledError, REFUSED_LOGIN_REASON,
+    LoginAccountNotFoundError, LoginError, LoginInvalidCredentialsError, LoginRefusedError,
+    LoginThrottledError, REFUSED_LOGIN_REASON,
 )
 from app.services.skoda_auth import SkodaAuthClient
 from app.services.crypto import encrypt_field, decrypt_field
@@ -176,6 +177,16 @@ class SkodaTokenLifecycle:
             cs.last_auth_error = "Password is invalid"
             await self._record_event(cs, "silent_login_failed", "password invalid")
             raise AuthRequiredError("MyŠkoda email or password is incorrect — update login in Settings.")
+        except LoginAccountNotFoundError:
+            # Definitive, like a wrong password: Škoda offers to register this email instead.
+            cs.status = "auth_failed"
+            cs.needs_user_reauth_reason = (
+                "MyŠkoda says there is no account for the saved email. "
+                "Check the email in Settings → Vehicles → Login."
+            )
+            cs.last_auth_error = "No MyŠkoda account for this email"
+            await self._record_event(cs, "silent_login_failed", "account not found")
+            raise AuthRequiredError("MyŠkoda has no account for the saved email — update login in Settings.")
         except LoginRefusedError as e:
             # Škoda's token service said 403. The password was not judged, so nobody is told it is wrong,
             # and a refusal is not repeated: the second one stops this vehicle's logins until the user acts.

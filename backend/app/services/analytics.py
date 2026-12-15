@@ -18,7 +18,7 @@ from app.models.vehicle import UserVehicle
 from app.services.external_apis import fetch_nordpool_price
 
 from app.services.external_apis import reverse_geocode_country
-from app.services.trip_reconcile import reconcile_zero_distance_trips
+from app.services.trip_reconcile import find_phantom_trips, reconcile_zero_distance_trips
 
 logger = logging.getLogger(__name__)
 
@@ -257,6 +257,16 @@ async def process_completed_trips_and_charges(
                     except Exception as e:
                         logger.warning("Failed to auto-update country code: %s", e)
 
+            # The car cannot drive while it is being charged: a "moving" flag next to a fresh,
+            # actively charging row is a flicker (audit 2026-12-15: 61 "trips" with 0 km and a
+            # rising SoC fleet-wide). Treat it as parked, so no trip opens and an open one closes.
+            if is_driving and latest_charge is not None and latest_charge.last_date is not None and (
+                is_actively_charging(latest_charge.state, getattr(latest_charge, "charge_power_kw", None))
+                and _as_naive_utc(clock) - _as_naive_utc(latest_charge.last_date) <= timedelta(minutes=15)
+            ):
+                logger.info("Ignoring moving flag for %s: the car is charging", user_vehicle_id)
+                is_driving = False
+
             # A moving poll long after the last one: the open trip belongs to the earlier drive.
             if is_driving and open_trip is not None and latest_conn is not None:
                 prev_mv = await _last_moving(latest_conn.captured_at, before=True)
@@ -350,6 +360,13 @@ async def process_completed_trips_and_charges(
             await reconcile_zero_distance_trips(
                 session, user_vehicle_id, since=clock - timedelta(hours=3), apply=True
             )
+            # What is still 0 km three hours later never got a distance: a single-poll flicker.
+            # Remove it, as `backfill_trips --purge-phantom` does by hand (1,201 such rows on
+            # production, 119 of them from the last 30 days, audit 2026-12-15).
+            for phantom in await find_phantom_trips(session, user_vehicle_id, since=clock - timedelta(days=2)):
+                if phantom.end_date is not None and _as_naive_utc(phantom.end_date) <= _as_naive_utc(clock) - timedelta(hours=3):
+                    logger.info("Removing phantom 0 km trip %s for %s", phantom.id, user_vehicle_id)
+                    await session.delete(phantom)
 
             # --- CHARGING SESSIONS LOGIC ---
             is_charging = is_plugged_in(latest_charge.state if latest_charge else None)
