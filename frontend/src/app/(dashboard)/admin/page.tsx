@@ -63,11 +63,15 @@ import {
 
   Sparkles,
 
+  BatteryCharging,
+
 } from "lucide-react";
 
 import { StatisticsDashboard } from "./statistics";
 
 import { AIAssistantPanel } from "@/components/admin/AIAssistantPanel";
+
+import { BatteryPassportPanel } from "@/components/admin/BatteryPassportPanel";
 
 
 
@@ -131,7 +135,7 @@ interface Announcement {
 
 
 
-type Tab = "statistics" | "invites" | "users" | "announcements" | "ai";
+type Tab = "statistics" | "invites" | "users" | "announcements" | "ai" | "passport";
 
 
 
@@ -969,7 +973,10 @@ export default function AdminPage() {
 
             { id: "announcements" as Tab, label: "Announcements", icon: Bell, badge: activeAnnouncementsCount },
 
-            ...(user.is_superuser ? [{ id: "ai" as Tab, label: "AI Assistant", icon: Sparkles, badge: 0 }] : []),
+            ...(user.is_superuser ? [
+              { id: "ai" as Tab, label: "AI Assistant", icon: Sparkles, badge: 0 },
+              { id: "passport" as Tab, label: "Battery Passport", icon: BatteryCharging, badge: 0 },
+            ] : []),
 
           ] as const
 
@@ -1072,6 +1079,10 @@ export default function AdminPage() {
       ) : tab === "ai" ? (
 
         <AIAssistantPanel />
+
+      ) : tab === "passport" ? (
+
+        <BatteryPassportPanel />
 
       ) : (
 

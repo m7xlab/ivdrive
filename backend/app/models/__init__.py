@@ -24,6 +24,13 @@ from app.models.telemetry import (
 from app.models.user import User
 from app.models.vehicle import ABRPConnection, ConnectorSession, UserVehicle
 from app.models.ai_premium import AITierConfig, AIUserOverride, AIUsageLog
+from app.models.battery_ops import (
+    BatterySohAlert,
+    BatterySohEstimate,
+    BatterySohUsageLog,
+    BatteryTierConfig,
+    BatteryUserOverride,
+)
 
 __all__ = [
     "ABRPConnection",
@@ -33,6 +40,11 @@ __all__ = [
     "Announcement",
     "AirConditioningState",
     "Base",
+    "BatterySohAlert",
+    "BatterySohEstimate",
+    "BatterySohUsageLog",
+    "BatteryTierConfig",
+    "BatteryUserOverride",
     "ChargingMessage",
     "UserChargingPlan",
     "ChargingSession",

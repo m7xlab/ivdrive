@@ -67,6 +67,7 @@ This guide is for running the full iVDrive stack (API, collector, frontend, data
 - **NEXT_PUBLIC_API_URL** — Leave empty if the browser talks to the same host (recommended). Set only if the API is on a different host than the frontend; then rebuild the web image after changing.
 - **LOG_LEVEL** — `info` (default) or `debug`.
 - **COLLECTOR_DEBUG** — Set to `true` to log parsed API response summaries in the collector (for troubleshooting).
+- **SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASS / SMTP_FROM** — Outgoing mail for invites, password resets and the monthly [Battery Passport](battery-passport.md) report. Without all of them the report is skipped (the Admin → Battery Passport section says so per vehicle).
 
 ### ABRP Telemetry (optional)
 
