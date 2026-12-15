@@ -226,21 +226,50 @@ _PRESENT = text("""
 """)
 
 
+# pgvector is not a trusted extension: creating it needs a superuser and the package on the server.
+# Those statements run in their own transaction so that a Postgres without pgvector still gets the
+# sign-in repairs and the eight plain tables (review of PR #253).
+_VECTOR_STATEMENTS = tuple(
+    s for s in _MIGRATION_ONLY_TABLES
+    if "CREATE EXTENSION" in s or "ai_embeddings (" in s or " ON ai_embeddings " in s
+)
+_PLAIN_STATEMENTS = tuple(s for s in _MIGRATION_ONLY_TABLES if s not in _VECTOR_STATEMENTS)
+
+
+async def _run_group(engine: AsyncEngine, statements: tuple[str, ...]) -> None:
+    """One transaction per group: every statement is IF NOT EXISTS, so a repeat is harmless and a
+    failing group never rolls back another."""
+    async with engine.begin() as conn:
+        await conn.execute(text("SET LOCAL lock_timeout = '10s'"))
+        await conn.execute(text(f"SELECT pg_advisory_xact_lock({_LOCK_KEY})"))
+        for stmt in statements:
+            await conn.execute(text(stmt))
+
+
 async def ensure_trip_edit_schema(engine: AsyncEngine, attempts: int = 3) -> bool:
-    """True when the schema is in place afterwards. Never raises: the app should still start."""
+    """True when the columns every login needs are in place afterwards. Never raises: the app should
+    still start. The migration-only tables are created on a best-effort basis (logged, not fatal)."""
     for attempt in range(1, attempts + 1):
         try:
-            async with engine.begin() as conn:
+            async with engine.connect() as conn:
                 row = (await conn.execute(_PRESENT)).one()
-                if (row.cols == 3 and row.tbl == 1 and row.ucol == 2 and row.soh_nullable == 1
-                        and row.mtbl == len(MIGRATION_ONLY_TABLE_NAMES) and row.dedup_idx == 1):
-                    return True
-                await conn.execute(text("SET LOCAL lock_timeout = '10s'"))
-                await conn.execute(text(f"SELECT pg_advisory_xact_lock({_LOCK_KEY})"))
-                for stmt in _STATEMENTS + _MIGRATION_ONLY_TABLES:   # every statement is IF NOT EXISTS: safe to repeat
-                    await conn.execute(text(stmt))
-            logger.warning("Schema additions (trip edit/delete, users.show_commands, users.token_version, nullable SoH, "
-                           "migration-only AI/Battery Passport/geocoding tables) were missing and have been created.")
+            core_ok = row.cols == 3 and row.tbl == 1 and row.ucol == 2 and row.soh_nullable == 1
+            tables_ok = row.mtbl == len(MIGRATION_ONLY_TABLE_NAMES) and row.dedup_idx == 1
+            if core_ok and tables_ok:
+                return True
+            if not core_ok:
+                await _run_group(engine, _STATEMENTS)
+                logger.warning("Schema additions (trip edit/delete, users.show_commands, users.token_version, "
+                               "nullable SoH) were missing and have been created.")
+            if not tables_ok:
+                await _run_group(engine, _PLAIN_STATEMENTS)
+                try:
+                    await _run_group(engine, _VECTOR_STATEMENTS)
+                    logger.warning("Migration-only tables (AI, Battery Passport, geocoding) were missing and have been created.")
+                except Exception as exc:  # noqa: BLE001
+                    logger.error("The AI tables (ai_embeddings) could not be created: %s. Install the pgvector "
+                                 "extension (the pgvector/pgvector image has it) or run `alembic upgrade head` "
+                                 "as a superuser; everything else was repaired.", exc)
             return True
         except Exception:  # noqa: BLE001
             logger.warning("ensure_trip_edit_schema attempt %d/%d failed", attempt, attempts, exc_info=attempt == attempts)

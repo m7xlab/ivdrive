@@ -151,3 +151,25 @@ def test_every_migration_only_table_is_in_the_presence_check():
     for name in se.MIGRATION_ONLY_TABLE_NAMES:
         assert f"'{name}'" in present, f"{name} is created by the repair but not checked for"
         assert f"CREATE TABLE IF NOT EXISTS {name} " in "\n".join(se._MIGRATION_ONLY_TABLES)
+
+
+@pytest.mark.asyncio
+async def test_a_postgres_without_pgvector_still_gets_every_other_repair(replay_sessionmaker, monkeypatch):
+    """PR #253 review: one transaction for everything would roll back the sign-in repairs when the
+    pgvector statements fail (no superuser, extension not installed)."""
+    from sqlalchemy import text
+    from app.services import schema_ensure as se
+    monkeypatch.setattr(se, "_VECTOR_STATEMENTS", ("CREATE EXTENSION IF NOT EXISTS this_extension_does_not_exist",))
+    engine = replay_sessionmaker.kw["bind"]
+    async with engine.begin() as conn:                       # take the core repairs away first
+        await conn.execute(text("ALTER TABLE users DROP COLUMN token_version"))
+    assert await se.ensure_trip_edit_schema(engine) is True
+    async with engine.connect() as conn:
+        core = (await conn.execute(text(
+            "SELECT count(*) FROM information_schema.columns WHERE table_name='users' AND column_name='token_version'"))).scalar_one()
+        plain = (await conn.execute(text(
+            "SELECT count(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_name = ANY(:n)"),
+            {"n": [t for t in se.MIGRATION_ONLY_TABLE_NAMES if t != "ai_embeddings"]})).scalar_one()
+        ai = (await conn.execute(text(
+            "SELECT count(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='ai_embeddings'"))).scalar_one()
+    assert core == 1 and plain == len(se.MIGRATION_ONLY_TABLE_NAMES) - 1 and ai == 0
