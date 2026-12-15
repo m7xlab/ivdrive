@@ -25,8 +25,9 @@ Methods:
   3. cell_imbalance         monthly trend of imbalance_mv
   4. throughput             total kWh throughput vs expected
   5. fleet_benchmark        similar-age fleet average (model_year peer group)
-  6. range_drift_over_time  median range of the earlier half of the recorded data vs
-                             the later half (split at the data's median timestamp)
+  6. range_drift_over_time  one median full-charge range per calendar day (UTC), the
+                             earlier half of those days vs the later half (#224: a day
+                             counts once however often the car was polled)
 
 A stored result is reused by the API only while ``cache_is_fresh`` (24 h, same lookback).
 """
@@ -737,11 +738,13 @@ async def estimate_range_drift_over_time(
     lookback_days: int = 365,
 ) -> MethodResult:
     """
-    Compare median full-charge range in the earlier half of the recorded data with the later half.
-    The split is at the median timestamp of the data itself, not at the middle of the lookback
-    window: a car that joined three months ago has all its samples in the "second half" of a
-    365-day window (#218: 11,982 samples, "no data in first or second half"). The two halves
-    must be at least MIN_HALF_SPAN_DAYS apart to say anything about drift.
+    Compare the median full-charge range of the earlier half of the recorded days with the later half.
+    The samples are first folded into one median per calendar day (UTC) and each day counts once
+    (#224: 12,217 samples over 75 days, 240 a day in September and 30 a day in November, put the
+    sample-count split 25 days apart; by day the halves are 38 days apart). The split is at the
+    median day of the data itself, not at the middle of the lookback window: a car that joined
+    three months ago has all its samples in the "second half" of a 365-day window (#218). The two
+    halves must be at least MIN_HALF_SPAN_DAYS apart to say anything about drift.
     """
     cutoff = datetime.now(timezone.utc) - timedelta(days=lookback_days)
     rows = (await db.execute(
@@ -753,45 +756,56 @@ async def estimate_range_drift_over_time(
         .where(DriveRangeEstimatedFull.range_estimated_full > 0)
         .order_by(DriveRangeEstimatedFull.last_date.asc())
     )).scalars().all()
+    by_day: Dict[Any, List[float]] = {}
+    for r in rows:
+        by_day.setdefault(_utc_day(r.last_date), []).append(r.range_estimated_full)
+    days = sorted(by_day)                                   # one observation per calendar day
+    daily_median = {d: statistics.median(v) for d, v in by_day.items()}
     if len(rows) < 10:
         return MethodResult(
             method="range_drift_over_time", soh_pct=None,
             sample_count=len(rows), confidence=CONF_LOW,
             inputs={"reason": "need >= 10 range samples", "lookback_days": lookback_days},
+            extra={"day_count": len(days)},
         )
     first_day, last_day = rows[0].last_date, rows[-1].last_date
     span_days = (last_day - first_day).total_seconds() / 86400.0
-    mid = rows[len(rows) // 2].last_date
-    first_rows = [r for r in rows if r.last_date < mid]
-    second_rows = [r for r in rows if r.last_date >= mid]
-    first_mid = first_rows[len(first_rows) // 2].last_date if first_rows else None
-    second_mid = second_rows[len(second_rows) // 2].last_date if second_rows else None
-    halves_apart_days = ((second_mid - first_mid).total_seconds() / 86400.0 if first_mid and second_mid else 0.0)
+    first_days = days[:len(days) // 2]
+    second_days = days[len(days) // 2:]
+    first_mid = first_days[len(first_days) // 2] if first_days else None
+    second_mid = second_days[len(second_days) // 2] if second_days else None
+    halves_apart_days = float((second_mid - first_mid).days) if first_mid and second_mid else 0.0
     data_window = {"first_sample": first_day.date().isoformat(), "last_sample": last_day.date().isoformat(),
-                   "span_days": round(span_days, 1), "samples_first_half": len(first_rows),
-                   "samples_second_half": len(second_rows), "halves_apart_days": round(halves_apart_days, 1),
-                   "first_half_median_date": first_mid.date().isoformat() if first_mid else None,
-                   "second_half_median_date": second_mid.date().isoformat() if second_mid else None,
+                   "span_days": round(span_days, 1), "days_with_data": len(days),
+                   "days_first_half": len(first_days), "days_second_half": len(second_days),
+                   "samples_first_half": sum(len(by_day[d]) for d in first_days),
+                   "samples_second_half": sum(len(by_day[d]) for d in second_days),
+                   "halves_apart_days": round(halves_apart_days, 1),
+                   "first_half_median_date": first_mid.isoformat() if first_mid else None,
+                   "second_half_median_date": second_mid.isoformat() if second_mid else None,
                    "lookback_days": lookback_days}
-    if not first_rows or not second_rows or halves_apart_days < MIN_HALF_SPAN_DAYS:
+    if not first_days or not second_days or halves_apart_days < MIN_HALF_SPAN_DAYS:
         # #218: the reporter asked why 11,982 samples give no comparison, and how they fall between
-        # the halves. Name the span, the count and median day of each half, and the gap needed.
+        # the halves. Name the span, the days and median day of each half, and the gap needed.
         return MethodResult(
             method="range_drift_over_time", soh_pct=None,
             sample_count=len(rows), confidence=CONF_LOW,
-            inputs={"reason": f"the {len(rows)} samples span only {span_days:.0f} days "
-                              f"({first_day.date()} to {last_day.date()}): {len(first_rows)} in the earlier half "
-                              f"(median day {first_mid.date() if first_mid else 'n/a'}), {len(second_rows)} in the later half "
-                              f"(median day {second_mid.date() if second_mid else 'n/a'}), {halves_apart_days:.0f} days apart; "
+            inputs={"reason": f"the {len(rows)} samples on {len(days)} day{'s' if len(days) != 1 else ''} "
+                              f"span only {span_days:.0f} days ({first_day.date()} to {last_day.date()}): "
+                              f"{len(first_days)} days in the earlier half (median day {first_mid or 'n/a'}), "
+                              f"{len(second_days)} days in the later half (median day {second_mid or 'n/a'}), "
+                              f"{halves_apart_days:.0f} days apart; "
                               f"the halves need to be >= {MIN_HALF_SPAN_DAYS} days apart to measure drift", **data_window},
+            extra={"day_count": len(days)},
         )
-    first_med = statistics.median([r.range_estimated_full for r in first_rows])
-    second_med = statistics.median([r.range_estimated_full for r in second_rows])
+    first_med = statistics.median([daily_median[d] for d in first_days])
+    second_med = statistics.median([daily_median[d] for d in second_days])
     if first_med <= 0:
         return MethodResult(
             method="range_drift_over_time", soh_pct=None,
             sample_count=len(rows), confidence=CONF_LOW,
             inputs={"reason": "first_half median is 0", **data_window},
+            extra={"day_count": len(days)},
         )
     retention = second_med / first_med
     if retention > 1.0 + RANGE_RISE_TOLERANCE:
@@ -803,7 +817,7 @@ async def estimate_range_drift_over_time(
                               f"({(retention - 1) * 100:.1f} %): season or driving style dominates, no degradation signal",
                     **data_window},
             extra={"first_half_median_km": round(first_med, 1), "second_half_median_km": round(second_med, 1),
-                   "retention_pct": round(retention * 100.0, 2)},
+                   "retention_pct": round(retention * 100.0, 2), "day_count": len(days)},
         )
     soh_pct = _clamp_soh(retention * 100.0)
     return MethodResult(
@@ -814,8 +828,16 @@ async def estimate_range_drift_over_time(
         inputs=data_window,
         extra={"first_half_median_km": round(first_med, 1),
                "second_half_median_km": round(second_med, 1),
-               "retention_pct": round(retention * 100.0, 2)},
+               "retention_pct": round(retention * 100.0, 2),
+               "day_count": len(days)},
     )
+
+
+def _utc_day(ts: datetime):
+    """Calendar day of a timestamp in UTC (a naive value is taken as UTC)."""
+    if ts.tzinfo is None:
+        return ts.date()
+    return ts.astimezone(timezone.utc).date()
 
 
 async def compute_full_analytics(
