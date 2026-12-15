@@ -1,9 +1,6 @@
-# PR-Agent (Qodo) repository settings. The workflow in .github/workflows/pr-agent.yml sets the model.
-#
-# Why this file exists: PR-Agent caps the diff it sends at config.max_model_tokens (default 32 000)
-# whatever the model can take, so on a 30-file PR the review and the suggestions silently skipped
-# two thirds of the files ("Review coverage: not included because of the token budget").
-# Gemini 3.1 Pro takes 1M tokens; 400k leaves room for the prompt and the answer.
+# PR-Agent repository settings. The model and the token budget are set in .github/workflows/pr-agent.yml
+# (PR-Agent reads this file from the default branch, so a budget change must also be in the workflow
+# to apply to the PR that introduces it).
 
 [config]
 max_model_tokens = 400000
@@ -11,10 +8,46 @@ ai_timeout = 600                  # seconds per model call; a 60k-token review n
 large_patch_policy = "clip"       # if a single file is still too big, clip it rather than drop it
 
 [pr_reviewer]
+num_max_findings = 6
+require_tests_review = true
+require_security_review = true
 enable_large_pr_chunking = true   # review the diff in chunks and merge, instead of dropping files
-final_update_message = false  # no 'Persistent review updated' stub comment per push; the guide is updated in place
+final_update_message = false      # no 'Persistent review updated' stub comment per push
 max_number_of_calls = 6
+extra_instructions = """\
+You are reviewing iVDrive, a self-hosted telemetry and statistics app for Škoda electric cars:
+FastAPI backend (backend/app: api, services, models, Alembic migrations), a collector worker built
+from the same code, a Next.js frontend (frontend/src), PostgreSQL with pgvector, Valkey.
+
+Prioritise, and report only what the diff supports:
+
+1. Security: secrets, tokens, VINs or e-mail addresses in code or log lines; auth and session
+   changes (cookies, CSRF, JWT version, rate limits in services/auth_guard.py); anything the AI
+   assistant's SQL tool can reach (services/ai_sql_guard.py allow-lists; the migrations must grant
+   the restricted role exactly the same relations).
+2. Škoda login and polling: every login must go through services/login_guard.py (shared freeze,
+   strikes, one manual attempt per minute per car); a new failure type must be classified so the
+   collector counts a strike or backs off, never retries every cycle. Never gate logic on
+   "plugged in" or a DISCONNECTED state; CONNECT_CABLE is the idle state.
+3. Upgrade safety: a migration that an existing installation applies with `alembic upgrade head`;
+   a column the API reads at startup must also be in services/schema_ensure.py; one Alembic head.
+4. Trips and charging (services/analytics.py, trip_reconcile.py): session times and levels only
+   move forward; an odometer-based close is valid only when not charging; a car that is charging is
+   not driving; edited trips and deleted-trip tombstones are never recreated or changed.
+5. Statistics: unknown values stay NULL (never 0); a 0 kWh trip with distance is unknown energy.
+6. Tests: a behaviour change needs a test that fails without the change (unit test, or a replay
+   test under backend/tests/replay built from polls). Say so when it is missing.
+
+Do not comment on formatting or style. Be specific: name the file, the line and the risk.
+"""
+
+[pr_description]
+generate_ai_title = false
+add_original_user_description = true
+publish_labels = false
 
 [pr_code_suggestions]
+focus_only_on_problems = true
+suggestions_score_threshold = 6
 max_number_of_calls = 6
 enable_suggestions_coverage_footer = true   # say which files, if any, were still left out

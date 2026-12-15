@@ -1,0 +1,57 @@
+name: PR checks
+
+# The pull request title must follow Conventional Commits: with squash merges it becomes the commit
+# on main, and release-please reads those commits to decide the next version and write the changelog
+# (fix: -> patch, feat: -> minor, "feat!:" or a BREAKING CHANGE footer -> major).
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  title:
+    name: Conventional title
+    runs-on: ubuntu-24.04
+    permissions:
+      pull-requests: read
+    steps:
+      - uses: amannn/action-semantic-pull-request@66e72920af32222769c386d81f89656ebcb6d6d5 # v6.1.4
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          types: |
+            feat
+            fix
+            perf
+            refactor
+            docs
+            test
+            build
+            ci
+            chore
+            revert
+          requireScope: false
+
+  description:
+    name: Description filled in
+    if: github.actor != 'dependabot[bot]' && !startsWith(github.head_ref, 'release-please--')
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check summary and type of change
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          clean=$(printf '%s' "$BODY" | perl -0pe 's/<!--.*?-->//gs')
+          summary=$(printf '%s\n' "$clean" | awk '/^## Summary/{f=1;next}/^## /{f=0}f' | tr -d '[:space:]')
+          checked=$(printf '%s\n' "$clean" | awk '/^## Type of change/{f=1;next}/^## /{f=0}f' | grep -c '\[[xX]\]' || true)
+          if [ "${#summary}" -lt 20 ]; then
+            echo "::error::Fill in the Summary section of the pull request (at least 20 characters)."; exit 1
+          fi
+          if [ "$checked" -eq 0 ]; then
+            echo "::error::Tick at least one box under Type of change."; exit 1
+          fi
+          echo "Description OK."

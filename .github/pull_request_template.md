@@ -1,41 +1,22 @@
-## 📋 Summary
+## Summary
 
-Ship the public marketing surface for iVDrive without changing self-host UX. Adds an optional landing image (static Next.js + Caddy) and Docusaurus docs so newcomers understand the product before signing in, while mobile and signed-in users still reach the console directly.
+<!-- What does this change and why? At least a few sentences; this is checked.
+     Link issues: "Fixes #123" closes the issue on merge, "Refs #123" keeps it open. -->
 
-- Marketing site: home, features, roadmap (2026–2028 VW Group EV plan), sponsors, about, open source, community
-- Caddy dual-routing on `/`: desktop guest → landing; auth cookie / mobile UA → app; crawlers → landing
-- `docker-compose.landing.yml` overlay; self-host `docker compose up` alone is unchanged (console at `/`)
-- User documentation under `documentation/` served at `/docs/`
-- Fresh product screenshots and GitHub issue-forms / funding / PR template refresh
-- Deploy runbook uses placeholders only (no internal host/path data)
-
----
-
-## 🧩 Type of Change
+## Type of change
 
 - [ ] Bug fix
-- [x] Feature
-- [x] Documentation / marketing
-- [ ] Refactor / chore
-- [ ] Breaking change
-
----
+- [ ] New feature
+- [ ] Documentation
+- [ ] Refactoring, CI or maintenance
 
 ## Checklist
 
-- [x] I have tested locally (`docker compose` or frontend/backend dev)
-- [x] UI changes include screenshots (light + dark when relevant)
-- [x] Docs updated if behaviour or setup changed
-- [x] No secrets / tokens / full VINs in the diff
+- [ ] Tests added or updated, and the backend suite passes locally (`pytest tests --ignore=tests/test_auth.py` with a local Postgres)
+- [ ] Documentation and CHANGELOG-relevant notes updated where behaviour, setup or upgrade steps changed
+- [ ] Title follows Conventional Commits (`fix: …`, `feat: …`, `docs: …`); it becomes the commit on main and drives the release version
+- [ ] No secrets, tokens, full VINs or personal data in code, logs or screenshots
 
----
+## Related issues
 
-## Screenshots
-
-Product UI shots live in `assets/screenshots/` and `landing/public/marketing/` (dashboard, charging curve, battery SoH, light + dark). Landing was visually QA'd at desktop and mobile widths.
-
----
-
-## Related Issues
-
-Public roadmap / marketing surface for the upcoming release. No issue number.
+<!-- Fixes #… / Refs #… -->

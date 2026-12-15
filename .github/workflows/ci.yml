@@ -1,0 +1,149 @@
+name: CI
+
+# Lint, type-check and test on every pull request and on main. The backend tests run against a real
+# PostgreSQL (pgvector) service so the replay tests are not skipped; locally they need the same.
+# The merge queue tests each PR on a temporary branch and waits for the required checks there, so
+# `merge_group` must stay in the triggers or the queue hangs (PR #245).
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  merge_group:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-24.04
+    outputs:
+      backend: ${{ steps.paths.outputs.backend }}
+      frontend: ${{ steps.paths.outputs.frontend }}
+      images: ${{ steps.images.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: paths
+        with:
+          filters: |
+            backend:
+              - 'backend/**'
+              - '.github/workflows/ci.yml'
+            frontend:
+              - 'frontend/**'
+              - '.github/workflows/ci.yml'
+            images:
+              - 'backend/Dockerfile'
+              - 'backend/requirements*'
+              - 'frontend/Dockerfile'
+              - 'frontend/package*.json'
+              - '.github/workflows/build-images.yml'
+              - '.trivyignore'
+      - name: Images to build on this change
+        id: images
+        env:
+          BACKEND: ${{ steps.paths.outputs.backend }}
+          FRONTEND: ${{ steps.paths.outputs.frontend }}
+          IMAGES: ${{ steps.paths.outputs.images }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          list='[]'
+          if [ "$EVENT" != "pull_request" ] || [ "$IMAGES" = "true" ]; then
+            list='["api","collector","web"]'
+          else
+            [ "$BACKEND" = "true" ] && list='["api","collector"]'
+            [ "$FRONTEND" = "true" ] && list='["web"]'
+          fi
+          echo "matrix=$list" >> "$GITHUB_OUTPUT"
+
+  backend:
+    name: Backend
+    needs: changes
+    if: needs.changes.outputs.backend == 'true' || github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_USER: ivdrive
+          POSTGRES_PASSWORD: ivdrive
+          POSTGRES_DB: ivdrive
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ivdrive" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      DATABASE_URL: postgresql+asyncpg://ivdrive:ivdrive@localhost:5432/ivdrive
+      # Required by the settings validator; no Valkey runs here and every caller falls back.
+      VALKEY_URL: valkey://localhost:6379/0
+      # Throw-away CI values: the settings refuse placeholder-looking secrets and warn on short keys.
+      JWT_SECRET_KEY: 4f1c9e2b7a6d4c3e8b9f0a1d2c3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e
+      ENCRYPTION_KEY: 9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt ruff pytest==9.1.1 pytest-asyncio==1.4.0
+      - name: ruff
+        run: ruff check app tests
+      - name: pytest
+        # test_auth uses SQLite, which cannot create the JSONB column; it is excluded everywhere.
+        run: python -m pytest tests -q -p no:cacheprovider --ignore=tests/test_auth.py
+      - name: Replay tests really ran
+        # A skipped replay suite means Postgres was not reachable: that is a CI defect, not a pass.
+        run: python -m pytest tests/replay -q -p no:cacheprovider -rs 2>&1 | tee replay.log | tail -1; ! grep -q "Postgres not reachable" replay.log
+
+  frontend:
+    name: Frontend
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true' || github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --legacy-peer-deps
+      - run: npx tsc --noEmit
+      # Errors fail the build; the remaining react-hooks/set-state-in-effect warnings are reported only.
+      - run: npm run lint
+      - run: npx vitest run
+
+  images:
+    name: Images
+    needs: changes
+    if: needs.changes.outputs.images != '[]' && github.event_name == 'pull_request'
+    # A called workflow may only use permissions the calling job grants; the build job declares
+    # the release-mode ones too, so they are granted here (unused in pr mode).
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+      security-events: write
+    uses: ./.github/workflows/build-images.yml
+    with:
+      images: ${{ needs.changes.outputs.images }}
+      mode: pr
+    secrets: inherit
