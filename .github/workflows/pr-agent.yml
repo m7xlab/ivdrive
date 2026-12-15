@@ -1,39 +1,42 @@
-name: PR Agent (Gemini)
+name: PR Agent
+
+# AI review of pull requests with PR-Agent (https://github.com/the-pr-agent/pr-agent).
+# Model: MiMo through its OpenAI-compatible endpoint (same setup as fast2.dev-platform).
+# Review rules live in .pr_agent.toml, which PR-Agent reads from the default branch, so the token
+# budget that must apply to the PR introducing a change is set here as well.
 
 on:
   pull_request:
     branches: [main, development]
-    types: [opened, reopened, ready_for_review, synchronize]   # synchronize: every push is reviewed, not only the opening commit
+    types: [opened, reopened, ready_for_review, synchronize]   # synchronize: every push is reviewed
   issue_comment:
 
 # One review per PR at a time: a new push cancels the run still going for the previous commit.
-# Three chunked reviews on a 400k budget running side by side exhaust the Gemini per-minute quota.
 concurrency:
-  group: pr-agent-${{ github.event.pull_request.number || github.event.issue.number || github.ref }}
+  group: pr-agent-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.issue.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   pr_agent_job:
     if: ${{ github.event.sender.type != 'Bot' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       issues: write
       pull-requests: write
       contents: write
     steps:
-      - name: PR Agent action step
-        uses: qodo-ai/pr-agent@main
+      - name: PR Agent
+        uses: the-pr-agent/pr-agent@e34269a5faca6de7c5ef29b0a8eee417ee3019d0 # v0.51.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          config.model: "gemini/gemini-4-carbon"
-          config.fallback_models: '["gemini/gemini-4-carbon", "gemini/gemini-4-argon" , "gemini/gemini-3-flash-preview"]'
+          OPENAI.KEY: ${{ secrets.PR_AGENT_API_KEY }}
+          OPENAI.API_BASE: "https://token-plan-ams.xiaomimimo.com/v1"
+          config.model: "openai/mimo-v2.6-pro"
+          config.fallback_models: '["openai/mimo-v2.6-pro"]'
           config.custom_model_max_tokens: "1000000"
-          # PR-Agent clips the diff it sends at config.max_model_tokens (default 32 000) whatever the
-          # model can take, and reads .pr_agent.toml from the default branch, not the PR branch, so
-          # the review budget has to be set here to apply to the PR that introduces it.
+          # PR-Agent clips the diff at config.max_model_tokens (default 32 000) whatever the model takes.
           config.max_model_tokens: "400000"
-          # A full-diff review of this size takes a reasoning model longer than the 120 s default per
-          # call; the run logged "litellm.Timeout: Timeout passed=120.0" and retried until cancelled.
+          # A full-diff review of this size takes longer than the 120 s default per call.
           config.ai_timeout: "600"
           config.large_patch_policy: "clip"
           pr_reviewer.enable_large_pr_chunking: "true"
@@ -41,7 +44,6 @@ jobs:
           pr_reviewer.max_number_of_calls: "6"
           pr_code_suggestions.max_number_of_calls: "6"
           pr_code_suggestions.enable_suggestions_coverage_footer: "true"
-          GOOGLE_AI_STUDIO.GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           github_action_config.auto_review: "true"
           github_action_config.auto_describe: "true"
           github_action_config.auto_improve: "true"

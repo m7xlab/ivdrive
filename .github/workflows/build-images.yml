@@ -1,0 +1,225 @@
+name: Build images
+
+# Reusable: builds ivdrive-api, ivdrive-collector (backend/Dockerfile targets) and ivdrive-web.
+#   pr:      linux/amd64, loaded locally, Trivy gate on fixable CRITICAL CVEs, nothing pushed.
+#   release: linux/amd64 + arm64, pushed to Docker Hub and GHCR as :<version> and :latest, with
+#            SBOM, provenance and a keyless cosign signature. A tag that already exists is refused.
+# NEXT_PUBLIC_* values are inlined by `next build`. NEXT_PUBLIC_API_URL stays empty so the browser
+# uses same-origin /api/* (baking http://localhost:8000 broke production login, CSP connect-src 'self').
+
+on:
+  workflow_call:
+    inputs:
+      images:
+        description: JSON list of image slugs to build, e.g. ["api","collector","web"]
+        required: true
+        type: string
+      mode:
+        description: "pr: build and scan, no push · release: push <version> and :latest"
+        required: true
+        type: string
+      version:
+        description: Image tag for release mode, e.g. v1.4.5
+        required: false
+        type: string
+        default: ""
+    secrets:
+      DOCKERHUB_ACCESS_KEY:
+        required: false
+      NEXT_PUBLIC_CARTO_BASEMAPS_API_KEY:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: ${{ matrix.slug }}
+    if: inputs.images != '[]'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        slug: ${{ fromJson(inputs.images) }}
+    env:
+      DOCKERHUB_IMAGE: docker.io/m7xlab/ivdrive-${{ matrix.slug }}
+      GHCR_IMAGE: ghcr.io/m7xlab/ivdrive-${{ matrix.slug }}
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # One matrix key (slug) keeps the build set equal to the input list; an `include` entry that
+      # matched no slug would be added as an extra build.
+      - name: Image facts
+        id: facts
+        env:
+          SLUG: ${{ matrix.slug }}
+        run: |
+          case "$SLUG" in
+            api)       echo "context=./backend";  echo "dockerfile=./backend/Dockerfile";  echo "target=api" ;;
+            collector) echo "context=./backend";  echo "dockerfile=./backend/Dockerfile";  echo "target=collector" ;;
+            web)       echo "context=./frontend"; echo "dockerfile=./frontend/Dockerfile"; echo "target=" ;;
+            *) echo "::error::unknown image slug '$SLUG'"; exit 1 ;;
+          esac >> "$GITHUB_OUTPUT"
+
+      - name: Release inputs
+        if: inputs.mode == 'release'
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          case "$VERSION" in
+            v[0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "::error::release mode needs a version like v1.4.5, got '$VERSION'"; exit 1 ;;
+          esac
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        if: inputs.mode == 'release'
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Tags and build args
+        id: meta
+        env:
+          MODE: ${{ inputs.mode }}
+          VERSION: ${{ inputs.version }}
+          SLUG: ${{ matrix.slug }}
+          CARTO_KEY: ${{ secrets.NEXT_PUBLIC_CARTO_BASEMAPS_API_KEY }}
+        run: |
+          short="${GITHUB_SHA::7}"
+          case "$MODE" in
+            pr)      tags="scan/ivdrive-${{ matrix.slug }}:${short}" ;;
+            release) tags="${DOCKERHUB_IMAGE}:${VERSION},${DOCKERHUB_IMAGE}:latest,${GHCR_IMAGE}:${VERSION},${GHCR_IMAGE}:latest" ;;
+            *) echo "::error::unknown mode $MODE"; exit 1 ;;
+          esac
+          echo "tags=${tags}" >> "$GITHUB_OUTPUT"
+          if [ "$SLUG" = "web" ]; then
+            if [ "$MODE" = "release" ] && [ -z "$CARTO_KEY" ]; then
+              echo "::error::Set repo secret NEXT_PUBLIC_CARTO_BASEMAPS_API_KEY before releasing the web image."; exit 1
+            fi
+            {
+              echo "args<<EOF"
+              echo "NEXT_PUBLIC_API_URL="
+              echo "NEXT_PUBLIC_CARTO_BASEMAPS_API_KEY=${CARTO_KEY}"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+          else
+            echo "args=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Log in to Docker Hub
+        if: inputs.mode == 'release'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: m7xlab
+          password: ${{ secrets.DOCKERHUB_ACCESS_KEY }}
+
+      - name: Log in to GHCR
+        if: inputs.mode == 'release'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Refuse to overwrite a released tag
+        if: inputs.mode == 'release'
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if docker buildx imagetools inspect "${DOCKERHUB_IMAGE}:${VERSION}" >/dev/null 2>&1; then
+            echo "::error::${DOCKERHUB_IMAGE}:${VERSION} already exists. Released tags are immutable; release a new version."
+            exit 1
+          fi
+
+      - name: Build${{ inputs.mode == 'release' && ' and push' || '' }}
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ steps.facts.outputs.context }}
+          file: ${{ steps.facts.outputs.dockerfile }}
+          target: ${{ steps.facts.outputs.target }}
+          platforms: ${{ inputs.mode == 'pr' && 'linux/amd64' || 'linux/amd64,linux/arm64' }}
+          push: ${{ inputs.mode == 'release' }}
+          load: ${{ inputs.mode == 'pr' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          build-args: ${{ steps.meta.outputs.args }}
+          labels: |
+            org.opencontainers.image.title=ivdrive-${{ matrix.slug }}
+            org.opencontainers.image.version=${{ inputs.version }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=Elastic-2.0
+            org.opencontainers.image.vendor=M7XLab
+          sbom: ${{ inputs.mode == 'release' }}
+          provenance: ${{ inputs.mode == 'release' && 'mode=max' || 'false' }}
+          no-cache: ${{ inputs.mode == 'release' }}
+          cache-from: type=gha,scope=${{ matrix.slug }}
+          cache-to: type=gha,scope=${{ matrix.slug }},mode=max
+
+      - name: Trivy scan (fail on fixable CRITICAL)
+        id: scan
+        if: inputs.mode == 'pr'
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.meta.outputs.tags }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          trivyignores: .trivyignore
+
+      # A CRITICAL finding is usually an outdated base layer served from the build cache: rebuild
+      # once without the cache before failing the PR on it.
+      - name: Rebuild without cache
+        if: inputs.mode == 'pr' && steps.scan.outcome == 'failure'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ steps.facts.outputs.context }}
+          file: ${{ steps.facts.outputs.dockerfile }}
+          target: ${{ steps.facts.outputs.target }}
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: ${{ steps.meta.outputs.tags }}
+          build-args: ${{ steps.meta.outputs.args }}
+          provenance: false
+          no-cache: true
+          cache-to: type=gha,scope=${{ matrix.slug }},mode=max
+
+      - name: Trivy scan after rebuild (fail on fixable CRITICAL)
+        if: inputs.mode == 'pr' && steps.scan.outcome == 'failure'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.meta.outputs.tags }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          trivyignores: .trivyignore
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: inputs.mode == 'release'
+
+      - name: Sign with cosign (keyless)
+        if: inputs.mode == 'release'
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          cosign sign --yes "${DOCKERHUB_IMAGE}@${DIGEST}"
+          cosign sign --yes "${GHCR_IMAGE}@${DIGEST}"
+
+      - name: Build provenance attestation
+        if: inputs.mode == 'release'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.GHCR_IMAGE }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
