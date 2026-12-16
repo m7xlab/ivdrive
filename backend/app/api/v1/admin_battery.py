@@ -155,7 +155,7 @@ async def list_user_battery_access(
           alerts.open_alerts
         FROM users u
         LEFT JOIN user_vehicles uv ON uv.user_id = u.id
-        {ELIGIBILITY_JOINS_SQL}
+        {ELIGIBILITY_JOINS_SQL.replace("o.user_id = uv.user_id", "o.user_id = u.id")}
         LEFT JOIN LATERAL (
           SELECT COUNT(*)::int AS open_alerts
           FROM battery_soh_alerts

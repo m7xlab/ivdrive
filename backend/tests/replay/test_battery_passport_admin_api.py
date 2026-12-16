@@ -354,3 +354,23 @@ async def test_usage_summary_carries_exact_fleet_counts(api):
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["vehicles_total"] == 1 and body["sent_this_month"] == 0 and body["reports_total"] == 0
+
+
+async def test_a_user_without_a_vehicle_keeps_their_override_in_the_users_list(api, replay_sessionmaker):
+    """Review of #256: the override join went through user_vehicles, so a vehicle-less user showed no
+    override and a save from the dialog would have cleared it."""
+    import uuid
+    from app.models.user import User
+    from app.security import get_password_hash
+    su, _plain, _ctx = api
+    async with replay_sessionmaker() as s:
+        lonely = User(id=uuid.uuid4(), email=f"lonely-{uuid.uuid4().hex[:8]}@example.com", password_hash=get_password_hash(PASSWORD))
+        s.add(lonely)
+        await s.commit()
+        lonely_id = lonely.id
+    r = await su.put(f"{ADMIN}/users/{lonely_id}", json={"tier_override": "plus", "note": "no car yet"}, headers=_csrf(su))
+    assert r.status_code == 200, r.text
+    row = next(u for u in (await su.get(f"{ADMIN}/users")).json() if u["user_id"] == str(lonely_id))
+    assert row["user_vehicle_id"] is None
+    assert row["tier_override"] == "plus" and row["note"] == "no car yet" and row["has_override"] is True
+    assert row["effective_tier"] == "plus"
