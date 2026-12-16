@@ -65,7 +65,7 @@ from app.services.cache import invalidate_vehicle_cache
 from app.services.crypto import decrypt_field, encrypt_field, hash_field
 from app.services.events import publish_vehicle_deleted, publish_vehicle_linked, publish_vehicle_refresh, publish_vehicle_updated
 from app.services.external_apis import reverse_geocode_address
-from app.services import login_guard
+from app.services import login_guard, time_budget
 from app.services.login_guard import (
     LoginInvalidCredentialsError, LoginRefusedError, LoginThrottledError,
 )
@@ -1858,110 +1858,37 @@ async def get_top_places(
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Top places by parked duration, using geofence-matched GPS coordinates.
-    - Known geofences: group by geofence_id → single row per geofence, use geofence center coords
-    - Unknown locations: group by actual GPS coords → multiple rows, each with real lat/lon
+    Top places by time spent there, from stays built poll by poll (app.services.time_budget).
+    - Known geofences: one row per geofence at the geofence centre
+    - Unknown locations: one row per 4-dp grid cell (~11 m), reverse geocoded
+
+    Not from `v_place_stay_durations`: that view takes each PARKED band of `vehicle_states` as a
+    stay, and the collector closes a band after one parked poll, so a night at home became a
+    dozen 30-minute "stays". The view stays in place for other readers (AI SQL tool).
     """
     vehicle = await _get_user_vehicle(vehicle_id, user, db)
-
-    sql = text("""
-        WITH place_durations AS (
-            SELECT
-                p.user_vehicle_id,
-                p.first_date,
-                p.last_date,
-                p.duration_seconds,
-                p.geofence_id,
-                p.geofence_name,
-                p.geofence_address,
-                p.is_unknown_location,
-                p.parked_lat,
-                p.parked_lon,
-                -- For geofence matches use geofence center; for unknown use actual GPS
-                COALESCE(g.latitude, p.parked_lat) as location_lat,
-                COALESCE(g.longitude, p.parked_lon) as location_lon
-            FROM v_place_stay_durations p
-            LEFT JOIN geofences g ON g.id = p.geofence_id
-            WHERE p.user_vehicle_id = :vid
-              AND p.parked_lat IS NOT NULL
-              AND p.parked_lon IS NOT NULL
-        ),
-        filtered AS (
-            SELECT *
-            FROM place_durations
-            WHERE location_lat IS NOT NULL AND location_lon IS NOT NULL
-              AND first_date >= COALESCE(:from_dt, '1970-01-01'::timestamptz)
-              AND last_date <= COALESCE(:to_dt, '2100-01-01'::timestamptz)
-        ),
-        aggregated AS (
-            SELECT
-                user_vehicle_id,
-                geofence_id,
-                COALESCE(geofence_name, 'Unknown Location') as place_name,
-                geofence_address,
-                -- Known geofences: use exact geofence center coords; unknown: round to 4dp (≈11m grid)
-                CASE WHEN geofence_id IS NOT NULL THEN location_lat
-                     ELSE ROUND(location_lat::numeric, 4)::double precision END as latitude,
-                CASE WHEN geofence_id IS NOT NULL THEN location_lon
-                     ELSE ROUND(location_lon::numeric, 4)::double precision END as longitude,
-                SUM(duration_seconds) as total_seconds,
-                COUNT(*) as stay_count,
-                is_unknown_location
-            FROM filtered
-            GROUP BY
-                user_vehicle_id,
-                geofence_id,
-                geofence_name,
-                geofence_address,
-                CASE WHEN geofence_id IS NOT NULL THEN location_lat
-                     ELSE ROUND(location_lat::numeric, 4)::double precision END,
-                CASE WHEN geofence_id IS NOT NULL THEN location_lon
-                     ELSE ROUND(location_lon::numeric, 4)::double precision END,
-                is_unknown_location
-        )
-        SELECT
-            user_vehicle_id,
-            geofence_id,
-            place_name,
-            geofence_address,
-            latitude,
-            longitude,
-            total_seconds,
-            stay_count,
-            is_unknown_location
-        FROM aggregated
-        ORDER BY total_seconds DESC
-        LIMIT :lim
-    """)
-
-    result = await db.execute(sql, {
-        "vid": str(vehicle.id),
-        "from_dt": from_date,
-        "to_dt": to_date,
-        "lim": limit,
-    })
-    rows = result.fetchall()
+    first = await time_budget.first_poll_at(db, vehicle.id) if from_date is None else None
+    window_from, window_to = time_budget.window_or_default(from_date, to_date, first)
+    totals = await time_budget.load_top_places(db, vehicle, window_from, window_to, limit)
 
     places = []
-    for r in rows:
-        geofence_id = r.geofence_id
-        place_name = r.place_name
-        
+    for p in totals:
+        place_name = p.place_name
         # Unknown locations: reverse geocode the coordinates to get an address
-        if r.is_unknown_location:
-            address = await reverse_geocode_address(float(r.latitude), float(r.longitude))
+        if p.is_unknown_location:
+            address = await reverse_geocode_address(p.latitude, p.longitude)
             if address:
                 place_name = address
-            elif r.geofence_address:
-                place_name = r.geofence_address  # fallback to stored address
+            elif p.geofence_address:
+                place_name = p.geofence_address  # fallback to stored address
 
         places.append(TopPlaceItem(
-            geofence_id=geofence_id,
+            geofence_id=p.geofence_id,
             place_name=place_name,
-            latitude=float(r.latitude),
-            longitude=float(r.longitude),
-            total_seconds=int(r.total_seconds),
-            stay_count=r.stay_count,
+            latitude=p.latitude,
+            longitude=p.longitude,
+            total_seconds=p.total_seconds,
+            stay_count=p.stay_count,
         ))
 
     _log_statistics_query(

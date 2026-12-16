@@ -12,11 +12,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.v1.dependencies import get_current_active_user
 from app.constants.calibration import effective_vehicle_calibration as _calibration
 from app.database import get_db
-from app.models.telemetry import Trip, ChargingSession, VehiclePosition, ChargingState, VehicleState, ConnectionState, BatteryHealth, PowerUsage, ChargingCurve, ChargingPower, ClimatizationState, BatteryTemperature, WeconnectError, BatteryHealthAnalytics
+from app.models.telemetry import Trip, ChargingSession, VehiclePosition, ChargingState, ConnectionState, BatteryHealth, PowerUsage, ChargingCurve, ChargingPower, ClimatizationState, BatteryTemperature, WeconnectError, BatteryHealthAnalytics
 from app.models.user import User
 from app.models.vehicle import UserVehicle
 from app.schemas.telemetry import ChargingSessionCreate, PulseResponse
 from app.services.battery_health_v2 import cache_is_fresh, compute_full_analytics, persist_analytics
+from app.services import time_budget
 from app.services.cache import invalidate_vehicle_cache
 from app.services.vampire_drain import vampire_drain_for_vehicle
 
@@ -687,87 +688,19 @@ async def get_movement_stats(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_active_user),
 ):
-    """Returns accurate time-budget breakdown using real vehicle_states and charging_states.
-    
-    Only includes PARKED, DRIVING, IGNITION_ON, OFFLINE states.
-    Excludes YES/NO (door lock states from Skoda API overall.locked, not movement states).
+    """Time budget for [from_date, to_date], computed poll by poll from connection_states
+    and charging_states (see app.services.time_budget).
+
+    Not from vehicle_states: those duration bands are closed after one parked poll, so their
+    sums covered 50 h of a 720 h month. Silences longer than the cap are `unknown_seconds`,
+    never parked; `total_seconds` is the window length and `coverage_pct` the observed share.
+    A missing bound defaults to the first poll / now.
     """
-    await get_user_vehicle(user.id, vehicle_id, db)
-
-    # All-time fallback: if no date range given, use earliest → now
-    if from_date is None or to_date is None:
-        min_date = (datetime.now(timezone.utc) - timedelta(days=365 * 5)).replace(tzinfo=timezone.utc)
-        max_date = datetime.now(timezone.utc)
-        if from_date is None:
-            from_date = min_date
-        if to_date is None:
-            to_date = max_date
-
-    # Ensure from_date/to_date are timezone-aware (UTC) so comparisons with
-    # timezone-aware DB columns (vehicle_states, charging_states) don't fail
-    if from_date.tzinfo is None:
-        from_date = from_date.replace(tzinfo=timezone.utc)
-    if to_date.tzinfo is None:
-        to_date = to_date.replace(tzinfo=timezone.utc)
-
-    # Query vehicle states in range
-    vs_stmt = (
-        select(VehicleState)
-        .where(
-            VehicleState.user_vehicle_id == vehicle_id,
-            VehicleState.state.in_(["PARKED", "DRIVING", "IGNITION_ON", "OFFLINE"]),
-            VehicleState.first_date < to_date,
-            VehicleState.last_date > from_date,
-        )
-        .order_by(VehicleState.first_date)
-    )
-    vs_result = await db.execute(vs_stmt)
-    vs_rows = vs_result.scalars().all()
-
-    # Query charging states in range
-    cs_stmt = (
-        select(ChargingState)
-        .where(
-            ChargingState.user_vehicle_id == vehicle_id,
-            ChargingState.first_date < to_date,
-            ChargingState.last_date > from_date,
-            ChargingState.state == "CHARGING",
-        )
-        .order_by(ChargingState.first_date)
-    )
-    cs_result = await db.execute(cs_stmt)
-    cs_rows = cs_result.scalars().all()
-
-    def clamp_seconds(row_first, row_last, period_from, period_to) -> float:
-        start = max(row_first, period_from)
-        end = min(row_last, period_to)
-        return max(0.0, (end - start).total_seconds())
-
-    parked_s = driving_s = offline_s = ignition_s = 0.0
-    for row in vs_rows:
-        secs = clamp_seconds(row.first_date, row.last_date, from_date, to_date)
-        state = (row.state or "").upper()
-        if state == "PARKED":
-            parked_s += secs
-        elif state == "DRIVING":
-            driving_s += secs
-        elif state == "OFFLINE":
-            offline_s += secs
-        elif state == "IGNITION_ON":
-            ignition_s += secs
-
-    charging_s = 0.0
-    for row in cs_rows:
-        charging_s += clamp_seconds(row.first_date, row.last_date, from_date, to_date)
-
-    return {
-        "parked_seconds": round(parked_s),
-        "driving_seconds": round(driving_s),
-        "charging_seconds": round(charging_s),
-        "offline_seconds": round(offline_s),
-        "ignition_seconds": round(ignition_s),
-        "total_seconds": round(parked_s + driving_s + offline_s + ignition_s),
-    }
+    vehicle = await get_user_vehicle(user.id, vehicle_id, db)
+    first = await time_budget.first_poll_at(db, vehicle_id) if from_date is None else None
+    window_from, window_to = time_budget.window_or_default(from_date, to_date, first)
+    budget = await time_budget.load_time_budget(db, vehicle, window_from, window_to)
+    return budget.as_dict()
 
 
 @router.get("/{vehicle_id}/analytics/time-budget")
@@ -776,46 +709,12 @@ async def get_time_budget(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_active_user),
 ):
-    """
-    All-time time budget, aggregated from validated movement states only.
-    - Only PARKED, DRIVING, IGNITION_ON, OFFLINE states (excludes YES/NO door lock states)
-    - charging_states (CHARGING snapshots): reconstruct sessions via gap detection (gap > 30 min = new session),
-      add 5 min per session to cover the last snapshot interval.
-    Note: long parking intervals (>24h) may reflect collector downtime rather than actual stationary time.
-    Returns totals in seconds per category.
-    """
-    await get_user_vehicle(user.id, vehicle_id, db)
-
-    # -- Vehicle state durations (from view) --
-    vs_sql = """
-        SELECT state, SUM(duration_seconds) AS total_seconds
-        FROM v_vehicle_state_durations
-        WHERE user_vehicle_id = :vid
-        GROUP BY state
-    """
-    vs_result = await db.execute(text(vs_sql), {"vid": str(vehicle_id)})
-    vs_rows = vs_result.fetchall()
-
-    state_seconds: dict[str, float] = {}
-    for row in vs_rows:
-        state_seconds[row[0].upper()] = float(row[1] or 0)
-
-    # -- Charging: sum durations from analytics view --
-    cs_sql = """
-        SELECT COALESCE(SUM(duration_seconds), 0) AS total_seconds
-        FROM v_charging_sessions_analytics
-        WHERE user_vehicle_id = :vid
-    """
-    cs_result = await db.execute(text(cs_sql), {"vid": str(vehicle_id)})
-    charging_seconds = float(cs_result.scalar() or 0)
-
-    return {
-        "parked_seconds":   round(state_seconds.get("PARKED", 0)),
-        "driving_seconds":  round(state_seconds.get("DRIVING", 0)),
-        "charging_seconds": round(charging_seconds),
-        "ignition_seconds": round(state_seconds.get("IGNITION_ON", 0)),
-        "offline_seconds":  round(state_seconds.get("OFFLINE", 0)),
-    }
+    """All-time time budget: the movement-stats computation over first poll -> now."""
+    vehicle = await get_user_vehicle(user.id, vehicle_id, db)
+    first = await time_budget.first_poll_at(db, vehicle_id)
+    window_from, window_to = time_budget.window_or_default(None, None, first)
+    budget = await time_budget.load_time_budget(db, vehicle, window_from, window_to)
+    return budget.as_dict()
 
 @router.get("/{vehicle_id}/analytics/charging-curve-integrals")
 async def get_charging_curve_integrals(
