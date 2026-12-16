@@ -109,6 +109,53 @@ body {
   border-color: rgba(75, 168, 46, 0.15);
 }
 
+/* Statistics design system (ui/StatCard, ui/Panel): one material, one type scale.
+   Large figures tighten as they grow, small labels open up; numbers never jitter. */
+.iv-stat-value {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  line-height: 1.05;
+}
+.iv-stat-label {
+  font-size: 0.6875rem; /* 11px */
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  line-height: 1.2;
+}
+.iv-panel-title {
+  letter-spacing: -0.01em;
+}
+/* The faded corner icon is decoration; it brightens a little on hover. */
+.iv-bg-icon {
+  opacity: 0.07;
+  transition: opacity 0.2s ease-out;
+}
+.group:hover .iv-bg-icon { opacity: 0.12; }
+.dark .iv-bg-icon { opacity: 0.09; }
+.dark .group:hover .iv-bg-icon { opacity: 0.15; }
+@media (prefers-reduced-motion: reduce) {
+  .iv-bg-icon { transition: none; }
+}
+
+/* Reduced transparency: frosted surfaces become solid, no blur. */
+@media (prefers-reduced-transparency: reduce) {
+  .glass,
+  .dark .glass {
+    background: var(--iv-charcoal);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+/* More contrast: solid surface and a defined border. */
+@media (prefers-contrast: more) {
+  .glass,
+  .dark .glass {
+    background: var(--iv-charcoal);
+    border-color: var(--iv-text-muted);
+  }
+}
+
 /* Feedback (confirm dialog + toast) entrance animations */
 @keyframes iv-pop-in {
   from { opacity: 0; transform: scale(0.96); }
