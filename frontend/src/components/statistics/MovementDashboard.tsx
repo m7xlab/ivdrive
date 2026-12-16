@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { MapPin, Loader2, Zap, Car, Clock, Home, Briefcase, WifiOff, KeyRound } from "lucide-react";
 import "leaflet/dist/leaflet.css";
 import { api } from "@/lib/api";
@@ -10,6 +10,9 @@ import { getCartoTileUrl } from "@/lib/map-utils";
 import { buildTimeBudgetCards, type BudgetCardKey, type TimeBudget } from "@/lib/time-budget";
 import type { TimelineRange } from "./StatisticsShell";
 import { useMounted } from "@/lib/hooks/use-mounted";
+import { groupByDayNewestFirst } from "@/lib/timelineDays";
+import { resolveSessionAddresses, settledPlaceLabel, syncFailedSet } from "@/lib/sessionAddresses";
+import { boundsKey, pointsBounds } from "@/lib/mapBounds";
 
 export interface MovementDashboardProps {
   vehicleId: string;
@@ -217,6 +220,41 @@ export function MovementDashboard({ vehicleId, dateRange }: MovementDashboardPro
 
   const timeline = buildActivityTimeline(locations, geofences);
   const stayEvents = timeline.filter((e) => e.type === "stay").map((e) => e.data as StayEvent);
+  const timelineDays = groupByDayNewestFirst(timeline, (e) => (e.type === "stay" ? (e.data as StayEvent).arrivalTime : (e.data as MoveEvent).startTime));
+
+  // Stops outside a geofence get the street address (same reverse-geocode client and cache as Trips),
+  // instead of the bare word "Location".
+  const [stopNames, setStopNames] = useState<Map<string, string>>(new Map());
+  const [failedStops, setFailedStops] = useState<Set<string>>(new Set());
+  const failedStopsRef = useRef(new Set<string>());
+  const nextStopAttemptRef = useRef(new Map<string, number>());
+  const unnamedStops = stayEvents.filter((st) => !st.geofenceId);
+  const unnamedKey = unnamedStops.map((st) => api.coordKey(st.latitude, st.longitude)).join("|");
+  useEffect(() => {
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const resolved = new Map(stopNames);
+    const points = unnamedStops.map((st) => ({ place_name: null, place_manual: false, latitude: st.latitude, longitude: st.longitude }));
+    const geo = { coordKey: api.coordKey, peek: api.peekReverseGeocode, lookup: api.reverseGeocode };
+    const run = async () => {
+      const { changed, retryMs } = await resolveSessionAddresses(points, resolved, failedStopsRef.current, geo, () => alive, nextStopAttemptRef.current);
+      if (!alive) return;
+      if (changed) setStopNames(new Map(resolved));
+      setFailedStops((prev) => syncFailedSet(prev, failedStopsRef.current));
+      if (retryMs > 0) timer = setTimeout(run, retryMs);
+    };
+    run();
+    return () => { alive = false; if (timer) clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the set of unnamed stops; stopNames is the cache this fills
+  }, [unnamedKey]);
+  // Geofence name; else the address; "Unknown place" once the lookup failed; a placeholder bar while it runs.
+  const stopLabel = (st: StayEvent) => {
+    if (st.geofenceId) return st.label;
+    const key = api.coordKey(st.latitude, st.longitude);
+    const label = settledPlaceLabel(stopNames.get(key), failedStops.has(key), st.isCharging ? "Charging stop" : "Unknown place");
+    if (label) return label;
+    return <span aria-label="Resolving place" className="inline-block align-middle h-3 w-28 rounded-full bg-iv-border/60 animate-pulse motion-reduce:animate-none" />;
+  };
 
   // Top Places from /overview/top-places: stays built poll by poll (geofence-matched, period-clamped)
   const topPlaceStats = topPlacesApi.map((p) => ({
@@ -341,32 +379,36 @@ export function MovementDashboard({ vehicleId, dateRange }: MovementDashboardPro
               <div className="flex items-center justify-center min-h-[120px]">
                 <p className="text-sm text-iv-muted text-center px-2">No activity detected</p>
               </div>
-            ) : timeline.map((event) => {
-              if (event.type === "stay") {
-                const s = event.data as StayEvent;
-                return (
-                  <div key={`stay-${s.arrivalTime.getTime()}`} className="flex items-start gap-3 p-2.5 rounded-lg hover:bg-iv-surface/60 transition-colors">
-                    <div className={`mt-0.5 p-1.5 rounded-full shrink-0 ${s.isCharging ? "bg-iv-green/10" : "bg-iv-surface"}`}>
-                      <StayIcon label={s.label} isCharging={s.isCharging} />
+            ) : timelineDays.map((day) => (
+              <div key={day.key}>
+                <p className="sticky top-0 z-10 bg-iv-charcoal/95 backdrop-blur-sm px-2.5 pt-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-iv-muted">{day.label}</p>
+                {day.items.map((event) => {
+                  if (event.type === "stay") {
+                    const s = event.data as StayEvent;
+                    return (
+                      <div key={`stay-${s.arrivalTime.getTime()}`} className="flex items-start gap-3 p-2.5 rounded-lg hover:bg-iv-surface/60 transition-colors">
+                        <div className={`mt-0.5 p-1.5 rounded-full shrink-0 ${s.isCharging ? "bg-iv-green/10" : "bg-iv-surface"}`}>
+                          <StayIcon label={s.label} isCharging={s.isCharging} />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-medium text-iv-text truncate">{stopLabel(s)}</p>
+                          <p className="text-xs text-iv-muted tabular-nums">
+                            {formatTime(s.arrivalTime)} → {formatTime(s.departureTime)}
+                          </p>
+                        </div>
+                        <span className="text-xs font-bold text-iv-text shrink-0 tabular-nums">{formatDurationMs(s.durationMs)}</span>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div key={`move-${(event.data as MoveEvent).startTime.getTime()}`} className="flex items-center gap-3 px-2.5 py-1.5 text-iv-muted">
+                      <div className="p-1.5 rounded-full bg-iv-surface/40 shrink-0"><Car size={13} className="text-iv-cyan" /></div>
+                      <p className="text-xs flex-1 text-iv-cyan">Driving</p>
                     </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-iv-text">{s.label}</p>
-                      <p className="text-xs text-iv-muted">
-                        {formatTime(s.arrivalTime)} → {formatTime(s.departureTime)}
-                      </p>
-                    </div>
-                    <span className="text-xs font-bold text-iv-text shrink-0">{formatDurationMs(s.durationMs)}</span>
-                  </div>
-                );
-              } else {
-                return (
-                  <div key={`move-${(event.data as MoveEvent).startTime.getTime()}`} className="flex items-center gap-3 px-2.5 py-1.5 text-iv-muted">
-                    <div className="p-1.5 rounded-full bg-iv-surface/40 shrink-0"><Car size={13} className="text-iv-cyan" /></div>
-                    <p className="text-xs flex-1 text-iv-cyan">Driving</p>
-                  </div>
-                );
-              }
-            })}
+                  );
+                })}
+              </div>
+            ))}
           </div>
         </div>
       </div>
@@ -401,9 +443,9 @@ function MovementMap({ locations, stayEvents }: { locations: VisitedLocation[]; 
   }
 
   const { MapContainer, TileLayer, CircleMarker, Popup, ZoomControl } = MapComponents;
-  const latSum = locations.reduce((a, p) => a + p.latitude, 0);
-  const lonSum = locations.reduce((a, p) => a + p.longitude, 0);
-  const center: [number, number] = [latSum / locations.length, lonSum / locations.length];
+  // Fit every point instead of centring on their mean: a week with one long trip put the mean in an
+  // empty field between two towns and nothing was on screen at zoom 11.
+  const bounds = pointsBounds(locations)!;   // locations is non-empty here
   const maxMs = Math.max(...stayEvents.map((s) => s.durationMs), 1);
 
   // Tile URLs matching app theme. CARTO Basemaps API key wiring lives in
@@ -414,11 +456,12 @@ function MovementMap({ locations, stayEvents }: { locations: VisitedLocation[]; 
     <div className="glass rounded-xl overflow-hidden">
       <div className="p-3 border-b border-iv-border text-xs text-iv-muted flex gap-4">
         <span className="flex items-center gap-1.5"><span className="inline-block w-2.5 h-2.5 rounded-full bg-blue-400/70" /> Position trail</span>
-        <span className="flex items-center gap-1.5"><span className="inline-block w-2.5 h-2.5 rounded-full bg-[#4BA82E]" /> Stay cluster</span>
-        <span className="flex items-center gap-1.5"><span className="inline-block w-2.5 h-2.5 rounded-full bg-[#00D4FF]" /> Charging</span>
+        <span className="flex items-center gap-1.5"><span className="inline-block w-2.5 h-2.5 rounded-full bg-[#00D4FF]" /> Stay</span>
+        <span className="flex items-center gap-1.5"><span className="inline-block w-2.5 h-2.5 rounded-full bg-[#4BA82E]" /> Charging stay</span>
       </div>
       <div className="h-[420px]">
-        <MapContainer center={center} zoom={11} scrollWheelZoom zoomControl={false}
+        {/* MapContainer props are read once at mount: the key remounts it when the period's points change. */}
+        <MapContainer key={boundsKey(bounds)} bounds={bounds} boundsOptions={{ padding: [32, 32], maxZoom: 15 }} scrollWheelZoom zoomControl={false}
           style={{ width: "100%", height: "100%" }}>
           <TileLayer url={tileUrl} attribution='&copy; <a href="https://carto.com/attributions">CARTO</a>' />
           <ZoomControl position="bottomleft" />

@@ -4,7 +4,8 @@
 
 
 
-import { useEffect, useState, useCallback, useMemo, useRef } from "react";
+import { useEffect, useState, useMemo, useRef } from "react";
+import { resolveSessionAddresses, settledPlaceLabel, syncFailedSet } from "@/lib/sessionAddresses";
 
 import { format, parseISO, getYear, getMonth } from "date-fns";
 
@@ -247,19 +248,9 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
   // Geocoding helper
 
-  const fetchLocationName = useCallback(async (lat: number, lon: number) => {
-
-    try {
-
-      return await api.reverseGeocode(lat, lon);
-
-    } catch {
-
-      return { display_name: "Location", retry_after_seconds: 8 };
-
-    }
-
-  }, []);
+  const [failedPlaces, setFailedPlaces] = useState<Set<string>>(new Set());
+  const failedPlacesRef = useRef(new Set<string>());
+  const nextPlaceAttemptRef = useRef(new Map<string, number>());
 
 
 
@@ -270,14 +261,18 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
     locationsRef.current = locations;
   }, [locations]);
 
-  const getLocationName = (lat: number | null | undefined, lon: number | null | undefined) => {
-
-    if (lat == null || lon == null) return "Location";
-
+  /** Resolved name, null while the lookup is pending, "Unknown place" without a position. */
+  const getLocationName = (lat: number | null | undefined, lon: number | null | undefined): string | null => {
+    if (lat == null || lon == null) return "Unknown place";
     const key = api.coordKey(lat, lon);
+    return settledPlaceLabel(locations.get(key) || api.peekReverseGeocode(lat, lon), failedPlaces.has(key));
+  };
 
-    return locations.get(key) || api.peekReverseGeocode(lat, lon) || "Location";
-
+  // A name still resolving shows a quiet placeholder bar, not the word "Location" (31 rows of
+  // "Location → Location" read as broken data while the geocoder worked through them).
+  const placeName = (lat: number | null | undefined, lon: number | null | undefined) => {
+    const name = getLocationName(lat, lon);
+    return name ?? <span aria-label="Resolving place" className="inline-block align-middle h-3 w-24 rounded-full bg-iv-border/60 animate-pulse motion-reduce:animate-none" />;
   };
 
 
@@ -444,85 +439,22 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     const resolved = new Map(locationsRef.current);
-
-
-
+    // Same tested resolver as the Movement and Charging pages: a failed or unanswerable lookup is
+    // marked failed and the row settles on "Unknown place"; only an explicit rate limit retries.
+    const points = visibleTrips.flatMap((t) => [
+      { place_name: null, place_manual: false, latitude: t.start_latitude, longitude: t.start_longitude },
+      { place_name: null, place_manual: false, latitude: t.destination_latitude, longitude: t.destination_longitude },
+    ]);
+    const geo = { coordKey: api.coordKey, peek: api.peekReverseGeocode, lookup: api.reverseGeocode };
     const resolve = async () => {
-
-      let changed = false;
-
-      let retryMs = 0;
-
-
-
-      for (const trip of visibleTrips) {
-
-        if (!isMounted) return;
-
-        const coords = [
-
-          { lat: trip.start_latitude, lon: trip.start_longitude },
-
-          { lat: trip.destination_latitude, lon: trip.destination_longitude }
-
-        ];
-
-        for (const { lat, lon } of coords) {
-
-          if (lat == null || lon == null) continue;
-
-          const key = api.coordKey(lat, lon);
-
-          if (resolved.has(key)) continue;
-
-
-
-          const cached = api.peekReverseGeocode(lat, lon);
-
-          if (cached) {
-
-            resolved.set(key, cached);
-
-            changed = true;
-
-            continue;
-
-          }
-
-
-
-          const data = await fetchLocationName(lat, lon);
-
-          if (!isMounted) return;
-
-          const name = data.display_name;
-
-          if (name && name !== "Location" && name !== "Unknown Location") {
-
-            resolved.set(key, name);
-
-            changed = true;
-
-          } else {
-
-            retryMs = Math.max(retryMs, (data.retry_after_seconds ?? 8) * 1000);
-
-          }
-
-        }
-
-      }
-
-      if (isMounted && changed) setLocations(new Map(resolved));
-
-      if (isMounted && retryMs > 0) {
-
-        timer = setTimeout(resolve, retryMs);
-
-      }
-
+      const { changed, retryMs } = await resolveSessionAddresses(
+        points, resolved, failedPlacesRef.current, geo, () => isMounted, nextPlaceAttemptRef.current,
+      );
+      if (!isMounted) return;
+      if (changed) setLocations(new Map(resolved));
+      setFailedPlaces((prev) => syncFailedSet(prev, failedPlacesRef.current));
+      if (retryMs > 0) timer = setTimeout(resolve, retryMs);
     };
-
     resolve();
 
 
@@ -535,7 +467,7 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
     };
 
-  }, [visibleTrips, fetchLocationName]);
+  }, [visibleTrips]);
 
 
 
@@ -809,7 +741,7 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
                           {trip.data_quality === "reconstructed"
                             ? <span className="text-iv-muted">Unseen movement (reconstructed from the odometer, no route)</span>
-                            : <>{getLocationName(trip.start_latitude, trip.start_longitude)} <span className="text-iv-muted">→</span> {getLocationName(trip.destination_latitude, trip.destination_longitude)}</>}
+                            : <>{placeName(trip.start_latitude, trip.start_longitude)} <span className="text-iv-muted">→</span> {placeName(trip.destination_latitude, trip.destination_longitude)}</>}
 
                         </p>
 

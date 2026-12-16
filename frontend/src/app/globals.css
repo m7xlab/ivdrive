@@ -121,6 +121,13 @@ body {
 .iv-pop-in { animation: iv-pop-in 0.15s ease-out; }
 .iv-toast-in { animation: iv-toast-in 0.2s ease-out; }
 
+/* Gallery image change: opacity only, short; nothing moves (no scale, no slide). */
+@keyframes iv-fade { from { opacity: 0; } to { opacity: 1; } }
+.iv-fade { animation: iv-fade 0.22s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .iv-fade, .iv-pop-in, .iv-toast-in { animation: none; }
+}
+
 .glow-green {
   box-shadow: 0 0 20px rgba(75, 168, 46, 0.15), 0 0 60px rgba(75, 168, 46, 0.05);
 }

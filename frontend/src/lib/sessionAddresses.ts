@@ -39,6 +39,27 @@ function earliest(retryMs: number, waitMs: number): number {
   return retryMs > 0 ? Math.min(retryMs, waitMs) : waitMs;
 }
 
+/**
+ * What a place label shows once the resolver has run: the name; else the terminal fallback when the
+ * lookup is known failed (it never comes back); else null, meaning "still resolving" (the caller
+ * draws a placeholder). Shared by the Trips list and the Movement timeline so neither can pulse
+ * "resolving" forever after a failure.
+ */
+export function settledPlaceLabel(name: string | null | undefined, failed: boolean, fallback = "Unknown place"): string | null {
+  if (name) return name;
+  return failed ? fallback : null;
+}
+
+/**
+ * State copy of the failed-lookup ref, by contents: returns `prev` when it already holds every key
+ * (no re-render), else a fresh Set. A size delta is not enough: a run cancelled by a period change
+ * can write into the ref and return before mirroring, and the next run then sees no size change.
+ */
+export function syncFailedSet(prev: Set<string>, current: Set<string>): Set<string> {
+  if (prev.size === current.size && [...current].every((k) => prev.has(k))) return prev;
+  return new Set(current);
+}
+
 function usable(name: string | null | undefined): name is string {
   return typeof name === "string" && name !== "" && name !== "Location" && name !== "Unknown Location";
 }

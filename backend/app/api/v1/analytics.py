@@ -1423,30 +1423,41 @@ async def get_climate_penalty(
     """
     await get_user_vehicle(user.id, vehicle_id, db)
 
-    from sqlalchemy import table, column
-    v = table("v_climate_penalty_breakdown",
-        column("user_vehicle_id"),
-        column("temperature"),
-        column("hvac_state"),
-        column("trip_count"),
-        column("avg_consumption_kwh_100km"),
-    )
-
-    # Per-temperature breakdown (all states, ordered for chart)
-    breakdown_stmt = (
-        select(
-            v.c.temperature,
-            v.c.hvac_state,
-            v.c.trip_count,
-            v.c.avg_consumption_kwh_100km,
+    # Same maths as v_climate_penalty_breakdown (migration b2c3d4e5f6a8), inlined so the period
+    # filter applies: the view has no date column and the page passed from/to that were ignored
+    # (the Dec 9-16 page analysed all 590 trips). Trips are filtered by start_date; the end is
+    # inclusive because the Statistics shell sends endOfDay() (23:59:59.999) for the last day.
+    window_sql = ""
+    params: dict = {"vid": str(vehicle_id)}
+    if from_date is not None:
+        window_sql += " AND t.start_date >= :from_dt"
+        params["from_dt"] = from_date
+    if to_date is not None:
+        window_sql += " AND t.start_date <= :to_dt"
+        params["to_dt"] = to_date
+    breakdown_rows = (await db.execute(text(f"""
+        WITH trip_state_count AS (
+            SELECT t.id AS trip_id, t.kwh_consumed, t.distance_km, t.avg_temp_celsius, acs.state, count(*) AS samples
+              FROM trips t
+              JOIN air_conditioning_states acs
+                ON acs.user_vehicle_id = t.user_vehicle_id
+               AND acs.captured_at >= t.start_date
+               AND acs.captured_at <= COALESCE(t.end_date, t.start_date + interval '4 hours')
+               AND acs.state IN ('HEATING', 'COOLING', 'OFF')
+             WHERE t.user_vehicle_id = :vid
+               AND t.distance_km > 2 AND t.kwh_consumed > 0 AND t.avg_temp_celsius IS NOT NULL{window_sql}
+             GROUP BY t.id, t.kwh_consumed, t.distance_km, t.avg_temp_celsius, acs.state
+        ), dominant_state AS (
+            SELECT DISTINCT ON (trip_id) trip_id, kwh_consumed, distance_km, avg_temp_celsius, state AS hvac_state
+              FROM trip_state_count
+             ORDER BY trip_id, samples DESC, state
         )
-        .where(
-            v.c.user_vehicle_id == vehicle_id,
-            v.c.trip_count >= 1,
-        )
-        .order_by(v.c.temperature, v.c.hvac_state)
-    )
-    breakdown_rows = (await db.execute(breakdown_stmt)).fetchall()
+        SELECT round(avg_temp_celsius::numeric) AS temperature, hvac_state, count(*) AS trip_count,
+               round(avg(kwh_consumed / NULLIF(distance_km, 0) * 100.0)::numeric, 2) AS avg_consumption_kwh_100km
+          FROM dominant_state
+         GROUP BY 1, 2
+         ORDER BY 1, 2
+    """), params)).fetchall()
 
     # Per-state averages across all temperatures (weighted by trip count)
     state_totals: dict[str, dict] = {
