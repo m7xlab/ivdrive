@@ -19,6 +19,7 @@ import {
 import { usePrefersReducedMotion } from "@/lib/hooks/use-reduced-motion";
 import { statisticsApi } from "@/lib/api/statistics";
 import { formatSmartDuration } from "@/lib/format";
+import { curveAvgKw, curvePeakKw } from "@/lib/chargingCurve";
 
 interface CurvePoint {
   soc_pct: number;
@@ -85,7 +86,7 @@ export function ChargingCurveDashboard({ vehicleId, dateRange }: { vehicleId: st
           icon={Zap}
           tone="charging"
           accent="text-iv-text"
-          value={data.curve.length > 0 ? Math.max(...data.curve.map(p => p.max_power_kw)).toFixed(1) : 0}
+          value={curvePeakKw(data.curve)}
           unit="kW"
           context="max observed"
         />
@@ -94,9 +95,7 @@ export function ChargingCurveDashboard({ vehicleId, dateRange }: { vehicleId: st
           icon={Gauge}
           tone="driving"
           accent="text-iv-text"
-          value={data.curve.length > 0
-            ? (data.curve.reduce((s, p) => s + p.avg_power_kw, 0) / data.curve.length).toFixed(1)
-            : 0}
+          value={curveAvgKw(data.curve)}
           unit="kW"
           context="across whole curve"
         />
