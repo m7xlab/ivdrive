@@ -348,3 +348,19 @@ async def test_a_hidden_top_up_seen_only_as_power_still_blocks_rebuilt_energy(re
     await replay(replay_sessionmaker, vehicle_id, polls)
     rows = [x for x in await trips(replay_sessionmaker, vehicle_id) if x.data_quality == "reconstructed"]
     assert len(rows) == 1 and rows[0].kwh_consumed is None and rows[0].distance_km == 20.0
+
+
+@pytest.mark.asyncio
+async def test_an_anchored_start_never_undercuts_a_hand_edited_earlier_trip(replay_sessionmaker, vehicle_id):
+    """Review of #261: raw readings cannot put the anchor below an earlier trip's end, but a user-edited
+    end odometer can sit above the anchor's reading; those kilometres must not be counted twice."""
+    await replay(replay_sessionmaker, vehicle_id, [
+        P("08:00", 98, 80), P("08:05", 98, 79, moving=True), P("08:11", 100, 78, moving=True), P("08:20", 100, 78)])
+    async with replay_sessionmaker() as s:
+        (first,) = (await s.execute(select(Trip).where(Trip.user_vehicle_id == vehicle_id))).scalars().all()
+        first.end_odometer, first.distance_km, first.manually_edited = 105, 7.0, True   # the user corrected it
+        await s.commit()
+    await replay(replay_sessionmaker, vehicle_id, [P("08:40", 100, 74, moving=True), P("08:46", 112, 72, moving=True), P("08:55", 112, 72)])
+    rows = sorted(await trips(replay_sessionmaker, vehicle_id), key=lambda x: x.start_date)
+    assert rows[1].data_quality == "estimated_start" and rows[1].start_date == t("08:20", DAY)
+    assert rows[1].start_odometer == 105 and rows[1].distance_km == 7.0                # 105 -> 112, not 100 -> 112
