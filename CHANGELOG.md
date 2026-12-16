@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- A trip anchored at a parked observation never starts below an earlier trip's end odometer, including an end the user edited by hand; a trip closed by the anchor poll itself no longer prevents anchoring the next one.
+
 ## [v1.5.0] - 2026-12-16
 **Statistics that tell the truth: the Movement page is computed from the polls, the 30-day panel never invents a value, trips no poll saw are accounted for, and the community requests #222, #224, #247 and #188 (phase 1) are implemented.** Based on the production audit of 15 December.
 
@@ -24,7 +29,6 @@
 - The monthly PDF failed for any vehicle without a WLTP range (an em dash the core PDF font cannot encode).
 - A fresh install made with `init_db` had none of the Battery Passport tables and no tier rows, so the admin battery endpoints failed; the tables are now part of the ORM schema and the tiers are seeded at install and API start (never overwriting edits).
 - A reverse-geocode failure no longer writes the car's coordinates to the log.
-- A trip anchored at a parked observation never starts below an earlier trip's end odometer, including an end the user edited by hand.
 - The energy aggregates treat a 0 kWh trip with distance as unknown energy; a charging session without energy or a receipt makes the period's cost unknown; reference prices are looked up only for the vehicle's own country.
 
 ### Notes
