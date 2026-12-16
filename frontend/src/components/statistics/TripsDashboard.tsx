@@ -205,7 +205,7 @@ function getPolylinePositions(trip: TripAnalyticsItem): [[number, number], [numb
 
 /** Energy taken from an estimated boundary (anchored start or a rebuilt row) is shown as "~" (#247). */
 function isEstimatedEnergy(t: { data_quality?: string | null }): boolean {
-  return t.data_quality === "estimated_start" || t.data_quality === "reconstructed";
+  return t.data_quality === "estimated_start" || t.data_quality === "estimated_end" || t.data_quality === "reconstructed";
 }
 
 export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsDashboardProps) {
@@ -422,6 +422,7 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
       avgEfficiency: calculatedEff,
       efficiencyKm: totalDist,
+      estimatedEnergyKm: validTrips.filter(isEstimatedEnergy).reduce((acc, t) => acc + (t.distance_km || 0), 0),
       reconstructedDistance: displayTrips.filter(t => t.data_quality === "reconstructed").reduce((acc, t) => acc + (t.distance_km || 0), 0),
 
     };
@@ -606,9 +607,12 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
               <p className="text-[10px] font-bold text-iv-cyan uppercase mb-1 tracking-wider">Avg. Efficiency</p>
 
-              <p className="text-2xl font-bold text-iv-cyan">{summary.avgEfficiency > 0 ? kwhPer100ToDisplay(summary.avgEfficiency).toFixed(2) : '—'}</p>
+              <p className="text-2xl font-bold text-iv-cyan">{summary.avgEfficiency > 0 ? `${summary.estimatedEnergyKm > 0 ? "~" : ""}${kwhPer100ToDisplay(summary.avgEfficiency).toFixed(2)}` : '—'}</p>
 
               {summary.avgEfficiency > 0 && <p className="text-[10px] text-iv-muted mt-1">{consumptionLabel}</p>}
+              {summary.avgEfficiency > 0 && summary.estimatedEnergyKm > 0 && (
+                <p className="text-[10px] text-iv-muted mt-1">{formatDistance(summary.estimatedEnergyKm, 1)} of that with energy inferred at an estimated boundary</p>
+              )}
               {summary.avgEfficiency > 0 && summary.efficiencyKm < summary.totalDistance - 0.05 && (
                 <p className="text-[10px] text-iv-muted mt-1">based on {formatDistance(summary.efficiencyKm, 1)} of {formatDistance(summary.totalDistance, 1)} (energy unknown for the rest)</p>
               )}

@@ -237,6 +237,13 @@ async def reconstruct_unseen_movement(session: AsyncSession, vehicle_id: UUID, *
     """Live-pass reconstruction for one vehicle (#247): odometer movement no poll saw, between
     RECONSTRUCT_MIN_AGE and RECONSTRUCT_MAX_AGE old, becomes a `reconstructed` trip. Idempotent;
     never a fleet-wide sweep (the caller runs it for the vehicle it just polled)."""
+    # While a trip is open its readings are not covered yet (end_odometer is NULL); a drive longer
+    # than RECONSTRUCT_MIN_AGE would otherwise be rebuilt a second time (review of #258).
+    open_trip = (await session.execute(
+        select(Trip.id).where(Trip.user_vehicle_id == vehicle_id, Trip.end_date.is_(None)).limit(1)
+    )).first()
+    if open_trip is not None:
+        return 0
     gaps = await find_uncovered_gaps(session, vehicle_id, since=now - RECONSTRUCT_MAX_AGE)
     ripe = [g for g in gaps if g.end <= now - RECONSTRUCT_MIN_AGE]
     return await create_reconstructed_trips(session, vehicle_id, ripe)

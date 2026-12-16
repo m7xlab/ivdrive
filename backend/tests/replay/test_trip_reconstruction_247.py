@@ -283,3 +283,22 @@ async def test_a_deleted_open_trip_does_not_silence_reconstruction_forever(repla
         await s.commit()
     await replay(replay_sessionmaker, vehicle_id, reporters_day())
     assert _km(await trips(replay_sessionmaker, vehicle_id)) == 61.0
+
+
+@pytest.mark.asyncio
+async def test_a_long_open_drive_is_not_rebuilt_a_second_time(replay_sessionmaker, vehicle_id):
+    """Review of #258: readings taken during a trip that is still open are not covered yet; once
+    they are three hours old they must not become a second, reconstructed copy of the same drive."""
+    polls = [P("06:00", 43000, 90), P("06:30", 43000, 90)]
+    odo, soc = 43000, 90
+    for i in range(1, 40):                     # 06:36 .. 09:30, moving every 6 min: a 3.5 h motorway drive
+        odo += 10; soc -= 1
+        polls.append(Poll(t("06:30", DAY) + timedelta(minutes=6 * i), moving=True, odometer=odo, soc=soc,
+                          charge_state="CONNECT_CABLE", power_kw=0))
+    await replay(replay_sessionmaker, vehicle_id, polls)
+    rows = await trips(replay_sessionmaker, vehicle_id)
+    assert len(rows) == 1 and rows[0].end_date is None and rows[0].data_quality != "reconstructed"
+    await replay(replay_sessionmaker, vehicle_id, [Poll(t("09:40", DAY), moving=False, odometer=odo, soc=soc,
+                                                        charge_state="CONNECT_CABLE", power_kw=0)])
+    rows = await trips(replay_sessionmaker, vehicle_id)
+    assert [x.data_quality for x in rows].count("reconstructed") == 0 and sum(x.distance_km for x in rows) == 390.0
