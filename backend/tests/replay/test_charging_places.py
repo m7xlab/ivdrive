@@ -256,3 +256,49 @@ async def test_missing_charging_place_columns_are_created_at_startup(replay_sess
     home = await _add_place(replay_sessionmaker, user.id)                 # the ORM writes the new columns
     await replay(replay_sessionmaker, vehicle_id, _charge_32_to_80())
     assert (await sessions(replay_sessionmaker, vehicle_id))[0].geofence_id == home.id
+
+
+@pytest.mark.asyncio
+async def test_manual_pick_rejects_a_geofence_that_is_not_a_charging_place(replay_sessionmaker, vehicle_id):
+    user = await _owner(replay_sessionmaker, vehicle_id)
+    parking = await _add_place(replay_sessionmaker, user.id, name="Work parking", lat=AWAY[0], lon=AWAY[1], charging=False)
+    await replay(replay_sessionmaker, vehicle_id, _charge_32_to_80())
+    sid = (await sessions(replay_sessionmaker, vehicle_id))[0].id
+    async with replay_sessionmaker() as s:
+        with pytest.raises(HTTPException) as e:
+            await set_charging_session_place(vehicle_id, sid, ChargingSessionPlaceSet(geofence_id=parking.id), user, s)
+    assert e.value.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_reset_without_a_position_clears_the_old_manual_pick(replay_sessionmaker, vehicle_id):
+    """Review of #257: a hand-entered session with no coordinates and no position row near its start
+    cannot be matched; handing it back to automatic must not keep the manual place as if matched."""
+    user = await _owner(replay_sessionmaker, vehicle_id)
+    work = await _add_place(replay_sessionmaker, user.id, name="Work", lat=AWAY[0], lon=AWAY[1])
+    async with replay_sessionmaker() as s:
+        row = ChargingSession(user_vehicle_id=vehicle_id, session_start=datetime(2026, 1, 1, 8, 0, tzinfo=timezone.utc),
+                              session_end=datetime(2026, 1, 1, 9, 0, tzinfo=timezone.utc), energy_kwh=10.0,
+                              geofence_id=work.id, place_manual=True)
+        s.add(row)
+        await s.commit()
+        sid = row.id
+    async with replay_sessionmaker() as s:
+        out = await reset_charging_session_place(vehicle_id, sid, user, s)
+    assert out.geofence_id is None and out.place_manual is False and out.cost_basis == "none"
+
+
+@pytest.mark.asyncio
+async def test_a_hand_entered_charge_is_matched_like_a_collected_one(replay_sessionmaker, vehicle_id):
+    """Review of #257: the "Add charge" form never reached the matcher."""
+    from app.api.v1.analytics import create_charging_session
+    from app.schemas.telemetry import ChargingSessionCreate
+    user = await _owner(replay_sessionmaker, vehicle_id)
+    home = await _add_place(replay_sessionmaker, user.id)
+    await replay(replay_sessionmaker, vehicle_id, _charge_32_to_80())        # leaves positions at HOME
+    async with replay_sessionmaker() as s:
+        await create_charging_session(vehicle_id, ChargingSessionCreate(
+            session_start=t("12:00"), session_end=t("13:00"), start_level=40, end_level=60, energy_kwh=15.4), s, user)
+    rows = await _api_rows(replay_sessionmaker, vehicle_id)
+    added = next(r for r in rows if r.energy_kwh == 15.4)
+    assert added.geofence_id == home.id and added.cost_basis == "place_tariff" and added.place_manual is False

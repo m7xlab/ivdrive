@@ -23,7 +23,8 @@ export interface CostDisplay {
 
 export function sessionCostDisplay(s: CostSource): CostDisplay {
   if (s.plan_cost_eur != null) return { amountEur: s.plan_cost_eur, label: s.cost_label || "On plan" };
-  const paid = s.actual_cost_eur != null && Number(s.actual_cost_eur) > 0;
+  // A receipt of 0 (a free charge) is still a receipt: the API reports cost_basis "receipt" for it.
+  const paid = s.actual_cost_eur != null;
   if (paid) return { amountEur: s.actual_cost_eur, label: "Paid" };
   if (s.cost_basis === "place_tariff" && s.estimated_cost_eur != null) {
     return { amountEur: s.estimated_cost_eur, label: s.place_name ? `${s.place_name} tariff` : "Place tariff" };

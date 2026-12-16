@@ -159,3 +159,11 @@ def test_place_fields_for_the_api():
     }
     gone = place_fields(_session(energy=10.0, geofence_id=uuid.uuid4()), {home.id: home})   # deleted place
     assert gone["place_name"] is None and gone["cost_basis"] == COST_BASIS_NONE
+
+
+def test_a_geofence_that_is_not_a_charging_place_never_prices():
+    """Review of #257: the tariff field survives switching the flag off; pricing must follow the flag."""
+    from app.services.charging_places import place_tariff_cost
+    parking = _place(name="Work parking", charging=False, tariff=0.5)
+    assert place_tariff_cost(10.0, parking) is None
+    assert place_tariff_cost(10.0, _place(charging=True, tariff=0.5)) == 5.0

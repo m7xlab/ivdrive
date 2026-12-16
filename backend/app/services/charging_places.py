@@ -141,7 +141,8 @@ def billing_energy_kwh(energy_kwh: float | None, loss_pct: float | None) -> floa
 
 def place_tariff_cost(energy_kwh: float | None, place: Geofence | None) -> float | None:
     """billing_energy_kwh x tariff; None when there is no place, no tariff or no energy."""
-    if place is None or place.tariff_eur_per_kwh is None:
+    # A geofence that is not (or no longer) a charging place keeps its tariff field but never prices.
+    if place is None or not place.is_charging_place or place.tariff_eur_per_kwh is None:
         return None
     billing = billing_energy_kwh(energy_kwh, _f(place.charging_loss_pct))
     if billing is None:

@@ -33,6 +33,7 @@ from app.services.charging_places import (
     load_user_geofences_by_id,
     place_fields,
     session_cost,
+    assign_place_on_close,
 )
 from app.services.charging_plans import (
     count_overlapping_periods,
@@ -184,6 +185,8 @@ async def create_charging_session(
         charging_type=payload.charging_type,
     )
     db.add(row)
+    await db.flush()
+    await assign_place_on_close(db, row, user.id)   # a hand-entered charge is matched like a collected one
     try:
         await db.commit()
     except IntegrityError:

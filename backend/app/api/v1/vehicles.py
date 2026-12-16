@@ -1009,6 +1009,8 @@ async def set_charging_session_place(
     places = await load_user_geofences_by_id(db, user.id)
     if body.geofence_id is not None and body.geofence_id not in places:
         raise HTTPException(status_code=404, detail="Geofence not found")
+    if body.geofence_id is not None and not places[body.geofence_id].is_charging_place:
+        raise HTTPException(status_code=400, detail="This geofence is not marked as a charging place")
     row.geofence_id = body.geofence_id
     row.place_manual = True
     await db.commit()
@@ -1027,7 +1029,10 @@ async def reset_charging_session_place(
     """Drop the manual place choice and match the session against the charging places again."""
     row = await _get_charging_session(vehicle_id, session_id, user, db)
     row.place_manual = False
-    await assign_place(db, row, await load_charging_places(db, user.id))
+    outcome = await assign_place(db, row, await load_charging_places(db, user.id))
+    if outcome.no_position:
+        # Nothing to match against: the old manual pick must not survive as if it were automatic.
+        row.geofence_id = None
     await db.commit()
     await db.refresh(row)
     await invalidate_vehicle_cache(str(row.user_vehicle_id))
