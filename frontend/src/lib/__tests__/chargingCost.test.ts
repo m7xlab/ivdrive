@@ -12,6 +12,11 @@ describe("sessionCostDisplay (#188)", () => {
       .toEqual({ amountEur: 5.5, label: "Paid" });
   });
 
+  it("a free charge (0 EUR receipt) is still a receipt, not an estimate", () => {
+    expect(sessionCostDisplay({ actual_cost_eur: 0, estimated_cost_eur: 8.13, cost_basis: "receipt", place_name: "Home", base_cost_eur: 9.9 }))
+      .toEqual({ amountEur: 0, label: "Paid" });
+  });
+
   it("uses the place tariff when nothing was paid", () => {
     expect(sessionCostDisplay({ actual_cost_eur: null, estimated_cost_eur: 8.13, cost_basis: "place_tariff", place_name: "Home", base_cost_eur: 9.9 }))
       .toEqual({ amountEur: 8.13, label: "Home tariff" });

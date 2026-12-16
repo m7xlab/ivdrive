@@ -134,6 +134,7 @@ def test_place_tariff_cost_is_billing_energy_times_tariff():
 def test_receipt_takes_precedence_over_the_place_tariff():
     home = _place(tariff=0.2, loss=10)
     assert session_cost(_session(energy=36.96, actual=5.5, geofence_id=home.id), home) == (COST_BASIS_RECEIPT, 5.5)
+    assert session_cost(_session(energy=36.96, actual=0.0, geofence_id=home.id), home) == (COST_BASIS_RECEIPT, 0.0)   # free charge
     assert session_cost(_session(energy=36.96, geofence_id=home.id), home) == (COST_BASIS_PLACE, 8.13)
 
 
