@@ -25,9 +25,10 @@ from app.services.trip_reconcile import (
 
 logger = logging.getLogger(__name__)
 
-# Škoda often never reports state=CHARGING. Home AC shows CONNECT_CABLE with
-# charge_power_kw=0 the whole time while SoC still rises. Smart-poll used to
-# treat that as parked (30 min), so charging_sessions were never opened.
+# States in which a cable is in the socket. CONNECT_CABLE is the idle one: plugged in and NOT
+# charging (nearly every trip starts in it, and on production it carries no power); energy flows
+# in CHARGING (and sometimes CHARGING_INTERRUPTED). Charging sessions are opened on a SoC rise or a
+# trip, never on this state alone; use is_actively_charging() when power must be flowing.
 PLUGGED_IN_STATES = frozenset({
     "CHARGING",
     "READY_FOR_CHARGING",

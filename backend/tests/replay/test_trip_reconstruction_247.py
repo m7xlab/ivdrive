@@ -339,11 +339,12 @@ async def test_the_anchor_never_overlaps_a_trip_closed_blind_at_an_outage(replay
 
 
 @pytest.mark.asyncio
-async def test_a_hidden_home_top_up_without_a_charging_band_still_blocks_rebuilt_energy(replay_sessionmaker, vehicle_id):
-    """Review of #258: home AC shows CONNECT_CABLE with power, never CHARGING."""
+async def test_a_hidden_top_up_seen_only_as_power_still_blocks_rebuilt_energy(replay_sessionmaker, vehicle_id):
+    """Review of #258: a band that is not labelled CHARGING but carries power (CHARGING_INTERRUPTED
+    does on production) is still a charge. CONNECT_CABLE itself means plugged in and not charging."""
     polls = [P("06:00", 43000, 80), P("06:30", 43000, 80),
-             P("07:00", 43020, 75, state="CONNECT_CABLE", kw=7),              # found plugged in and drawing power
-             P("10:30", 43020, 90, state="READY_FOR_CHARGING", kw=0)]         # charge finished: a new band
+             P("07:00", 43020, 75, state="CHARGING_INTERRUPTED", kw=9),       # found with power still flowing
+             P("10:30", 43020, 90, state="CONNECT_CABLE", kw=0)]              # idle again: a new band
     await replay(replay_sessionmaker, vehicle_id, polls)
     rows = [x for x in await trips(replay_sessionmaker, vehicle_id) if x.data_quality == "reconstructed"]
     assert len(rows) == 1 and rows[0].kwh_consumed is None and rows[0].distance_km == 20.0

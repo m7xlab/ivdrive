@@ -228,9 +228,10 @@ async def create_reconstructed_trips(
         kwh = None
         exact_start = await soc_at(session, vehicle_id, g.start, window=SOC_BOUND_TOLERANCE)
         exact_end = await soc_at(session, vehicle_id, g.end, window=SOC_BOUND_TOLERANCE)
-        # Škoda often never reports CHARGING (home AC shows CONNECT_CABLE with power), so a charge
-        # inside the gap is any band touching it that is CHARGING or carries power, or a rise in the
-        # immutable levels observed inside the gap (review of #258).
+        # CONNECT_CABLE means plugged in and NOT charging (the idle state nearly every trip starts in);
+        # a charge inside the gap is a CHARGING band touching it, a band of any state that carries
+        # power (production shows a few CHARGING_INTERRUPTED bands with power), a per-poll charging
+        # curve point with power, or a rise in the immutable levels observed inside the gap.
         charged_inside = (await session.execute(
             select(ChargingState.id).where(
                 ChargingState.user_vehicle_id == vehicle_id,
