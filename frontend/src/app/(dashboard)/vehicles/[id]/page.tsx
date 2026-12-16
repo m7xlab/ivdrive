@@ -1732,6 +1732,7 @@ export default function VehicleDetailPage() {
                       </div>
                     </div>
                   )}
+                  {active.length > 0 && (
                   <details className="group">
                     <summary className="cursor-pointer list-none text-xs text-iv-muted hover:text-iv-text select-none">
                       <span className="group-open:hidden">Show all {active.length} active features</span>
@@ -1746,6 +1747,7 @@ export default function VehicleDetailPage() {
                       ))}
                     </div>
                   </details>
+                  )}
                 </div>
               );
             })()}

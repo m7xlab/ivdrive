@@ -12,6 +12,7 @@ import type { TimelineRange } from "./StatisticsShell";
 import { useMounted } from "@/lib/hooks/use-mounted";
 import { groupByDayNewestFirst } from "@/lib/timelineDays";
 import { resolveSessionAddresses } from "@/lib/sessionAddresses";
+import { boundsKey, pointsBounds } from "@/lib/mapBounds";
 
 export interface MovementDashboardProps {
   vehicleId: string;
@@ -435,9 +436,7 @@ function MovementMap({ locations, stayEvents }: { locations: VisitedLocation[]; 
   const { MapContainer, TileLayer, CircleMarker, Popup, ZoomControl } = MapComponents;
   // Fit every point instead of centring on their mean: a week with one long trip put the mean in an
   // empty field between two towns and nothing was on screen at zoom 11.
-  const lats = locations.map((p) => p.latitude);
-  const lons = locations.map((p) => p.longitude);
-  const bounds: [[number, number], [number, number]] = [[Math.min(...lats), Math.min(...lons)], [Math.max(...lats), Math.max(...lons)]];
+  const bounds = pointsBounds(locations)!;   // locations is non-empty here
   const maxMs = Math.max(...stayEvents.map((s) => s.durationMs), 1);
 
   // Tile URLs matching app theme. CARTO Basemaps API key wiring lives in
@@ -453,7 +452,7 @@ function MovementMap({ locations, stayEvents }: { locations: VisitedLocation[]; 
       </div>
       <div className="h-[420px]">
         {/* MapContainer props are read once at mount: the key remounts it when the period's points change. */}
-        <MapContainer key={bounds.flat().map((v) => v.toFixed(4)).join(":")} bounds={bounds} boundsOptions={{ padding: [32, 32], maxZoom: 15 }} scrollWheelZoom zoomControl={false}
+        <MapContainer key={boundsKey(bounds)} bounds={bounds} boundsOptions={{ padding: [32, 32], maxZoom: 15 }} scrollWheelZoom zoomControl={false}
           style={{ width: "100%", height: "100%" }}>
           <TileLayer url={tileUrl} attribution='&copy; <a href="https://carto.com/attributions">CARTO</a>' />
           <ZoomControl position="bottomleft" />
