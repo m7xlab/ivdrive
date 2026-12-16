@@ -126,6 +126,8 @@ interface SessionRow {
   cost_label?: string | null;
   provider_name: string | null;
   charging_plan_id?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
   // Charging place (#188): matched geofence or null = Unknown; cost from the place tariff when no receipt.
   geofence_id?: string | null;
   place_name?: string | null;
@@ -155,6 +157,9 @@ export function ChargingSessionsDashboard({
   const [deleteTarget, setDeleteTarget] = useState<SessionRow | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [suggestion, setSuggestion] = useState<SuggestCost | null>(null);
+  // Reverse-geocoded address per position for sessions without a charging place (same source and
+  // cache as the Trips page); "Unknown place" is shown only when there is no position either.
+  const [addresses, setAddresses] = useState<Map<string, string>>(new Map());
 
   const fetchSessions = useCallback(async () => {
     try {
@@ -170,6 +175,53 @@ export function ChargingSessionsDashboard({
   useEffect(() => {
     fetchSessions();
   }, [fetchSessions]);
+
+  useEffect(() => {
+    let isMounted = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const resolved = new Map(addresses);
+    const resolve = async () => {
+      let changed = false;
+      let retryMs = 0;
+      for (const s of sessions) {
+        if (!isMounted) return;
+        if (s.place_name || s.latitude == null || s.longitude == null) continue;
+        const key = api.coordKey(s.latitude, s.longitude);
+        if (resolved.has(key)) continue;
+        const cached = api.peekReverseGeocode(s.latitude, s.longitude);
+        if (cached) {
+          resolved.set(key, cached);
+          changed = true;
+          continue;
+        }
+        let data: { display_name: string; retry_after_seconds?: number | null };
+        try {
+          data = await api.reverseGeocode(s.latitude, s.longitude);
+        } catch {
+          data = { display_name: "Location", retry_after_seconds: 8 };
+        }
+        if (!isMounted) return;
+        const name = data.display_name;
+        if (name && name !== "Location" && name !== "Unknown Location") {
+          resolved.set(key, name);
+          changed = true;
+        } else {
+          retryMs = Math.max(retryMs, (data.retry_after_seconds ?? 8) * 1000);
+        }
+      }
+      if (isMounted && changed) setAddresses(new Map(resolved));
+      if (isMounted && retryMs > 0) timer = setTimeout(resolve, retryMs);
+    };
+    resolve();
+    return () => {
+      isMounted = false;
+      if (timer) clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `addresses` is the cache this effect fills; re-running on it would loop
+  }, [sessions]);
+
+  const addressOf = (s: SessionRow): string | null =>
+    s.latitude != null && s.longitude != null ? addresses.get(api.coordKey(s.latitude, s.longitude)) ?? null : null;
 
   useEffect(() => {
     api.getChargingPlans().then(setPlans).catch(() => setPlans([]));
@@ -444,7 +496,7 @@ export function ChargingSessionsDashboard({
                   </div>
                   <p className="flex items-center gap-1 text-xs text-iv-text-muted">
                     <MapPin className="h-3 w-3" />
-                    {placeLabel(session.place_name, session.place_manual)}
+                    {placeLabel(session.place_name, session.place_manual, addressOf(session))}
                   </p>
                 </div>
               </div>
@@ -611,7 +663,7 @@ export function ChargingSessionsDashboard({
                     className="w-full rounded-lg bg-iv-surface border border-iv-border px-4 py-2.5 text-iv-text focus:border-iv-cyan focus:ring-1 focus:ring-iv-cyan outline-none transition-all"
                   >
                     <option value={PLACE_AUTO}>
-                      Automatic{editingSession && !editingSession.place_manual ? ` (${editingSession.place_name || "Unknown"})` : ""}
+                      Automatic{editingSession && !editingSession.place_manual ? ` (${editingSession.place_name || (addressOf(editingSession) ? `near ${addressOf(editingSession)}` : "Unknown")})` : ""}
                     </option>
                     <option value={PLACE_UNKNOWN}>Unknown (no tariff)</option>
                     {places.map((p) => (

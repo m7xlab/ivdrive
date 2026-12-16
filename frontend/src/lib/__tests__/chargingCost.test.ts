@@ -31,6 +31,11 @@ describe("sessionCostDisplay (#188)", () => {
   it("labels the place and a manual choice", () => {
     expect(placeLabel("Home", false)).toBe("Home");
     expect(placeLabel("Home", true)).toBe("Home (set by you)");
+    // No charging place: the address of the session's position, as the Trips page shows for trips.
+    expect(placeLabel(null, false, "Gedimino pr. 9, Vilnius")).toBe("near Gedimino pr. 9, Vilnius");
+    expect(placeLabel("Home", false, "Gedimino pr. 9, Vilnius")).toBe("Home");
+    expect(placeLabel(null, false, null)).toBe("Unknown place");
+    expect(placeLabel(undefined, undefined)).toBe("Unknown place");
     expect(placeLabel(null, false)).toBe("Unknown place");
   });
 });
