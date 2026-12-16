@@ -92,6 +92,21 @@ describe("resolveSessionAddresses", () => {
     expect(resolved.get(key(54.68, 25.28))).toBe("Gedimino pr. 9, Vilnius");
   });
 
+  it("never shows a cached placeholder and caps an absurd rate-limit hint (review of #268)", async () => {
+    const lookup = vi.fn(async () => ({ display_name: "Gedimino pr. 9, Vilnius" }));
+    const resolved = new Map<string, string>();
+    const out = await resolveSessionAddresses([at(54.68, 25.28)], resolved, new Set(), client(lookup, () => "Location"));
+    expect(out.changed).toBe(true);
+    expect(lookup).toHaveBeenCalledTimes(1);   // the placeholder from the cache fell through to a real lookup
+    expect(resolved.get(key(54.68, 25.28))).toBe("Gedimino pr. 9, Vilnius");
+
+    const hostile = vi.fn(async () => ({ display_name: "Location", retry_after_seconds: 10_000_000 }));
+    const deadlines = new Map<string, number>();
+    const capped = await resolveSessionAddresses([at(1, 1)], new Map(), new Set(), client(hostile), () => true, deadlines, () => 0);
+    expect(capped.retryMs).toBe(2 ** 31 - 1);
+    expect(deadlines.get(key(1, 1))).toBe(2 ** 31 - 1);
+  });
+
   it("stops when the list unmounts", async () => {
     const lookup = vi.fn(async () => ({ display_name: "x" }));
     const out = await resolveSessionAddresses([at(1, 1), at(2, 2)], new Map(), new Set(), client(lookup), () => false);

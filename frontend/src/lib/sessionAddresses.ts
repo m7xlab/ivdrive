@@ -32,6 +32,8 @@ export function needsAddress(s: AddressSession): boolean {
   return !s.place_name && !s.place_manual && s.latitude != null && s.longitude != null;
 }
 
+const MAX_WAIT_MS = 2 ** 31 - 1;
+
 function usable(name: string | null | undefined): name is string {
   return typeof name === "string" && name !== "" && name !== "Location" && name !== "Unknown Location";
 }
@@ -61,7 +63,7 @@ export async function resolveSessionAddresses(
       nextAttemptAt.delete(key);
     }
     const cached = geo.peek(s.latitude, s.longitude);
-    if (cached) {
+    if (usable(cached)) {   // the app client filters placeholders already; any other client must not slip one in
       resolved.set(key, cached);
       changed = true;
       continue;
@@ -78,7 +80,9 @@ export async function resolveSessionAddresses(
       resolved.set(key, answer.display_name);
       changed = true;
     } else if (answer.retry_after_seconds != null && answer.retry_after_seconds > 0) {
-      const waitMs = answer.retry_after_seconds * 1000;   // only an explicit rate limit is retried, and not before it elapses
+      // Only an explicit rate limit is retried, and not before it elapses. setTimeout clamps delays over
+      // 2^31-1 ms to ~0, which would fire at once and loop; a hint that large is capped instead.
+      const waitMs = Math.min(answer.retry_after_seconds * 1000, MAX_WAIT_MS);
       nextAttemptAt.set(key, now() + waitMs);
       retryMs = Math.max(retryMs, waitMs);
     } else {
