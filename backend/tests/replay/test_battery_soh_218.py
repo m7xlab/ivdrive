@@ -107,7 +107,9 @@ async def test_range_drift_explains_a_short_data_span_instead_of_no_data_in_firs
     assert r.soh_pct is None and r.sample_count == 210
     assert "span only 69 days" in r.inputs["reason"] and r.inputs["samples_first_half"] > 0 and r.inputs["samples_second_half"] > 0
     # the reporter asked how the samples fall between the halves: the reason names both counts and median days
-    assert "105 in the earlier half" in r.inputs["reason"] and "105 in the later half" in r.inputs["reason"]
+    # (#224: the halves are halves of the 70 days, each day counted once; the sample counts stay in the inputs)
+    assert "35 days in the earlier half" in r.inputs["reason"] and "35 days in the later half" in r.inputs["reason"]
+    assert r.inputs["samples_first_half"] == 105 and r.inputs["samples_second_half"] == 105
     assert r.inputs["first_half_median_date"] < r.inputs["second_half_median_date"]
 
 
