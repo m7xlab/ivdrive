@@ -452,7 +452,8 @@ function MovementMap({ locations, stayEvents }: { locations: VisitedLocation[]; 
         <span className="flex items-center gap-1.5"><span className="inline-block w-2.5 h-2.5 rounded-full bg-[#4BA82E]" /> Charging stay</span>
       </div>
       <div className="h-[420px]">
-        <MapContainer bounds={bounds} boundsOptions={{ padding: [32, 32], maxZoom: 15 }} scrollWheelZoom zoomControl={false}
+        {/* MapContainer props are read once at mount: the key remounts it when the period's points change. */}
+        <MapContainer key={bounds.flat().map((v) => v.toFixed(4)).join(":")} bounds={bounds} boundsOptions={{ padding: [32, 32], maxZoom: 15 }} scrollWheelZoom zoomControl={false}
           style={{ width: "100%", height: "100%" }}>
           <TileLayer url={tileUrl} attribution='&copy; <a href="https://carto.com/attributions">CARTO</a>' />
           <ZoomControl position="bottomleft" />

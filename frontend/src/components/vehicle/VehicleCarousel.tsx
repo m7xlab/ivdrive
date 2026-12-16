@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { carouselStep, viewTypeLabel } from "./carouselNav";
+import { carouselStep, clampIndex, viewTypeLabel } from "./carouselNav";
 
 interface Render {
   url: string;
@@ -27,12 +27,14 @@ interface VehicleCarouselProps {
 const SWIPE_THRESHOLD_PX = 40;
 
 export function VehicleCarousel({ renders }: VehicleCarouselProps) {
-  const [index, setIndex] = useState(0);
+  const [rawIndex, setIndex] = useState(0);
   const stripRef = useRef<HTMLDivElement>(null);
   const pointerStart = useRef<number | null>(null);
   const count = renders?.length ?? 0;
+  // A refetch with fewer renders must not leave caption, counter and aria-label past the end.
+  const index = clampIndex(rawIndex, count);
 
-  const go = useCallback((delta: number) => setIndex((i) => carouselStep(i, delta, count)), [count]);
+  const go = useCallback((delta: number) => setIndex((i) => carouselStep(clampIndex(i, count), delta, count)), [count]);
 
   // Keep the selected thumbnail in view, without moving the page.
   useEffect(() => {
@@ -44,7 +46,7 @@ export function VehicleCarousel({ renders }: VehicleCarouselProps) {
   }, [index]);
 
   if (count === 0) return null;
-  const current = renders[Math.min(index, count - 1)];
+  const current = renders[index];
 
   return (
     <div className="space-y-3">

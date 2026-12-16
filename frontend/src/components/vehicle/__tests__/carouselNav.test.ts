@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { carouselStep, viewTypeLabel } from "../carouselNav";
+import { carouselStep, clampIndex, viewTypeLabel } from "../carouselNav";
 
 describe("carouselStep", () => {
   it("wraps at both ends and survives an empty gallery", () => {
@@ -18,5 +18,14 @@ describe("viewTypeLabel", () => {
     expect(viewTypeLabel("INTERIOR_SIDE")).toBe("Interior side");
     expect(viewTypeLabel("")).toBe("");
     expect(viewTypeLabel(null)).toBe("");
+  });
+});
+
+describe("clampIndex", () => {
+  it("keeps the shown index inside a gallery that shrank (review of #271)", () => {
+    expect(clampIndex(5, 5)).toBe(4);
+    expect(clampIndex(2, 5)).toBe(2);
+    expect(clampIndex(3, 0)).toBe(0);
+    expect(clampIndex(-1, 3)).toBe(0);
   });
 });
