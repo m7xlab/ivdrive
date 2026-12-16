@@ -5,7 +5,7 @@
 
 
 import { useEffect, useState, useMemo, useRef } from "react";
-import { resolveSessionAddresses } from "@/lib/sessionAddresses";
+import { resolveSessionAddresses, settledPlaceLabel } from "@/lib/sessionAddresses";
 
 import { format, parseISO, getYear, getMonth } from "date-fns";
 
@@ -265,9 +265,7 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
   const getLocationName = (lat: number | null | undefined, lon: number | null | undefined): string | null => {
     if (lat == null || lon == null) return "Unknown place";
     const key = api.coordKey(lat, lon);
-    const name = locations.get(key) || api.peekReverseGeocode(lat, lon);
-    if (name) return name;
-    return failedPlaces.has(key) ? "Unknown place" : null;   // a failed lookup settles instead of pulsing forever
+    return settledPlaceLabel(locations.get(key) || api.peekReverseGeocode(lat, lon), failedPlaces.has(key));
   };
 
   // A name still resolving shows a quiet placeholder bar, not the word "Location" (31 rows of

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { needsAddress, resolveSessionAddresses, type GeocodeClient } from "../sessionAddresses";
+import { needsAddress, resolveSessionAddresses, settledPlaceLabel, type GeocodeClient } from "../sessionAddresses";
 
 const key = (lat: number, lon: number) => `${lat.toFixed(4)},${lon.toFixed(4)}`;
 const at = (lat: number, lon: number) => ({ place_name: null, place_manual: false, latitude: lat, longitude: lon });
@@ -129,5 +129,21 @@ describe("resolveSessionAddresses", () => {
     const out = await resolveSessionAddresses([at(1, 1), at(2, 2)], new Map(), new Set(), client(lookup), () => false);
     expect(out).toEqual({ changed: false, retryMs: 0 });
     expect(lookup).not.toHaveBeenCalled();
+  });
+});
+
+describe("settledPlaceLabel (review of #271)", () => {
+  it("settles a failed lookup on the fallback instead of resolving forever", async () => {
+    const lookup = vi.fn(async () => { throw new Error("geocoder down"); });
+    const failed = new Set<string>();
+    await resolveSessionAddresses([at(54.68, 25.28)], new Map(), failed, client(lookup));
+    const k = key(54.68, 25.28);
+    expect(settledPlaceLabel(undefined, failed.has(k))).toBe("Unknown place");
+    expect(settledPlaceLabel(undefined, failed.has(k), "Charging stop")).toBe("Charging stop");
+  });
+
+  it("is null while pending and the name once resolved", () => {
+    expect(settledPlaceLabel(undefined, false)).toBeNull();
+    expect(settledPlaceLabel("Gedimino pr. 9", true)).toBe("Gedimino pr. 9");
   });
 });

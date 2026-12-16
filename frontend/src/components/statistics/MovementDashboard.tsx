@@ -11,7 +11,7 @@ import { buildTimeBudgetCards, type BudgetCardKey, type TimeBudget } from "@/lib
 import type { TimelineRange } from "./StatisticsShell";
 import { useMounted } from "@/lib/hooks/use-mounted";
 import { groupByDayNewestFirst } from "@/lib/timelineDays";
-import { resolveSessionAddresses } from "@/lib/sessionAddresses";
+import { resolveSessionAddresses, settledPlaceLabel } from "@/lib/sessionAddresses";
 import { boundsKey, pointsBounds } from "@/lib/mapBounds";
 
 export interface MovementDashboardProps {
@@ -252,9 +252,8 @@ export function MovementDashboard({ vehicleId, dateRange }: MovementDashboardPro
   const stopLabel = (st: StayEvent) => {
     if (st.geofenceId) return st.label;
     const key = api.coordKey(st.latitude, st.longitude);
-    const name = stopNames.get(key);
-    if (name) return name;
-    if (failedStops.has(key)) return st.isCharging ? "Charging stop" : "Unknown place";
+    const label = settledPlaceLabel(stopNames.get(key), failedStops.has(key), st.isCharging ? "Charging stop" : "Unknown place");
+    if (label) return label;
     return <span aria-label="Resolving place" className="inline-block align-middle h-3 w-28 rounded-full bg-iv-border/60 animate-pulse motion-reduce:animate-none" />;
   };
 
