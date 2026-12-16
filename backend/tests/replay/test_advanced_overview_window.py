@@ -271,7 +271,11 @@ async def test_country_price_is_the_basis_only_without_priced_sessions_and_only_
     assert cost["cost_basis"]["estimate_rate_eur_kwh"] == 0.18
 
 
-async def test_ice_equivalent_needs_the_calibrated_car_and_a_petrol_price(api):
+async def test_ice_equivalent_uses_the_calibrated_car_or_the_app_default(api):
+    """The settings form shows the app default (8.0 L/100 km) when nothing is stored and says
+    "leave blank to use app defaults"; the panel demanded a stored value and said "needs
+    calibration" to a user who saw 8 in the form. It now resolves the value like the ICE TCO
+    page does and says which one it used."""
     c, vid, sm = api
     async with sm() as s:
         s.add(_trip(vid, FROM + timedelta(days=1), km=1000.0, kwh=200.0, temp=15.0))
@@ -279,15 +283,44 @@ async def test_ice_equivalent_needs_the_calibrated_car_and_a_petrol_price(api):
         await s.commit()
     body = await _overview(c, vid)
     ice = body["kpis"]["ice_equivalent_cost_eur"]
-    assert ice["value"] is None and ice["petrol_eur_l"] == 1.5 and ice["ice_l_per_100km"] is None
-    assert "ICE comparison needs the vehicle's L/100 km set in calibration" in body["notes"]
+    assert ice == {"value": 120.0, "ice_l_per_100km": 8.0, "ice_source": "app_default", "petrol_eur_l": 1.5, "distance_km": 1000.0}
+    assert not any("calibration" in n for n in body["notes"])
 
     async with sm() as s:
         veh = await s.get(UserVehicle, vid)
         veh.ice_l_per_100km = 7.5
         await s.commit()
     body = await _overview(c, vid)
-    assert body["kpis"]["ice_equivalent_cost_eur"]["value"] == 112.5
+    ice = body["kpis"]["ice_equivalent_cost_eur"]
+    assert ice["value"] == 112.5 and ice["ice_l_per_100km"] == 7.5 and ice["ice_source"] == "vehicle"
+
+
+async def test_a_session_in_progress_is_not_counted_and_a_closed_one_without_energy_does_not_hide_the_cost(api):
+    """Production, 16 Dec: the car was charging when the page opened; the open session had no energy
+    yet and the whole month's cost and cost/100 km showed "no data" until it closed."""
+    c, vid, sm = api
+    inside = FROM + timedelta(days=3)
+    async with sm() as s:
+        open_session = _session(vid, TO - timedelta(hours=1), kwh=None, cost=None)
+        open_session.session_end = None
+        s.add_all([
+            _trip(vid, inside, km=400.0, kwh=80.0, temp=15.0),
+            _session(vid, inside, kwh=20.0, cost=5.0),
+            _session(vid, inside + timedelta(days=1), kwh=30.0, cost=6.0),
+            _session(vid, inside + timedelta(days=2), kwh=None, cost=None),   # closed, no energy figure
+            open_session,
+        ])
+        await s.commit()
+    body = await _overview(c, vid)
+    k = body["kpis"]
+    assert k["charging_sessions"] == {"value": 3, "in_progress": 1}
+    assert k["energy_charged_kwh"]["value"] == 50.0 and k["energy_charged_kwh"]["sessions"] == 2
+    cost = k["charging_cost_eur"]
+    assert cost["value"] == 11.0
+    assert cost["cost_basis"]["priced_sessions"] == 2 and cost["cost_basis"]["sessions_without_energy"] == 1
+    assert k["cost_per_100km_eur"]["value"] == round(11.0 / 400.0 * 100.0, 2)
+    assert "1 charging session still in progress, not included" in body["notes"]
+    assert "1 of 3 charging sessions have no energy figure and are not in the cost" in body["notes"]
 
 
 async def test_soc_range_phantom_drain_and_coverage_come_from_the_window(api):

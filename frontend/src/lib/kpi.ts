@@ -31,9 +31,19 @@ export interface CostBasis {
   sessions_without_energy: number;
 }
 
+/** Sessions the cost is made of, and the period's total: "11 of 12 sessions" when some are left out. */
+export function costSessionsText(basis: CostBasis | null | undefined): string | null {
+  if (!basis) return null;
+  const counted = basis.priced_sessions + basis.estimated_sessions;
+  const total = counted + basis.unpriced_sessions + basis.sessions_without_energy;
+  if (total === 0) return null;
+  if (counted === total) return `${total} session${total === 1 ? "" : "s"}`;
+  return `${counted} of ${total} sessions`;
+}
+
 /**
  * One line that says how the period's charging cost was put together, e.g.
- * "42 kWh priced, 118 kWh estimated at €0.21/kWh (your average)".
+ * "11 of 12 sessions: 42 kWh priced, 118 kWh estimated at €0.21/kWh (your average), 1 session without an energy figure".
  */
 export function describeCostBasis(
   basis: CostBasis | null | undefined,
@@ -57,5 +67,7 @@ export function describeCostBasis(
   if (basis.sessions_without_energy > 0) {
     parts.push(`${basis.sessions_without_energy} session${basis.sessions_without_energy === 1 ? "" : "s"} without an energy figure`);
   }
-  return parts.length ? parts.join(", ") : null;
+  if (!parts.length) return null;
+  const head = costSessionsText(basis);
+  return head ? `${head}: ${parts.join(", ")}` : parts.join(", ");
 }

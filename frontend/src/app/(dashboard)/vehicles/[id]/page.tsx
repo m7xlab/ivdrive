@@ -327,12 +327,12 @@ interface AdvancedAnalytics {
     driving_hours: { value: number | null; trips: number };
     energy_used_kwh: { value: number | null; trips: number };
     consumption_kwh_100km: { value: number | null; trips: number; distance_km: number | null };
-    charging_sessions: { value: number };
+    charging_sessions: { value: number; in_progress?: number };
     energy_charged_kwh: { value: number | null; sessions: number };
     charging_cost_eur: { value: number | null; cost_basis: CostBasis };
     cost_per_100km_eur: { value: number | null; distance_km: number | null };
     phantom_drain_pct_per_day: { value: number | null; samples: number; parked_hours: number | null };
-    ice_equivalent_cost_eur: { value: number | null; ice_l_per_100km: number | null; petrol_eur_l: number | null; distance_km: number | null };
+    ice_equivalent_cost_eur: { value: number | null; ice_l_per_100km: number | null; ice_source?: "vehicle" | "app_default"; petrol_eur_l: number | null; distance_km: number | null };
     soc_range_pct: { min: number | null; max: number | null; samples: number };
     data_coverage_pct: { value: number | null; polls: number; max_gap_hours: number };
   };
@@ -1850,7 +1850,8 @@ export default function VehicleDetailPage() {
             ? "set a comparison car's L/100 km in calibration"
             : ice.petrol_eur_l == null
               ? `no petrol price on file for ${country ?? "your country"}`
-              : `${per100ToDisplay(ice.ice_l_per_100km).toFixed(1)} L/${per100Label} at ${formatMoneyFromEur(ice.petrol_eur_l, 2)}/L`;
+              : `${per100ToDisplay(ice.ice_l_per_100km).toFixed(1)} L/${per100Label}${ice.ice_source === "app_default" ? " (app default)" : ""} at ${formatMoneyFromEur(ice.petrol_eur_l, 2)}/L`;
+        const sessionsInProgress = k?.charging_sessions.in_progress ?? 0;
 
         return (
           <div className="space-y-6">
@@ -1869,6 +1870,7 @@ export default function VehicleDetailPage() {
               <KpiCard
                 title="Distance"
                 icon={<Car size={14} className="text-iv-cyan" />}
+                bgIcon={<Car size={72} className="text-iv-cyan" />}
                 value={kpiText(k?.distance_km.value, (v) => kmToDisplay(v).toFixed(0))}
                 unit={distanceLabel}
                 context={k ? nTrips(k.distance_km.trips) : null}
@@ -1877,6 +1879,7 @@ export default function VehicleDetailPage() {
               <KpiCard
                 title="Trips"
                 icon={<MapPin size={14} className="text-iv-cyan" />}
+                bgIcon={<MapPin size={72} className="text-iv-cyan" />}
                 value={k ? String(k.trips.value) : null}
                 context={k && k.trips.value > k.distance_km.trips ? `${k.trips.value - k.distance_km.trips} without a distance` : null}
                 how="Trips that started in the period, including ones the collector could not measure."
@@ -1884,6 +1887,7 @@ export default function VehicleDetailPage() {
               <KpiCard
                 title="Driving time"
                 icon={<Clock size={14} className="text-iv-cyan" />}
+                bgIcon={<Clock size={72} className="text-iv-cyan" />}
                 value={kpiText(k?.driving_hours.value, formatHours)}
                 context={k ? nTrips(k.driving_hours.trips) : null}
                 how="Sum of (end − start) over the period's trips that have an end time."
@@ -1891,6 +1895,7 @@ export default function VehicleDetailPage() {
               <KpiCard
                 title="Energy used"
                 icon={<Zap size={14} className="text-iv-warning" />}
+                bgIcon={<Zap size={72} className="text-iv-warning" />}
                 value={kpiText(k?.energy_used_kwh.value, (v) => v.toFixed(1))}
                 unit="kWh"
                 context={k ? nTrips(k.energy_used_kwh.trips) : null}
@@ -1899,6 +1904,7 @@ export default function VehicleDetailPage() {
               <KpiCard
                 title="Avg consumption"
                 icon={<Gauge size={14} className="text-iv-cyan" />}
+                bgIcon={<Gauge size={72} className="text-iv-cyan" />}
                 accent="text-iv-cyan"
                 value={kpiText(k?.consumption_kwh_100km.value, (v) => per100ToDisplay(v).toFixed(1))}
                 unit={consumptionLabel}
@@ -1908,12 +1914,15 @@ export default function VehicleDetailPage() {
               <KpiCard
                 title="Charging sessions"
                 icon={<Plug size={14} className="text-iv-green" />}
+                bgIcon={<Plug size={72} className="text-iv-green" />}
                 value={k ? String(k.charging_sessions.value) : null}
-                how="Charging sessions that started in the period."
+                context={sessionsInProgress > 0 ? `${sessionsInProgress} in progress, not included` : null}
+                how="Charging sessions that started and ended in the period. A session still in progress is not counted until it ends."
               />
               <KpiCard
                 title="Energy charged"
                 icon={<BatteryChargingIcon size={14} className="text-iv-green" />}
+                bgIcon={<BatteryChargingIcon size={72} className="text-iv-green" />}
                 value={kpiText(k?.energy_charged_kwh.value, (v) => v.toFixed(1))}
                 unit="kWh"
                 context={k ? `${k.energy_charged_kwh.sessions} session${k.energy_charged_kwh.sessions === 1 ? "" : "s"} with an energy figure` : null}
@@ -1922,13 +1931,15 @@ export default function VehicleDetailPage() {
               <KpiCard
                 title="Charging cost"
                 icon={<WalletIcon size={14} className="text-iv-text" />}
+                bgIcon={<WalletIcon size={72} className="text-iv-text" />}
                 value={kpiText(k?.charging_cost_eur.value, (v) => formatMoneyFromEur(v, 2))}
                 context={costBasisText}
-                how="Per session: the cost you entered; otherwise kWh × your own average €/kWh from priced sessions; otherwise kWh × the country reference price. Unknown when any session's energy cannot be priced."
+                how="Per session: the cost you entered; otherwise kWh × your own average €/kWh from priced sessions; otherwise kWh × the country reference price. A session without an energy figure or without any price is left out and counted here."
               />
               <KpiCard
                 title={`Cost / ${per100Label}`}
                 icon={<EuroIcon size={14} className="text-iv-text" />}
+                bgIcon={<EuroIcon size={72} className="text-iv-text" />}
                 value={kpiText(k?.cost_per_100km_eur.value, (v) => formatMoneyFromEur(per100ToDisplay(v), 2))}
                 context={k && k.cost_per_100km_eur.value != null ? `over ${formatDistance(k.cost_per_100km_eur.distance_km, 0)}` : null}
                 how="Charging cost ÷ distance driven × 100. Needs both figures for the period."
@@ -1936,6 +1947,7 @@ export default function VehicleDetailPage() {
               <KpiCard
                 title="Phantom drain"
                 icon={<ZapOff size={14} className="text-iv-text" />}
+                bgIcon={<ZapOff size={72} className="text-iv-text" />}
                 value={kpiText(drain?.value, (v) => v.toFixed(1))}
                 unit="% / day"
                 context={drain && drain.value != null ? `${drain.samples} parked interval${drain.samples === 1 ? "" : "s"}, ${drain.parked_hours ?? 0} h parked` : "needs still parks of 1–72 h with SoC at both trip ends"}
@@ -1944,13 +1956,15 @@ export default function VehicleDetailPage() {
               <KpiCard
                 title="ICE equivalent"
                 icon={<LeafyGreenIcon size={14} className="text-iv-green" />}
+                bgIcon={<LeafyGreenIcon size={72} className="text-iv-green" />}
                 value={kpiText(ice?.value, (v) => formatMoneyFromEur(v, 0))}
                 context={iceContext}
-                how="Distance driven × the L/100 km you set for a comparable petrol car × the latest Euro95 price on file for your country."
+                how="Distance driven × the L/100 km of a comparable petrol car (your calibration, or the app default of 8.0 when none is set) × the latest Euro95 price on file for your country."
               />
               <KpiCard
                 title="Battery SoC range"
                 icon={<Battery size={14} className="text-iv-green" />}
+                bgIcon={<Battery size={72} className="text-iv-green" />}
                 value={k && k.soc_range_pct.min != null && k.soc_range_pct.max != null ? `${k.soc_range_pct.min.toFixed(0)}–${k.soc_range_pct.max.toFixed(0)}` : null}
                 unit="%"
                 context={k && k.soc_range_pct.samples > 0 ? `${k.soc_range_pct.samples} readings` : null}
@@ -1959,6 +1973,7 @@ export default function VehicleDetailPage() {
               <KpiCard
                 title="Data coverage"
                 icon={<Activity size={14} className="text-iv-cyan" />}
+                bgIcon={<Activity size={72} className="text-iv-cyan" />}
                 value={kpiText(k?.data_coverage_pct.value, (v) => v.toFixed(0))}
                 unit="%"
                 context={k ? `${k.data_coverage_pct.polls} polls` : null}
@@ -1967,6 +1982,7 @@ export default function VehicleDetailPage() {
               <KpiCard
                 title="Cold-weather penalty"
                 icon={<ThermometerSnowflake size={14} className="text-iv-warning" />}
+                bgIcon={<ThermometerSnowflake size={72} className="text-iv-warning" />}
                 accent="text-iv-warning"
                 value={kpiText(a?.efficiency.cold_penalty_pct, (v) => `${v >= 0 ? "+" : ""}${v.toFixed(0)}`)}
                 unit="%"
@@ -1974,12 +1990,6 @@ export default function VehicleDetailPage() {
                 how="Consumption below 7 °C vs above 12 °C, each distance-weighted over its own trips. Needs trips on both sides."
               />
             </div>
-
-            {a && a.notes.length > 0 && (
-              <ul className="text-[11px] text-iv-muted list-disc pl-5 space-y-0.5">
-                {a.notes.map((n) => <li key={n}>{n}</li>)}
-              </ul>
-            )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
               <div className="glass p-5 rounded-2xl border border-iv-border relative overflow-hidden group">
@@ -2079,6 +2089,13 @@ export default function VehicleDetailPage() {
                 </div>
               </div>
             </div>
+
+            {a && a.notes.length > 0 && (
+              <div className="text-[11px] text-iv-muted" data-testid="analytics-notes">
+                <span className="font-semibold uppercase tracking-wider mr-2">Notes</span>
+                {a.notes.join(" · ")}
+              </div>
+            )}
 
           </div>
 

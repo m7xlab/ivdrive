@@ -71,15 +71,16 @@ def test_no_price_basis_means_no_cost_not_zero():
     assert basis.unpriced_sessions == 1 and basis.unpriced_kwh == 30.0
 
 
-def test_a_single_unpricable_session_makes_the_total_unknown():
-    # A partial sum would be shown as "the cost"; it is a lower bound at best, so it is None.
+def test_an_unpricable_session_is_left_out_and_counted_not_hiding_the_total():
+    """Owner's decision (v1.5.3): the total is the sum over what could be priced; the card says
+    "1 of 2 sessions" from the counts, instead of flipping to "no data"."""
     sessions = [
         SessionCost(energy_kwh=10.0, actual_cost_eur=2.0),
         SessionCost(energy_kwh=40.0, actual_cost_eur=None),
     ]
     basis = estimate_charging_cost(sessions, user_avg_price=None, country_price=None)
-    assert basis.total_eur is None
-    assert basis.priced_eur == 2.0 and basis.unpriced_kwh == 40.0
+    assert basis.total_eur == 2.0
+    assert basis.priced_eur == 2.0 and basis.unpriced_sessions == 1 and basis.unpriced_kwh == 40.0
 
 
 def test_a_free_session_counts_as_priced_at_zero():
@@ -94,11 +95,12 @@ def test_sessions_without_energy_or_cost_are_counted_but_not_priced():
     assert basis.sessions_without_energy == 2
 
 
-def test_a_session_without_energy_makes_the_total_unknown_even_next_to_priced_ones():
-    """Its cost is as unknowable as an unpriced one; a number here would be a lower bound sold as the cost."""
+def test_a_session_without_energy_is_counted_but_the_priced_ones_still_make_the_total():
+    """Production, 16 Dec: one session without an energy figure next to eleven priced ones showed
+    "no data" for the whole month's cost. The total is now the eleven; the twelfth is counted."""
     sessions = [SessionCost(energy_kwh=20.0, actual_cost_eur=5.0), SessionCost(energy_kwh=None, actual_cost_eur=None)]
     basis = estimate_charging_cost(sessions, user_avg_price=0.2, country_price=None)
-    assert basis.total_eur is None and basis.priced_sessions == 1 and basis.sessions_without_energy == 1
+    assert basis.total_eur == 5.0 and basis.priced_sessions == 1 and basis.sessions_without_energy == 1
 
 
 def test_no_sessions_is_no_cost():
