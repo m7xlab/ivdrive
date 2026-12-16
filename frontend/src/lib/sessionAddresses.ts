@@ -5,7 +5,8 @@
  * refetches), and passes the geocode client in. One run walks the sessions once; the caller
  * schedules another run only when `retryMs > 0`, i.e. the server asked for it with an explicit
  * `retry_after_seconds`. A lookup that throws, or answers without a usable name and without a
- * retry hint, marks the coordinate failed and is never asked again while the list is mounted.
+ * retry hint, marks the coordinate failed and is never asked again while the list is mounted. A
+ * rate-limited coordinate gets a deadline in `nextAttemptAt`; no run asks for it before that.
  */
 
 export interface AddressSession {
@@ -41,6 +42,8 @@ export async function resolveSessionAddresses(
   failed: Set<string>,
   geo: GeocodeClient,
   isMounted: () => boolean = () => true,
+  nextAttemptAt: Map<string, number> = new Map(),
+  now: () => number = Date.now,
 ): Promise<{ changed: boolean; retryMs: number }> {
   let changed = false;
   let retryMs = 0;
@@ -49,6 +52,14 @@ export async function resolveSessionAddresses(
     if (!needsAddress(s) || s.latitude == null || s.longitude == null) continue;
     const key = geo.coordKey(s.latitude, s.longitude);
     if (resolved.has(key) || failed.has(key)) continue;
+    const due = nextAttemptAt.get(key);
+    if (due != null) {
+      if (now() < due) {   // the server's rate limit has not elapsed: wait, do not ask
+        retryMs = Math.max(retryMs, due - now());
+        continue;
+      }
+      nextAttemptAt.delete(key);
+    }
     const cached = geo.peek(s.latitude, s.longitude);
     if (cached) {
       resolved.set(key, cached);
@@ -67,7 +78,9 @@ export async function resolveSessionAddresses(
       resolved.set(key, answer.display_name);
       changed = true;
     } else if (answer.retry_after_seconds != null && answer.retry_after_seconds > 0) {
-      retryMs = Math.max(retryMs, answer.retry_after_seconds * 1000);   // only an explicit rate limit is retried
+      const waitMs = answer.retry_after_seconds * 1000;   // only an explicit rate limit is retried, and not before it elapses
+      nextAttemptAt.set(key, now() + waitMs);
+      retryMs = Math.max(retryMs, waitMs);
     } else {
       failed.add(key);
     }

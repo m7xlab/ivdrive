@@ -68,6 +68,30 @@ describe("resolveSessionAddresses", () => {
     expect(failed.has(key(54.68, 25.28))).toBe(true);   // no usable name and no hint: failed, not retried
   });
 
+  it("does not ask a rate-limited coordinate again before the server's deadline, even on a refetch (review of #268)", async () => {
+    let clock = 1_000_000;
+    const now = () => clock;
+    const lookup = vi.fn(async () => ({ display_name: "Location", retry_after_seconds: 8 }));
+    const resolved = new Map<string, string>();
+    const failed = new Set<string>();
+    const deadlines = new Map<string, number>();
+    const first = await resolveSessionAddresses([at(54.68, 25.28)], resolved, failed, client(lookup), () => true, deadlines, now);
+    expect(first).toEqual({ changed: false, retryMs: 8000 });
+    expect(deadlines.get(key(54.68, 25.28))).toBe(1_008_000);
+
+    clock += 3000;   // the list refetched 3 s later: wait the remaining 5 s, no request
+    const refetch = await resolveSessionAddresses([at(54.68, 25.28)], resolved, failed, client(lookup), () => true, deadlines, now);
+    expect(refetch).toEqual({ changed: false, retryMs: 5000 });
+    expect(lookup).toHaveBeenCalledTimes(1);
+
+    clock += 5000;   // deadline passed: asked again, and this time it answers
+    const ok = vi.fn(async () => ({ display_name: "Gedimino pr. 9, Vilnius" }));
+    const after = await resolveSessionAddresses([at(54.68, 25.28)], resolved, failed, client(ok), () => true, deadlines, now);
+    expect(after).toEqual({ changed: true, retryMs: 0 });
+    expect(deadlines.has(key(54.68, 25.28))).toBe(false);
+    expect(resolved.get(key(54.68, 25.28))).toBe("Gedimino pr. 9, Vilnius");
+  });
+
   it("stops when the list unmounts", async () => {
     const lookup = vi.fn(async () => ({ display_name: "x" }));
     const out = await resolveSessionAddresses([at(1, 1), at(2, 2)], new Map(), new Set(), client(lookup), () => false);

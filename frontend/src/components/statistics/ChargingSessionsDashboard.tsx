@@ -178,13 +178,16 @@ export function ChargingSessionsDashboard({
   }, [fetchSessions]);
 
   const failedAddressesRef = useRef(new Set<string>());   // survives refetches: a failed lookup is never retried while mounted
+  const nextAddressAttemptRef = useRef(new Map<string, number>());   // rate-limited coordinates and when they may be asked again
   useEffect(() => {
     let isMounted = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const resolved = new Map(addresses);
     const geo = { coordKey: api.coordKey, peek: api.peekReverseGeocode, lookup: api.reverseGeocode };
     const run = async () => {
-      const { changed, retryMs } = await resolveSessionAddresses(sessions, resolved, failedAddressesRef.current, geo, () => isMounted);
+      const { changed, retryMs } = await resolveSessionAddresses(
+        sessions, resolved, failedAddressesRef.current, geo, () => isMounted, nextAddressAttemptRef.current,
+      );
       if (!isMounted) return;
       if (changed) setAddresses(new Map(resolved));
       if (retryMs > 0) timer = setTimeout(run, retryMs);   // only an explicit server rate limit schedules another run
