@@ -5,7 +5,26 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import * as Tabs from "@radix-ui/react-tabs";
 import { subDays, startOfDay, endOfDay } from "date-fns";
-import { ArrowLeft } from "lucide-react";
+import {
+  ArrowLeft,
+  BatteryCharging,
+  BatteryMedium,
+  Car,
+  Fuel,
+  Gauge,
+  LayoutDashboard,
+  Map as MapIcon,
+  Milestone,
+  Mountain,
+  Plug,
+  Route,
+  Snowflake,
+  Target,
+  Thermometer,
+  TrendingDown,
+  Wind,
+  type LucideIcon,
+} from "lucide-react";
 import { cn } from "@/lib/cn";
 import { DateRangePicker, type DateRangeValue } from "@/components/ui/DateRangePicker";
 
@@ -31,7 +50,7 @@ export interface TimelineRange {
   to: Date;
 }
 
-type TabDef = { id: string; label: string; icon: string };
+type TabDef = { id: string; label: string; icon: LucideIcon };
 
 const TAB_GROUPS: { id: string; label: string; hint: string; tabs: TabDef[] }[] = [
   {
@@ -39,14 +58,14 @@ const TAB_GROUPS: { id: string; label: string; hint: string; tabs: TabDef[] }[] 
     label: "Daily",
     hint: "What you check after a drive",
     tabs: [
-      { id: "car-overview", label: "Car Overview", icon: "📊" },
-      { id: "trips", label: "Trips", icon: "🗺️" },
-      { id: "movement", label: "Movement", icon: "🚗" },
-      { id: "driving-stats", label: "Driving Stats", icon: "📈" },
-      { id: "charging-stats", label: "Charging Stats", icon: "🔌" },
-      { id: "mileage", label: "Mileage", icon: "📍" },
-      { id: "battery-soh", label: "Battery SoH", icon: "🔋" },
-      { id: "predictive-soc", label: "Arrival SoC", icon: "🎯" },
+      { id: "car-overview", label: "Car Overview", icon: LayoutDashboard },
+      { id: "trips", label: "Trips", icon: MapIcon },
+      { id: "movement", label: "Movement", icon: Car },
+      { id: "driving-stats", label: "Driving Stats", icon: Gauge },
+      { id: "charging-stats", label: "Charging Stats", icon: Plug },
+      { id: "mileage", label: "Mileage", icon: Milestone },
+      { id: "battery-soh", label: "Battery SoH", icon: BatteryMedium },
+      { id: "predictive-soc", label: "Arrival SoC", icon: Target },
     ],
   },
   {
@@ -54,14 +73,14 @@ const TAB_GROUPS: { id: string; label: string; hint: string; tabs: TabDef[] }[] 
     label: "Analysis",
     hint: "Deeper breakdowns",
     tabs: [
-      { id: "charging-curve", label: "Charging Curve", icon: "📉" },
-      { id: "charging-curve-integrals", label: "Curve Int.", icon: "🔋" },
-      { id: "hvac-isolation", label: "HVAC Isolation", icon: "🌡️" },
-      { id: "climate-penalty", label: "Climate Penalty", icon: "❄️" },
-      { id: "elevation-penalty", label: "Elevation", icon: "⛰️" },
-      { id: "speed-temp-matrix", label: "Speed × Temp", icon: "🌡️" },
-      { id: "ice-tco", label: "ICE vs EV", icon: "⛽" },
-      { id: "route-efficiency", label: "Route Efficiency", icon: "🛣️" },
+      { id: "charging-curve", label: "Charging Curve", icon: TrendingDown },
+      { id: "charging-curve-integrals", label: "Curve Int.", icon: BatteryCharging },
+      { id: "hvac-isolation", label: "HVAC Isolation", icon: Wind },
+      { id: "climate-penalty", label: "Climate Penalty", icon: Snowflake },
+      { id: "elevation-penalty", label: "Elevation", icon: Mountain },
+      { id: "speed-temp-matrix", label: "Speed × Temp", icon: Thermometer },
+      { id: "ice-tco", label: "ICE vs EV", icon: Fuel },
+      { id: "route-efficiency", label: "Route Efficiency", icon: Route },
     ],
   },
 ];
@@ -144,19 +163,19 @@ export function StatisticsShell({
           <ArrowLeft size={18} />
         </Link>
         <div className="min-w-0">
-          <p className="text-[11px] font-medium uppercase tracking-wider text-iv-muted">Advanced statistics</p>
-          <h1 className="text-lg font-semibold text-iv-text truncate">{activeLabel}</h1>
+          <p className="iv-stat-label text-iv-muted">Advanced statistics</p>
+          <h1 className="text-xl font-semibold tracking-[-0.015em] text-iv-text truncate">{activeLabel}</h1>
         </div>
       </div>
 
-      <div className="glass rounded-2xl border border-iv-border p-3 sm:p-4 space-y-4">
+      <div className="glass rounded-2xl p-3 sm:p-4 space-y-4">
         {TAB_GROUPS.map((group) => (
           <div key={group.id}>
             <div className="mb-2 flex items-baseline gap-2 px-0.5">
-              <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-iv-muted">
+              <p className="iv-stat-label text-iv-muted">
                 {group.label}
               </p>
-              <p className="hidden sm:block text-[10px] text-iv-muted/60">{group.hint}</p>
+              <p className="hidden sm:block text-[11px] text-iv-muted/70">{group.hint}</p>
             </div>
             <div className="flex flex-wrap gap-1.5">
               {group.tabs.map((t) => {
@@ -168,15 +187,13 @@ export function StatisticsShell({
                     onClick={() => selectTab(t.id)}
                     aria-current={selected ? "page" : undefined}
                     className={cn(
-                      "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] font-medium border transition-colors",
+                      "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] font-medium border transition-colors motion-reduce:transition-none",
                       selected
                         ? "bg-iv-cyan/12 text-iv-cyan border-iv-cyan/35"
                         : "bg-iv-surface text-iv-muted border-transparent hover:border-iv-border hover:text-iv-text",
                     )}
                   >
-                    <span className="text-sm leading-none" aria-hidden>
-                      {t.icon}
-                    </span>
+                    <t.icon size={14} className="shrink-0" aria-hidden="true" />
                     <span>{t.label}</span>
                   </button>
                 );
@@ -187,13 +204,13 @@ export function StatisticsShell({
       </div>
 
       <div className="flex items-center gap-3">
-        <span className="text-xs font-medium text-iv-text-muted uppercase tracking-wider whitespace-nowrap hidden sm:inline-block">
+        <span className="iv-stat-label text-iv-muted whitespace-nowrap hidden sm:inline-block">
           Period
         </span>
         <DateRangePicker value={dateRange} onChange={setDateRange} />
       </div>
 
-      <div className="animate-in fade-in duration-300">
+      <div className="animate-in fade-in duration-300 motion-reduce:animate-none">
         <Tabs.Root value={activeTab} onValueChange={selectTab}>
           <Tabs.Content value="car-overview">
             <CarOverviewDashboard vehicleId={vehicleId} dateRange={range} />
