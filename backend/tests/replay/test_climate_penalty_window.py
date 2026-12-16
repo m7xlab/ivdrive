@@ -4,12 +4,15 @@ analysed every trip ever."""
 
 from __future__ import annotations
 
+import importlib.util
 import uuid
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import text
 
 from app.database import get_db
 from app.main import app
@@ -91,3 +94,59 @@ async def test_the_period_limits_the_trips_the_penalty_is_computed_from(api):
     r = await c.get(f"/api/v1/vehicles/{vid}/analytics/climate-penalty")   # no window: all history
     d = r.json()
     assert d["trips_cooling"] == 1 and d["trips_heating"] == 1 and d["trips_off"] == 1
+
+
+_VIEW_MIGRATION = Path(__file__).resolve().parents[2] / "app/migrations/versions/b2c3d4e5f6a8_view_cleanup_and_curve_session_backfill.py"
+
+
+def _create_climate_view(sync_conn) -> None:
+    """The view as production has it (latest definition, deterministic tie-break)."""
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    spec = importlib.util.spec_from_file_location("climate_view_migration", _VIEW_MIGRATION)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.op = Operations(MigrationContext.configure(sync_conn))
+    mod.upgrade()
+
+
+async def test_without_a_window_the_endpoint_matches_v_climate_penalty_breakdown(api):
+    """Review of #271/#272: the endpoint inlines the view's maths to add a date filter. This pins the
+    two together: same data, no window, same rows. Covers the 4-hour fallback for an open trip and the
+    dominant-state tie-break (two HVAC states with equal samples)."""
+    c, vid, sm = api
+    async with sm.kw["bind"].begin() as conn:
+        await conn.run_sync(_create_climate_view)
+    async with sm() as s:
+        await _trip_with_hvac(s, vid, TO - timedelta(days=2), "HEATING", -3.0, 20.0, 6.0)
+        await _trip_with_hvac(s, vid, TO - timedelta(days=3), "OFF", -2.6, 30.0, 7.5)
+        await _trip_with_hvac(s, vid, TO - timedelta(days=40), "COOLING", 27.7, 15.0, 4.2)
+        # open trip: no end_date, states inside the 4-hour fallback window
+        open_start = TO - timedelta(days=5)
+        s.add(Trip(user_vehicle_id=vid, start_date=open_start, end_date=None, start_odometer=1.0, end_odometer=26.0,
+                   distance_km=25.0, kwh_consumed=6.5, avg_temp_celsius=1.2))
+        for m in (30, 150):
+            s.add(AirConditioningState(user_vehicle_id=vid, captured_at=open_start + timedelta(minutes=m), state="HEATING"))
+        # tie: one HEATING and one COOLING sample in the same trip
+        tie_start = TO - timedelta(days=6)
+        s.add(Trip(user_vehicle_id=vid, start_date=tie_start, end_date=tie_start + timedelta(minutes=30), start_odometer=1.0,
+                   end_odometer=13.0, distance_km=12.0, kwh_consumed=3.0, avg_temp_celsius=14.4))
+        s.add(AirConditioningState(user_vehicle_id=vid, captured_at=tie_start + timedelta(minutes=5), state="HEATING"))
+        s.add(AirConditioningState(user_vehicle_id=vid, captured_at=tie_start + timedelta(minutes=10), state="COOLING"))
+        await s.commit()
+
+    async with sm() as s:
+        view_rows = (await s.execute(text(
+            "SELECT temperature, hvac_state, trip_count, avg_consumption_kwh_100km FROM v_climate_penalty_breakdown "
+            "WHERE user_vehicle_id = :vid ORDER BY temperature, hvac_state"), {"vid": str(vid)})).all()
+    from_view = {(int(t), st): (int(n), float(avg)) for t, st, n, avg in view_rows}
+
+    r = await c.get(f"/api/v1/vehicles/{vid}/analytics/climate-penalty")
+    assert r.status_code == 200, r.text
+    from_api = {
+        (row["temperature"], st): (v["trip_count"], v["avg_kwh_100km"])
+        for row in r.json()["by_temperature"] for st, v in row["states"].items()
+    }
+    assert from_api == from_view
+    assert len(from_view) == 5   # all five trips counted, the open one and the tied one included
