@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Changed
+- **Charging sessions without a charging place show the address of their position** ("near Gedimino pr. 9, Vilnius"), reverse-geocoded from the same source and cache the Trips page uses, instead of "Unknown place"; "Unknown place" remains only for a session without a position. The per-place tariff rule is unchanged: an address is not a place and gets no tariff.
 - **30-day KPI panel (owner's review of v1.5.2).** A charging session still in progress is no longer counted (it had no energy figure yet, so the whole month's cost and cost/100 km showed "no data" while the car was charging); the panel names it in the notes. Charging cost is the sum over the sessions that could be priced, with "11 of 12 sessions" on the card and the left-out ones named, instead of hiding the total. The ICE equivalent uses the comparison car from the vehicle's calibration or the app default (8.0 L/100 km) when none is stored, labelled "(app default)", the same resolution as the ICE TCO page. The notes moved below the section, the KPI cards got the same faded background icon as the Charging Mix and HVAC cards. API: `charging_sessions.in_progress` and `ice_equivalent_cost_eur.ice_source` added.
 
 ## [v1.5.2] - 2026-12-16

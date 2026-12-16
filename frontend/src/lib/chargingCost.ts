@@ -33,8 +33,12 @@ export function sessionCostDisplay(s: CostSource): CostDisplay {
   return { amountEur: null, label: "" };
 }
 
-/** Human label for the place of a session. */
-export function placeLabel(placeName: string | null | undefined, manual: boolean | undefined): string {
-  const name = placeName || "Unknown place";
-  return manual ? `${name} (set by you)` : name;
+/**
+ * Human label for the place of a session: the charging place, else the reverse-geocoded address of
+ * the session's position (as the Trips page shows for trip ends), else "Unknown place".
+ */
+export function placeLabel(placeName: string | null | undefined, manual: boolean | undefined, address?: string | null): string {
+  if (placeName) return manual ? `${placeName} (set by you)` : placeName;
+  if (manual) return "Unknown place (set by you)";   // the user chose "Unknown (no tariff)": never masked by an address
+  return address ? `near ${address}` : "Unknown place";
 }
