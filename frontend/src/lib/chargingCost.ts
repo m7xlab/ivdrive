@@ -39,5 +39,6 @@ export function sessionCostDisplay(s: CostSource): CostDisplay {
  */
 export function placeLabel(placeName: string | null | undefined, manual: boolean | undefined, address?: string | null): string {
   if (placeName) return manual ? `${placeName} (set by you)` : placeName;
+  if (manual) return "Unknown place (set by you)";   // the user chose "Unknown (no tariff)": never masked by an address
   return address ? `near ${address}` : "Unknown place";
 }

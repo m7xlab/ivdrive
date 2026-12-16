@@ -180,14 +180,16 @@ export function ChargingSessionsDashboard({
     let isMounted = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const resolved = new Map(addresses);
+    const failed = new Set<string>();   // a request that errored is not retried while this list is mounted
     const resolve = async () => {
       let changed = false;
       let retryMs = 0;
       for (const s of sessions) {
         if (!isMounted) return;
-        if (s.place_name || s.latitude == null || s.longitude == null) continue;
+        // A place, a manual "Unknown (no tariff)", or no position: nothing to resolve.
+        if (s.place_name || s.place_manual || s.latitude == null || s.longitude == null) continue;
         const key = api.coordKey(s.latitude, s.longitude);
-        if (resolved.has(key)) continue;
+        if (resolved.has(key) || failed.has(key)) continue;
         const cached = api.peekReverseGeocode(s.latitude, s.longitude);
         if (cached) {
           resolved.set(key, cached);
@@ -198,15 +200,18 @@ export function ChargingSessionsDashboard({
         try {
           data = await api.reverseGeocode(s.latitude, s.longitude);
         } catch {
-          data = { display_name: "Location", retry_after_seconds: 8 };
+          failed.add(key);   // geocoder unreachable or blocked: no retry loop, the row keeps "Unknown place"
+          continue;
         }
         if (!isMounted) return;
         const name = data.display_name;
         if (name && name !== "Location" && name !== "Unknown Location") {
           resolved.set(key, name);
           changed = true;
+        } else if (data.retry_after_seconds != null && data.retry_after_seconds > 0) {
+          retryMs = Math.max(retryMs, data.retry_after_seconds * 1000);   // only an explicit rate limit is retried
         } else {
-          retryMs = Math.max(retryMs, (data.retry_after_seconds ?? 8) * 1000);
+          failed.add(key);
         }
       }
       if (isMounted && changed) setAddresses(new Map(resolved));
