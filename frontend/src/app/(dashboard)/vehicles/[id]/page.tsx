@@ -1701,71 +1701,54 @@ export default function VehicleDetailPage() {
 
 
 
-            {/* Capabilities Panel */}
-
-            {vehicle.capabilities && vehicle.capabilities.length > 0 && (
-
-              <div className="glass rounded-xl p-5 lg:col-span-2">
-
-                <h3 className="text-sm font-medium text-iv-muted mb-4 flex items-center gap-2">
-
-                  <Cpu size={14} /> Features & Capabilities
-
-                </h3>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-
-                  {vehicle.capabilities.map((cap) => {
-
-                    const name = cap.id.replace(/_/g, ' ').toLowerCase();
-
-                    const isEnabled = !cap.statuses || cap.statuses.length === 0;
-
-                    return (
-
-                      <div key={cap.id} className="flex flex-col rounded-lg bg-iv-surface p-3 border border-iv-border/50">
-
-                        <div className="flex items-center justify-between mb-1.5">
-
-                          <span className="text-xs font-semibold text-iv-text capitalize truncate" title={name}>
-
-                            {name}
-
+            {/* Capabilities Panel: what needs attention first, the rest as compact chips. Fifty cards that
+                all said "Enabled and active" buried the one that was not. */}
+            {vehicle.capabilities && vehicle.capabilities.length > 0 && (() => {
+              const caps = vehicle.capabilities.map((cap) => ({
+                id: cap.id,
+                name: cap.id.replace(/_/g, " ").toLowerCase(),
+                ok: !cap.statuses || cap.statuses.length === 0,
+              }));
+              const attention = caps.filter((c) => !c.ok);
+              const active = caps.filter((c) => c.ok);
+              return (
+                <div className="glass rounded-xl p-5 lg:col-span-2 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-medium text-iv-muted flex items-center gap-2">
+                      <Cpu size={14} /> Features & Capabilities
+                    </h3>
+                    <span className="text-xs text-iv-muted tabular-nums">{active.length} of {caps.length} active</span>
+                  </div>
+                  {attention.length > 0 && (
+                    <div className="space-y-2">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-iv-warning">Needs attention</p>
+                      <div className="flex flex-wrap gap-2">
+                        {attention.map((c) => (
+                          <span key={c.id} className="inline-flex items-center gap-1.5 rounded-full border border-iv-warning/30 bg-iv-warning/10 px-3 py-1 text-xs capitalize text-iv-text" title="Status conditional or requires attention">
+                            <span className="h-1.5 w-1.5 rounded-full bg-iv-warning" />
+                            {c.name}
                           </span>
-
-                          {isEnabled ? (
-
-                            <CheckCircle2 size={14} className="text-iv-green shrink-0" />
-
-                          ) : (
-
-                            <span className="flex h-3 w-3 rounded-full bg-iv-warning/20 items-center justify-center shrink-0">
-
-                              <span className="h-1.5 w-1.5 rounded-full bg-iv-warning"></span>
-
-                            </span>
-
-                          )}
-
-                        </div>
-
-                        <div className="text-[10px] text-iv-muted line-clamp-2">
-
-                          {isEnabled ? "Enabled and active" : "Status conditional or requires attention"}
-
-                        </div>
-
+                        ))}
                       </div>
-
-                    );
-
-                  })}
-
+                    </div>
+                  )}
+                  <details className="group">
+                    <summary className="cursor-pointer list-none text-xs text-iv-muted hover:text-iv-text select-none">
+                      <span className="group-open:hidden">Show all {active.length} active features</span>
+                      <span className="hidden group-open:inline">Hide active features</span>
+                    </summary>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {active.map((c) => (
+                        <span key={c.id} className="inline-flex items-center gap-1.5 rounded-full border border-iv-border/60 bg-iv-surface px-3 py-1 text-xs capitalize text-iv-text">
+                          <CheckCircle2 size={12} className="text-iv-green" />
+                          {c.name}
+                        </span>
+                      ))}
+                    </div>
+                  </details>
                 </div>
-
-              </div>
-
-            )}
+              );
+            })()}
 
           </div>
 

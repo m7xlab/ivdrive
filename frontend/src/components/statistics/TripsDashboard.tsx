@@ -270,14 +270,18 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
     locationsRef.current = locations;
   }, [locations]);
 
-  const getLocationName = (lat: number | null | undefined, lon: number | null | undefined) => {
-
-    if (lat == null || lon == null) return "Location";
-
+  /** Resolved name, null while the lookup is pending, "Unknown place" without a position. */
+  const getLocationName = (lat: number | null | undefined, lon: number | null | undefined): string | null => {
+    if (lat == null || lon == null) return "Unknown place";
     const key = api.coordKey(lat, lon);
+    return locations.get(key) || api.peekReverseGeocode(lat, lon) || null;
+  };
 
-    return locations.get(key) || api.peekReverseGeocode(lat, lon) || "Location";
-
+  // A name still resolving shows a quiet placeholder bar, not the word "Location" (31 rows of
+  // "Location → Location" read as broken data while the geocoder worked through them).
+  const placeName = (lat: number | null | undefined, lon: number | null | undefined) => {
+    const name = getLocationName(lat, lon);
+    return name ?? <span aria-label="Resolving place" className="inline-block align-middle h-3 w-24 rounded-full bg-iv-border/60 animate-pulse motion-reduce:animate-none" />;
   };
 
 
@@ -809,7 +813,7 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
                           {trip.data_quality === "reconstructed"
                             ? <span className="text-iv-muted">Unseen movement (reconstructed from the odometer, no route)</span>
-                            : <>{getLocationName(trip.start_latitude, trip.start_longitude)} <span className="text-iv-muted">→</span> {getLocationName(trip.destination_latitude, trip.destination_longitude)}</>}
+                            : <>{placeName(trip.start_latitude, trip.start_longitude)} <span className="text-iv-muted">→</span> {placeName(trip.destination_latitude, trip.destination_longitude)}</>}
 
                         </p>
 

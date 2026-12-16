@@ -1275,8 +1275,8 @@ export function CarOverviewDashboard({
                   contentStyle={{ backgroundColor: "#1C1C2E", borderColor: "#2a2d42", borderRadius: "12px", color: "#fff" }}
                 />
                 <Legend wrapperStyle={{ fontSize: 10, paddingTop: 10 }} />
-                <Line type="monotone" dataKey="HEATING" stroke="#00D4FF" strokeWidth={2} dot={{ r: 2 }} connectNulls name="Heating" />
-                <Line type="monotone" dataKey="COOLING" stroke="#f59e0b" strokeWidth={2} dot={{ r: 2 }} connectNulls name="Cooling" />
+                <Line type="monotone" dataKey="HEATING" stroke="#f97316" strokeWidth={2} dot={{ r: 2 }} connectNulls name="Heating" />
+                <Line type="monotone" dataKey="COOLING" stroke="#00D4FF" strokeWidth={2} dot={{ r: 2 }} connectNulls name="Cooling" />
                 <Line type="monotone" dataKey="OFF" stroke="#10b981" strokeWidth={2} strokeDasharray="4 4" dot={{ r: 1 }} connectNulls name="Climate Off" />
               </LineChart>
             </ResponsiveContainer>

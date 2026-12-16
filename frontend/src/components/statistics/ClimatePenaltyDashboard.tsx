@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { statisticsApi } from "@/lib/api/statistics";
-import { Loader2, Sun, Snowflake, Thermometer } from "lucide-react";
+import { Loader2, Flame, Snowflake, Thermometer } from "lucide-react";
 import {
   LineChart,
   Line,
@@ -13,6 +13,10 @@ import {
   Legend,
   ResponsiveContainer,
 } from "recharts";
+
+/** Heating is warm (orange), cooling is cold (cyan): the colour says what the climate system does. */
+const HEATING_COLOR = "#f97316";
+const COOLING_COLOR = "#00D4FF";
 
 interface ByTempState {
   avg_kwh_100km: number | null;
@@ -117,7 +121,7 @@ export function ClimatePenaltyDashboard({
       {/* KPI cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <KPICard
-          icon={<Snowflake className="h-5 w-5 text-iv-cyan" />}
+          icon={<Flame className="h-5 w-5 text-orange-400" />}
           label="Heating Penalty"
           value={fmt(data.heating_penalty_kwh_100km)}
           sublabel={
@@ -128,7 +132,7 @@ export function ClimatePenaltyDashboard({
           tone={data.heating_penalty_kwh_100km && data.heating_penalty_kwh_100km > 0 ? "penalty" : "neutral"}
         />
         <KPICard
-          icon={<Sun className="h-5 w-5 text-amber-400" />}
+          icon={<Snowflake className="h-5 w-5 text-iv-cyan" />}
           label="Cooling Penalty"
           value={fmt(data.cooling_penalty_kwh_100km)}
           sublabel={
@@ -179,7 +183,7 @@ export function ClimatePenaltyDashboard({
                 <Line
                   type="monotone"
                   dataKey="HEATING"
-                  stroke="#00D4FF"
+                  stroke={HEATING_COLOR}
                   strokeWidth={2.5}
                   dot={{ r: 3 }}
                   connectNulls
@@ -188,7 +192,7 @@ export function ClimatePenaltyDashboard({
                 <Line
                   type="monotone"
                   dataKey="COOLING"
-                  stroke="#f59e0b"
+                  stroke={COOLING_COLOR}
                   strokeWidth={2.5}
                   dot={{ r: 3 }}
                   connectNulls
