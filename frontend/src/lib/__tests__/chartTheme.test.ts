@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -89,5 +91,30 @@ describe("shared props", () => {
   it("value axis drops the axis line but keeps the tick style", () => {
     expect(chartValueAxis.axisLine).toBe(false);
     expect(chartValueAxis.tick).toBe(chartAxis.tick);
+  });
+});
+
+describe("theme variables", () => {
+  const root = resolve(__dirname, "../..");
+  const css = readFileSync(resolve(root, "app/globals.css"), "utf8");
+  const theme = readFileSync(resolve(root, "lib/chartTheme.ts"), "utf8");
+  /** Body of the first `selector {…}` block (the theme blocks hold only declarations). */
+  const block = (selector: string) => {
+    const start = css.indexOf(`${selector} {`);
+    return start < 0 ? "" : css.slice(start, css.indexOf("}", start));
+  };
+
+  it("every var(--…) the chart theme uses is defined in both the light and the dark theme", () => {
+    const used = [...new Set([...theme.matchAll(/var\((--[a-z0-9-]+)\)/g)].map((m) => m[1]))];
+    expect(used).toContain("--iv-text-muted");
+    for (const name of used) {
+      expect(block(":root"), `${name} missing in :root`).toContain(`${name}:`);
+      expect(block(".dark"), `${name} missing in .dark`).toContain(`${name}:`);
+    }
+  });
+
+  it("does not use --iv-muted, which is a Tailwind colour name and not a CSS variable", () => {
+    expect(block(":root")).not.toContain("--iv-muted:");
+    expect(theme).not.toContain("var(--iv-muted)");
   });
 });
