@@ -323,3 +323,43 @@ async def test_soc_range_phantom_drain_and_coverage_come_from_the_window(api):
     assert body["phantom_drain"] == {"pct_per_day": 4.8, "sample_count": 1, "has_data": True}
     assert k["data_coverage_pct"]["value"] == 50.0
     assert k["data_coverage_pct"]["polls"] == 15 * 24 * 6 + 1 + 61
+
+
+async def test_a_zero_kwh_trip_with_distance_is_unknown_energy_not_a_measured_zero(api):
+    """v1.4.3 rule: 0 kWh over distance is unknown. It must count in the distance but not in the energy
+    figures, so it cannot pull the consumption down (review of PR #259)."""
+    c, vid, sm = api
+    from datetime import datetime, timedelta, timezone
+    from app.models.telemetry import Trip
+    now = datetime.now(timezone.utc)
+    async with sm() as s:
+        s.add(Trip(user_vehicle_id=vid, start_date=now - timedelta(days=2), end_date=now - timedelta(days=2, hours=-1),
+                   distance_km=20.0, kwh_consumed=4.0))
+        s.add(Trip(user_vehicle_id=vid, start_date=now - timedelta(days=1), end_date=now - timedelta(days=1, hours=-1),
+                   distance_km=3.0, kwh_consumed=0.0))
+        await s.commit()
+    r = await c.get(f"/api/v1/vehicles/{vid}/analytics/advanced-overview")
+    body = r.json()
+    assert body["kpis"]["distance_km"]["value"] == 23.0
+    assert body["kpis"]["energy_used_kwh"]["value"] == 4.0
+    assert body["kpis"]["consumption_kwh_100km"]["value"] == 20.0      # 4 kWh / 20 km, not 4 / 23
+
+
+async def test_a_country_without_price_rows_never_falls_back_to_another_country(api):
+    """Review of PR #259: the old code substituted "LT" prices. `country_code` is NOT NULL, so the real
+    case is a country with no rows on file: every price-derived figure stays null and says so."""
+    c, vid, sm = api
+    from datetime import date
+    from app.models.fuel_price import CountryEconomics
+    from app.models.vehicle import UserVehicle
+    async with sm() as s:
+        v = await s.get(UserVehicle, vid)
+        v.country_code = "HU"
+        s.add(CountryEconomics(country_code="LT", date=date(2026, 12, 1), electricity_price_kwh_eur=0.30))
+        await s.commit()
+    r = await c.get(f"/api/v1/vehicles/{vid}/analytics/advanced-overview")
+    body = r.json()
+    assert body["energy_prices"]["country_code"] == "HU"
+    assert body["energy_prices"]["electricity_eur_kwh"] is None and body["energy_prices"]["petrol_eur_l"] is None
+    assert "no electricity reference price on file for HU" in body["notes"]
+    assert body["kpis"]["ice_equivalent_cost_eur"]["value"] is None

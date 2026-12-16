@@ -63,8 +63,8 @@ def estimate_charging_cost(
 ) -> CostBasis:
     """Σ(actual cost where set, else energy × user average €/kWh, else energy × country price).
 
-    The total is None when any session with energy could not be priced: a partial sum would be shown
-    as "the cost" while it is only a lower bound.
+    The total is None when any session could not be priced, including one with neither energy nor
+    a receipt: a partial sum would be shown as "the cost" while it is only a lower bound.
     """
     if user_avg_price is not None and user_avg_price > 0:
         basis, rate = "user_average", float(user_avg_price)
@@ -94,7 +94,7 @@ def estimate_charging_cost(
             unpriced_kwh += energy
 
     counted = priced_n + est_n
-    total = priced_eur + est_eur if counted > 0 and unpriced_n == 0 else None
+    total = priced_eur + est_eur if counted > 0 and unpriced_n == 0 and no_energy == 0 else None
     return CostBasis(
         total_eur=total,
         priced_sessions=int(priced_n),

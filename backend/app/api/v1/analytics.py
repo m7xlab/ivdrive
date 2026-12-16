@@ -980,7 +980,7 @@ async def get_advanced_analytics_overview(
     # over the window's trips — NOT an average of per-trip ratios. This is the physically correct
     # "average kWh/100 km"; the naive AVG(kwh/dist*100) over-weights short low-SoC-delta trips and
     # inflates the figure (~29 vs the correct ~24 on real data). Same maths and the same row filter
-    # (distance_km > 0 AND kwh_consumed >= 0) as v_advanced_trip_stats from migration 93b2a201b1a4
+    # (distance_km > 0 AND kwh_consumed > 0) as v_advanced_trip_stats from migration 93b2a201b1a4
     # (fix_advanced_trip_stats_math), plus the date filter the view cannot take. Do not "simplify"
     # this back to AVG().
     trip_sql = text("""
@@ -991,18 +991,18 @@ async def get_advanced_analytics_overview(
             COUNT(*)        FILTER (WHERE end_date IS NOT NULL)                 AS trips_with_time,
             SUM(EXTRACT(EPOCH FROM (end_date - start_date)))
                             FILTER (WHERE end_date IS NOT NULL)                 AS driving_seconds,
-            COUNT(*)         FILTER (WHERE distance_km > 0 AND kwh_consumed >= 0) AS eff_trips,
-            SUM(distance_km) FILTER (WHERE distance_km > 0 AND kwh_consumed >= 0) AS eff_km,
-            SUM(kwh_consumed) FILTER (WHERE distance_km > 0 AND kwh_consumed >= 0) AS eff_kwh,
-            COUNT(*)         FILTER (WHERE distance_km > 0 AND kwh_consumed >= 0 AND avg_temp_celsius < :cold_max) AS cold_trips,
-            SUM(distance_km) FILTER (WHERE distance_km > 0 AND kwh_consumed >= 0 AND avg_temp_celsius < :cold_max) AS cold_km,
-            SUM(kwh_consumed) FILTER (WHERE distance_km > 0 AND kwh_consumed >= 0 AND avg_temp_celsius < :cold_max) AS cold_kwh,
-            COUNT(*)         FILTER (WHERE distance_km > 0 AND kwh_consumed >= 0 AND avg_temp_celsius > :warm_min) AS warm_trips,
-            SUM(distance_km) FILTER (WHERE distance_km > 0 AND kwh_consumed >= 0 AND avg_temp_celsius > :warm_min) AS warm_km,
-            SUM(kwh_consumed) FILTER (WHERE distance_km > 0 AND kwh_consumed >= 0 AND avg_temp_celsius > :warm_min) AS warm_kwh,
-            COUNT(*) FILTER (WHERE distance_km > 0 AND kwh_consumed >= 0 AND distance_km < 15)                      AS short_trips,
-            COUNT(*) FILTER (WHERE distance_km > 0 AND kwh_consumed >= 0 AND distance_km >= 15 AND distance_km < 80) AS medium_trips,
-            COUNT(*) FILTER (WHERE distance_km > 0 AND kwh_consumed >= 0 AND distance_km >= 80)                     AS long_trips
+            COUNT(*)         FILTER (WHERE distance_km > 0 AND kwh_consumed > 0) AS eff_trips,
+            SUM(distance_km) FILTER (WHERE distance_km > 0 AND kwh_consumed > 0) AS eff_km,
+            SUM(kwh_consumed) FILTER (WHERE distance_km > 0 AND kwh_consumed > 0) AS eff_kwh,
+            COUNT(*)         FILTER (WHERE distance_km > 0 AND kwh_consumed > 0 AND avg_temp_celsius < :cold_max) AS cold_trips,
+            SUM(distance_km) FILTER (WHERE distance_km > 0 AND kwh_consumed > 0 AND avg_temp_celsius < :cold_max) AS cold_km,
+            SUM(kwh_consumed) FILTER (WHERE distance_km > 0 AND kwh_consumed > 0 AND avg_temp_celsius < :cold_max) AS cold_kwh,
+            COUNT(*)         FILTER (WHERE distance_km > 0 AND kwh_consumed > 0 AND avg_temp_celsius > :warm_min) AS warm_trips,
+            SUM(distance_km) FILTER (WHERE distance_km > 0 AND kwh_consumed > 0 AND avg_temp_celsius > :warm_min) AS warm_km,
+            SUM(kwh_consumed) FILTER (WHERE distance_km > 0 AND kwh_consumed > 0 AND avg_temp_celsius > :warm_min) AS warm_kwh,
+            COUNT(*) FILTER (WHERE distance_km > 0 AND kwh_consumed > 0 AND distance_km < 15)                      AS short_trips,
+            COUNT(*) FILTER (WHERE distance_km > 0 AND kwh_consumed > 0 AND distance_km >= 15 AND distance_km < 80) AS medium_trips,
+            COUNT(*) FILTER (WHERE distance_km > 0 AND kwh_consumed > 0 AND distance_km >= 80)                     AS long_trips
         FROM trips
         WHERE user_vehicle_id = :vid AND start_date >= :from_dt AND start_date < :to_dt
     """)
@@ -1063,26 +1063,32 @@ async def get_advanced_analytics_overview(
     # 3. Reference prices: only when a row exists for the vehicle's country.
     from app.models.fuel_price import CountryEconomics, FuelPrice
 
-    country_code = vehicle.country_code or "LT"
-    eco = (await db.execute(
-        select(CountryEconomics)
-        .where(CountryEconomics.country_code == country_code)
-        .order_by(CountryEconomics.date.desc())
-        .limit(1)
-    )).scalar_one_or_none()
-    elec_price = _f(eco.electricity_price_kwh_eur) if eco is not None else None
-    fuel = (await db.execute(
-        select(FuelPrice)
-        .where(FuelPrice.country_code == country_code)
-        .where(FuelPrice.fuel_type == "Euro95")
-        .order_by(FuelPrice.week_date.desc())
-        .limit(1)
-    )).scalar_one_or_none()
-    petrol_price = _f(fuel.price_eur_liter) if fuel is not None else None
-    if elec_price is None:
-        notes.append(f"no electricity reference price on file for {country_code}")
-    if petrol_price is None:
-        notes.append(f"no petrol (Euro95) reference price on file for {country_code}")
+    # No country on the vehicle means no reference prices: another country's rates would be an
+    # invented value (review of PR #259), so every figure derived from them stays null.
+    country_code = vehicle.country_code or None
+    elec_price = petrol_price = None
+    if country_code is None:
+        notes.append("no country set for the vehicle: no reference prices")
+    else:
+        eco = (await db.execute(
+            select(CountryEconomics)
+            .where(CountryEconomics.country_code == country_code)
+            .order_by(CountryEconomics.date.desc())
+            .limit(1)
+        )).scalar_one_or_none()
+        elec_price = _f(eco.electricity_price_kwh_eur) if eco is not None else None
+        fuel = (await db.execute(
+            select(FuelPrice)
+            .where(FuelPrice.country_code == country_code)
+            .where(FuelPrice.fuel_type == "Euro95")
+            .order_by(FuelPrice.week_date.desc())
+            .limit(1)
+        )).scalar_one_or_none()
+        petrol_price = _f(fuel.price_eur_liter) if fuel is not None else None
+        if elec_price is None:
+            notes.append(f"no electricity reference price on file for {country_code}")
+        if petrol_price is None:
+            notes.append(f"no petrol (Euro95) reference price on file for {country_code}")
 
     # 4. Charging cost for the window and cost per 100 km.
     cost = kpi_overview.estimate_charging_cost(sessions, user_avg_price, elec_price)

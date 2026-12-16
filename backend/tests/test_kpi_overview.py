@@ -94,6 +94,13 @@ def test_sessions_without_energy_or_cost_are_counted_but_not_priced():
     assert basis.sessions_without_energy == 2
 
 
+def test_a_session_without_energy_makes_the_total_unknown_even_next_to_priced_ones():
+    """Its cost is as unknowable as an unpriced one; a number here would be a lower bound sold as the cost."""
+    sessions = [SessionCost(energy_kwh=20.0, actual_cost_eur=5.0), SessionCost(energy_kwh=None, actual_cost_eur=None)]
+    basis = estimate_charging_cost(sessions, user_avg_price=0.2, country_price=None)
+    assert basis.total_eur is None and basis.priced_sessions == 1 and basis.sessions_without_energy == 1
+
+
 def test_no_sessions_is_no_cost():
     basis = estimate_charging_cost([], user_avg_price=0.2, country_price=0.3)
     assert basis.total_eur is None and basis.priced_sessions == 0 and basis.estimated_sessions == 0
