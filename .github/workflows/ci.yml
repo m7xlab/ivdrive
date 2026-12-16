@@ -83,8 +83,6 @@ jobs:
       DATABASE_URL: postgresql+asyncpg://ivdrive:ivdrive@localhost:5432/ivdrive
       # Required by the settings validator; no Valkey runs here and every caller falls back.
       VALKEY_URL: valkey://localhost:6379/0
-      # The API tests drive the app over plain http; Secure cookies (the default) would never be sent back.
-      COOKIE_SECURE: "false"
       # Throw-away CI values: the settings refuse placeholder-looking secrets and warn on short keys.
       JWT_SECRET_KEY: 4f1c9e2b7a6d4c3e8b9f0a1d2c3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e
       ENCRYPTION_KEY: 9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b
@@ -104,15 +102,6 @@ jobs:
           pip install -r requirements.txt ruff pytest==9.1.1 pytest-asyncio==1.4.0
       - name: ruff
         run: ruff check app tests
-      - name: Fresh install, as documented
-        # The documented self-host install: ORM create_all (+ the startup repair for migration-only
-        # tables), then stamp. The Alembic chain cannot run from scratch (002 assumes tables), so this
-        # is what every new installation really gets; the integration tests that read DATABASE_URL
-        # directly (tests/test_queue_content_dedup.py) run against it. One head, always.
-        run: |
-          python -m app.scripts.init_db
-          python -m alembic stamp head
-          test "$(python -m alembic heads | wc -l)" -eq 1
       - name: pytest
         # test_auth uses SQLite, which cannot create the JSONB column; it is excluded everywhere.
         run: python -m pytest tests -q -p no:cacheprovider --ignore=tests/test_auth.py

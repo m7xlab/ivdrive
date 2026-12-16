@@ -120,11 +120,11 @@ def test_gap_cap_marks_long_silences_as_no_data():
     assert (over_cap["parked_seconds"], over_cap["unknown_seconds"]) == (0, 3601)
     assert over_cap["coverage_pct"] == 0.0
 
-    # NULL motion flags (v1.4.3 stores unknown as NULL) count as not moving.
+    # NULL motion flags (v1.4.3 stores an omitted motion block as NULL) are unknown, not parked.
     null_poll = tbs.PollSample(ts=start, is_online=True, in_motion=None, ignition_on=None)
     nxt = tbs.PollSample(ts=start + timedelta(minutes=10), is_online=True, in_motion=None, ignition_on=None)
     d = tbs.compute_time_budget([null_poll, nxt], [], start, nxt.ts, cap_seconds=3600).as_dict()
-    assert d["parked_seconds"] == 600 and d["driving_seconds"] == 0
+    assert d["unknown_seconds"] == 600 and d["parked_seconds"] == 0 and d["driving_seconds"] == 0
 
     # Ignition on without motion is "ignition"; is_online=false is "offline".
     ign = tbs.PollSample(ts=start, is_online=True, in_motion=False, ignition_on=True)
@@ -321,3 +321,26 @@ async def test_top_places_endpoint_counts_whole_stays(api, replay_sessionmaker, 
 async def test_endpoints_reject_other_users_vehicles(api):
     r = await api.get(f"/api/v1/vehicles/{uuid.uuid4()}/analytics/movement-stats")
     assert r.status_code == 404
+
+
+def test_polls_without_motion_flags_are_unknown_not_parked():
+    """Review of #255: both flags NULL (an omitted motion block) is not an observation of parking."""
+    p = tbs.PollSample(t("08:00"), True, None, None)
+    assert tbs.classify(p, charging=False) == "unknown"
+    assert tbs.classify(tbs.PollSample(t("08:00"), True, None, False), charging=False) == "parked"   # known not moving
+    assert tbs.classify(p, charging=True) == "charging"
+    assert tbs.classify(tbs.PollSample(t("08:00"), False, None, None), charging=False) == "offline"
+
+
+@pytest.mark.asyncio
+async def test_a_stay_ends_at_its_last_poll_when_the_next_poll_is_elsewhere(replay_sessionmaker, vehicle_id):
+    """Review of #255: a short drive that no moving poll captured must not be credited to the departure place."""
+    polls = _at(every("08:00", "10:00", 30, odometer=100), *A)          # last poll at A: 10:00
+    polls += _at(every("10:45", "12:00", 30, odometer=120), *B)         # next poll already at B, 45 min later (< cap)
+    await replay(replay_sessionmaker, vehicle_id, polls)
+    vehicle = await _vehicle(replay_sessionmaker, vehicle_id)
+    async with replay_sessionmaker() as s:
+        stays = await tbs.load_stays(s, vehicle, t("08:00"), t("12:00"))
+    got = [(round(s.latitude, 4), round(s.longitude, 4), s.start, s.end) for s in stays]
+    # the car left A somewhere between 10:00 and 10:45: the split is the midpoint, 10:22:30
+    assert got == [(A[0], A[1], t("08:00"), t("10:00") + timedelta(minutes=22, seconds=30)), (B[0], B[1], t("10:45"), t("12:00"))]

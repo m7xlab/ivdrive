@@ -155,7 +155,8 @@ def _is_charging_at(ts: datetime, starts: list[datetime], ends: list[datetime]) 
 
 
 def classify(poll: PollSample, charging: bool) -> str:
-    """State of the interval that starts at `poll`. NULL motion flags mean not moving."""
+    """State of the interval that starts at `poll`. Both motion flags NULL (the collector stores an
+    omitted motion block as unknown since v1.4.3) is unknown, not parked: it is not observed data."""
     if charging:
         return "charging"
     if poll.in_motion:
@@ -164,6 +165,8 @@ def classify(poll: PollSample, charging: bool) -> str:
         return "ignition"
     if poll.is_online is False:
         return "offline"
+    if poll.in_motion is None and poll.ignition_on is None:
+        return "unknown"
     return "parked"
 
 
@@ -267,6 +270,7 @@ def build_stays(
     positions = sorted((PositionSample(_utc(p.ts), p.lat, p.lon) for p in positions), key=lambda p: p.ts)
     stays: list[Stay] = []
     current: Stay | None = None
+    matched: dict[tuple[float, float], GeofenceRef | None] = {}
     pos_i = 0
     pos: PositionSample | None = None
 
@@ -294,14 +298,21 @@ def build_stays(
             continue
         if pos is None:
             continue  # cannot place this poll
-        gf = match_geofence(pos.lat, pos.lon, geofences)
+        cell = (round(pos.lat, 4), round(pos.lon, 4))
+        if cell not in matched:          # one haversine pass per ~11 m cell, not per poll
+            matched[cell] = match_geofence(pos.lat, pos.lon, geofences)
+        gf = matched[cell]
         key = place_key(pos.lat, pos.lon, gf)
         if current is not None and current.key == key and within_cap(p.ts):
             current.poll_count += 1
             current.last_poll_ts = p.ts
             continue
-        if current is not None:  # another place, or a silence longer than the cap
-            close(p.ts if within_cap(p.ts) else current.last_poll_ts)
+        if current is not None:
+            # Another place within the cap: the car left somewhere between its last poll there and this
+            # poll; the midpoint is the honest split (extending to this poll credited the whole drive to
+            # the old place; cutting at the last poll erased every single-poll stay). Over the cap: the
+            # last poll there is all we know.
+            close(current.last_poll_ts + (p.ts - current.last_poll_ts) / 2 if within_cap(p.ts) else current.last_poll_ts)
         current = Stay(  # a geofence stay sits at the geofence centre, an unknown one at the poll position
             start=p.ts, end=p.ts, poll_count=1, key=key,
             latitude=gf.latitude if gf else pos.lat, longitude=gf.longitude if gf else pos.lon,
@@ -393,7 +404,9 @@ async def load_positions(db: AsyncSession, vehicle_id: uuid.UUID, earliest: date
             VehiclePosition.captured_at <= window_to,
         ).order_by(VehiclePosition.captured_at)
     )).all()
-    return [PositionSample(_utc(r[0]), float(r[1]), float(r[2])) for r in (*before, *inside)]
+    # A position row without a fix (NULL coordinates) cannot place a poll; skip it, never crash.
+    return [PositionSample(_utc(r[0]), float(r[1]), float(r[2])) for r in (*before, *inside)
+            if r[1] is not None and r[2] is not None]
 
 
 async def load_geofences(db: AsyncSession, user_id: uuid.UUID) -> list[GeofenceRef]:

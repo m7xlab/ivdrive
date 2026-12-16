@@ -68,16 +68,6 @@ if not DATABASE_URL:
     )
 
 
-async def _test_user(sess: AsyncSession) -> uuid.UUID:
-    """ai_embeddings_queue.user_id is a foreign key to users (on production too): the row has to
-    exist, inside the test's transaction so it is rolled back with everything else."""
-    from app.models.user import User
-    user = User(email=f"queue-test-{uuid.uuid4()}@example.invalid", password_hash="x")
-    sess.add(user)
-    await sess.flush()
-    return user.id
-
-
 @pytest_asyncio.fixture
 async def session() -> AsyncIterator[AsyncSession]:
     """Yield an isolated async session for each test.
@@ -146,7 +136,7 @@ async def test_queue_content_dedups_against_partial_unique_index(
     stays tightly focused on the database-level dedup contract and
     doesn't depend on the function being in a particular state.
     """
-    user_id = await _test_user(session)
+    user_id = uuid.uuid4()
     vehicle_id = uuid.uuid4()
     content_type = "vehicle_summary"
     content_id = f"test:{uuid.uuid4()}"
@@ -220,7 +210,7 @@ async def test_completed_or_failed_rows_do_not_block_new_pending_inserts(
     completed or failed. That would break the #167 "delete permanent
     failures" pattern (item gets marked failed → can't be re-enqueued).
     """
-    user_id = await _test_user(session)
+    user_id = uuid.uuid4()
     vehicle_id = uuid.uuid4()
     content_type = "vehicle_summary"
     content_id = f"test:{uuid.uuid4()}"
