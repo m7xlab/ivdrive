@@ -25,6 +25,13 @@ jobs:
       pull-requests: write
       contents: write
     steps:
+      # The action builds from pragent/pr-agent on Docker Hub; pull it authenticated (16 Dec outage
+      # of anonymous pulls on the runners).
+      - name: Log in to Docker Hub
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: m7xlab
+          password: ${{ secrets.DOCKERHUB_ACCESS_KEY }}
       - name: PR Agent
         uses: the-pr-agent/pr-agent@e34269a5faca6de7c5ef29b0a8eee417ee3019d0 # v0.51.0
         env:
