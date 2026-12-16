@@ -320,8 +320,8 @@ def build_stays(
         if current is not None:
             # Another place within the cap: the car left somewhere between its last poll there and this
             # poll; the midpoint is the honest split (extending to this poll credited the whole drive to
-            # the old place; cutting at the last poll erased every single-poll stay). Over the cap: the
-            # last poll there is all we know.
+            # the old place; cutting at the last poll erased every single-poll stay). Over the cap: half
+            # a cap of presumed presence after the last poll, never past this poll.
             close(current.last_poll_ts + (p.ts - current.last_poll_ts) / 2 if within_cap(p.ts) else presumed_end(p.ts))
         current = Stay(  # a geofence stay sits at the geofence centre, an unknown one at the poll position
             start=p.ts, end=p.ts, poll_count=1, key=key,

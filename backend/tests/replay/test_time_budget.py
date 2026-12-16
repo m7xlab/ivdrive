@@ -362,3 +362,25 @@ async def test_a_single_poll_stop_followed_by_silence_is_still_a_stay(replay_ses
     got = [(round(s.latitude, 4), round(s.longitude, 4), s.start, s.end, s.poll_count) for s in stays]
     assert (B[0], B[1], t("09:40"), t("09:40") + timedelta(minutes=30), 1) in got      # half a cap of presumed presence
     assert got[0] == (A[0], A[1], t("08:00"), t("09:00") + timedelta(minutes=20), 3)    # 3 polls; A ends halfway to the 09:40 poll
+
+
+@pytest.mark.asyncio
+async def test_a_moving_poll_beyond_the_cap_still_leaves_half_a_cap_of_presence(replay_sessionmaker, vehicle_id):
+    """Review of #260: the first poll after a stop is a moving one, more than a cap later."""
+    polls = _at(every("08:00", "09:00", 30, odometer=100), *A)                      # last parked poll 09:00
+    polls += _at(every("10:30", "10:40", 5, moving=True, odometer=110), 47.55, 19.05)  # moving, 90 min later (> 1 h cap)
+    await replay(replay_sessionmaker, vehicle_id, polls)
+    vehicle = await _vehicle(replay_sessionmaker, vehicle_id)
+    async with replay_sessionmaker() as s:
+        stays = await tbs.load_stays(s, vehicle, t("08:00"), t("11:00"))
+    assert [(s.start, s.end, s.poll_count) for s in stays] == [(t("08:00"), t("09:30"), 3)]   # 09:00 + half a cap
+
+
+@pytest.mark.asyncio
+async def test_a_window_ending_beyond_the_cap_leaves_half_a_cap_of_presence(replay_sessionmaker, vehicle_id):
+    """Review of #260: the window ends more than a cap after the last poll."""
+    await replay(replay_sessionmaker, vehicle_id, _at(every("08:00", "09:00", 30, odometer=100), *A))
+    vehicle = await _vehicle(replay_sessionmaker, vehicle_id)
+    async with replay_sessionmaker() as s:
+        stays = await tbs.load_stays(s, vehicle, t("08:00"), t("12:00"))                 # 3 h after the last poll
+    assert [(s.start, s.end) for s in stays] == [(t("08:00"), t("09:30"))]
