@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [v1.5.1] - 2026-12-16
 
 ### Changed
 - **Movement time budget reports only observed activity.** Parked time and the "No data" share are gone from the backend and the page: the collector never persists a parked car (only an online/offline change), so in production the 30-day budget was 18 h parked and 657 h no data for a car polled every 15 min. `movement-stats` and `time-budget` now return `driving_seconds`, `charging_seconds`, `ignition_seconds`, `offline_seconds`, `total_seconds` (their sum, what the shares are of) and `window_seconds`; `parked_seconds`, `unknown_seconds` and `coverage_pct` are removed. Silences longer than the gap cap are still never credited to the earlier poll's state.
