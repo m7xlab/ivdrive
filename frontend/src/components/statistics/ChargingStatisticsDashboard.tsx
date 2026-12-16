@@ -2,12 +2,27 @@
 
 import { useEffect, useState, useCallback } from "react";
 import { format, parseISO } from "date-fns";
-import { BarChart3, Loader2, Zap, Battery, Banknote, PieChart, CreditCard, MapPin } from "lucide-react";
+import { BarChart3, Zap, Battery, Banknote, PieChart, CreditCard, MapPin, PiggyBank } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, PieChart as RePieChart, Pie, Cell } from "recharts";
 import { api } from "@/lib/api";
 import { useLocale } from "@/lib/locale";
 import type { TimelineRange } from "./StatisticsShell";
 import { calculateStatisticsLimit } from "@/lib/periodLimit";
+import { Panel, PanelLoading } from "@/components/ui/Panel";
+import { StatCard, StatGrid } from "@/components/ui/StatCard";
+import {
+  axisLabel,
+  BAR_RADIUS,
+  CHART_COLORS,
+  chartAxis,
+  chartBarTooltip,
+  chartGrid,
+  chartMargin,
+  chartTooltip,
+  chartValueAxis,
+  seriesMotion,
+} from "@/lib/chartTheme";
+import { usePrefersReducedMotion } from "@/lib/hooks/use-reduced-motion";
 
 export interface ChargingStatisticsDashboardProps {
   vehicleId: string;
@@ -74,7 +89,7 @@ interface Economics {
   }>;
 }
 
-const PLAN_COLORS = ["var(--iv-green)", "var(--iv-cyan)", "#f59e0b", "#818cf8", "#fb7185", "var(--iv-muted)"];
+const PLAN_COLORS = [CHART_COLORS.charging, CHART_COLORS.driving, "#f59e0b", "#818cf8", "#fb7185", CHART_COLORS.neutral];
 
 function localYmd(d: Date): string {
   const y = d.getFullYear();
@@ -92,6 +107,7 @@ export function ChargingStatisticsDashboard({
   const [stats, setStats] = useState<StatisticsRow[]>([]);
   const [economics, setEconomics] = useState<Economics | null>(null);
   const [loading, setLoading] = useState(true);
+  const reducedMotion = usePrefersReducedMotion();
 
   const fromISO = dateRange.from.toISOString();
   const toISO = dateRange.to.toISOString();
@@ -165,18 +181,14 @@ export function ChargingStatisticsDashboard({
   const splitTotal = split ? split.priced_kwh + split.estimated_kwh + split.unpriced_kwh : 0;
   const splitRows = split
     ? [
-        { key: "priced", label: "Priced", hint: "receipt or plan", kwh: split.priced_kwh, color: "var(--iv-green)" },
-        { key: "estimated", label: "Estimated", hint: "place tariff", kwh: split.estimated_kwh, color: "var(--iv-cyan)" },
-        { key: "unpriced", label: "Unpriced", hint: "unknown place, no receipt", kwh: split.unpriced_kwh, color: "var(--iv-muted)" },
+        { key: "priced", label: "Priced", hint: "receipt or plan", kwh: split.priced_kwh, color: CHART_COLORS.charging },
+        { key: "estimated", label: "Estimated", hint: "place tariff", kwh: split.estimated_kwh, color: CHART_COLORS.driving },
+        { key: "unpriced", label: "Unpriced", hint: "unknown place, no receipt", kwh: split.unpriced_kwh, color: CHART_COLORS.neutral },
       ]
     : [];
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center py-12">
-        <Loader2 className="h-8 w-8 animate-spin text-iv-muted" />
-      </div>
-    );
+    return <PanelLoading />;
   }
 
   return (
@@ -185,62 +197,30 @@ export function ChargingStatisticsDashboard({
         Session energy, named charging-plan usage, and savings versus the public walk-up rate.
       </p>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="flex items-center gap-4 rounded-lg border border-iv-border bg-iv-surface p-4">
-          <div className="rounded-lg bg-iv-green/15 p-3">
-            <Zap className="h-6 w-6 text-iv-green" />
-          </div>
-          <div>
-            <p className="text-xs font-medium text-iv-muted">Total Charges</p>
-            <p className="text-2xl font-bold text-iv-text">{totalCharges}</p>
-            <p className="text-xs text-iv-muted">sessions in range</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-4 rounded-lg border border-iv-border bg-iv-surface p-4">
-          <div className="rounded-lg bg-iv-green/15 p-3">
-            <Battery className="h-6 w-6 text-iv-green" />
-          </div>
-          <div>
-            <p className="text-xs font-medium text-iv-muted">Total Energy</p>
-            <p className="text-2xl font-bold text-iv-text">{totalEnergy.toFixed(1)} kWh</p>
-            <p className="text-xs text-iv-muted">in range</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-4 rounded-lg border border-iv-border bg-iv-surface p-4">
-          <div className="rounded-lg bg-iv-green/15 p-3">
-            <Banknote className="h-6 w-6 text-iv-green" />
-          </div>
-          <div>
-            <p className="text-xs font-medium text-iv-muted">Plan cost</p>
-            <p className="text-2xl font-bold text-iv-text">
-              {formatMoneyFromEur(economics?.total_cost_with_fees_eur ?? economics?.total_paid_eur)}
-            </p>
-            <p className="text-xs text-iv-muted">
-              allocated this range
-            </p>
-          </div>
-        </div>
-        <div className="flex items-center gap-4 rounded-lg border border-iv-border bg-iv-surface p-4">
-          <div className="rounded-lg bg-iv-green/15 p-3">
-            <PieChart className="h-6 w-6 text-iv-green" />
-          </div>
-          <div>
-            <p className="text-xs font-medium text-iv-muted">Subscription savings</p>
-            <p className="text-2xl font-bold text-iv-text">
-              {formatMoneyFromEur(economics?.subscription_savings_eur ?? 0)}
-            </p>
-            <p className="text-xs text-iv-muted">vs public walk-up rate</p>
-          </div>
-        </div>
-      </div>
+      <StatGrid cols={4}>
+        <StatCard label="Total Charges" icon={Zap} tone="charging" accent="text-iv-text" value={totalCharges} context="sessions in range" />
+        <StatCard label="Total Energy" icon={Battery} tone="charging" accent="text-iv-text" value={totalEnergy.toFixed(1)} unit="kWh" context="in range" />
+        <StatCard
+          label="Plan cost"
+          icon={Banknote}
+          tone="charging"
+          accent="text-iv-text"
+          value={formatMoneyFromEur(economics?.total_cost_with_fees_eur ?? economics?.total_paid_eur)}
+          context="allocated this range"
+        />
+        <StatCard
+          label="Subscription savings"
+          icon={PiggyBank}
+          tone="charging"
+          accent="text-iv-text"
+          value={formatMoneyFromEur(economics?.subscription_savings_eur ?? 0)}
+          context="vs public walk-up rate"
+        />
+      </StatGrid>
 
       {pieData.length > 0 && (
-        <div className="overflow-hidden rounded-lg border border-iv-border bg-iv-surface">
-          <div className="flex items-center gap-2 border-b border-iv-border px-4 py-3">
-            <PieChart className="h-5 w-5 text-iv-muted" />
-            <h3 className="font-medium">Energy by charging plan</h3>
-          </div>
-          <div className="grid items-center gap-6 p-4 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,20rem)]">
+        <Panel title="Energy by charging plan" icon={PieChart} iconClassName="text-iv-green">
+          <div className="grid items-center gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,20rem)]">
             <div className="relative mx-auto w-full max-w-[320px]">
               <ResponsiveContainer width="100%" height={260}>
                 <RePieChart>
@@ -253,22 +233,23 @@ export function ChargingStatisticsDashboard({
                     innerRadius={72}
                     outerRadius={104}
                     paddingAngle={2}
-                    stroke="var(--iv-surface)"
+                    stroke="var(--iv-charcoal)"
                     strokeWidth={2}
+                    {...seriesMotion(reducedMotion)}
                   >
                     {pieData.map((entry, index) => (
                       <Cell key={entry.name} fill={PLAN_COLORS[index % PLAN_COLORS.length]} />
                     ))}
                   </Pie>
                   <Tooltip
-                    contentStyle={{ backgroundColor: "var(--iv-charcoal)", border: "1px solid var(--iv-border)", borderRadius: "8px" }}
+                    {...chartTooltip}
                     formatter={(value: number, name: string) => [`${value.toFixed(1)} kWh`, name]}
                   />
                 </RePieChart>
               </ResponsiveContainer>
               <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-                <p className="text-2xl font-semibold tabular-nums text-iv-text">{pieTotal.toFixed(1)}</p>
-                <p className="text-xs uppercase tracking-wide text-iv-muted">kWh total</p>
+                <p className="iv-stat-value text-[1.75rem] font-semibold text-iv-text">{pieTotal.toFixed(1)}</p>
+                <p className="iv-stat-label mt-1 text-iv-muted">kWh total</p>
               </div>
             </div>
             <ul className="space-y-3">
@@ -295,16 +276,12 @@ export function ChargingStatisticsDashboard({
               })}
             </ul>
           </div>
-        </div>
+        </Panel>
       )}
 
       {split && splitTotal > 0 && (
-        <div className="overflow-hidden rounded-lg border border-iv-border bg-iv-surface">
-          <div className="flex items-center gap-2 border-b border-iv-border px-4 py-3">
-            <Banknote className="h-5 w-5 text-iv-muted" />
-            <h3 className="font-medium">How the energy is priced</h3>
-          </div>
-          <div className="p-4">
+        <Panel title="How the energy is priced" icon={Banknote} iconClassName="text-iv-green">
+          <div>
             <div className="flex h-2 overflow-hidden rounded-full bg-iv-border" aria-hidden>
               {splitRows.map((row) => (
                 <div
@@ -327,38 +304,34 @@ export function ChargingStatisticsDashboard({
               ))}
             </div>
           </div>
-        </div>
+        </Panel>
       )}
 
       {byPlace.length > 0 && (
-        <div className="overflow-hidden rounded-lg border border-iv-border bg-iv-surface">
-          <div className="flex items-center gap-2 border-b border-iv-border px-4 py-3">
-            <MapPin className="h-5 w-5 text-iv-muted" />
-            <h3 className="font-medium">Cost by charging place</h3>
-          </div>
+        <Panel title="Cost by charging place" icon={MapPin} iconClassName="text-iv-green" padding="none" className="pt-5 sm:pt-6 [&>header]:px-5 sm:[&>header]:px-6">
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-iv-border text-left text-xs text-iv-muted">
-                  <th className="px-4 py-2 font-medium">Place</th>
-                  <th className="px-4 py-2 text-right font-medium">Sessions</th>
-                  <th className="px-4 py-2 text-right font-medium">Energy</th>
-                  <th className="px-4 py-2 text-right font-medium">Billed kWh</th>
-                  <th className="px-4 py-2 text-right font-medium">Cost</th>
-                  <th className="px-4 py-2 text-right font-medium">Priced</th>
+                <tr className="border-b border-iv-border text-left text-iv-muted">
+                  <th className="iv-stat-label px-5 sm:px-6 py-2">Place</th>
+                  <th className="iv-stat-label px-4 py-2 text-right">Sessions</th>
+                  <th className="iv-stat-label px-4 py-2 text-right">Energy</th>
+                  <th className="iv-stat-label px-4 py-2 text-right">Billed kWh</th>
+                  <th className="iv-stat-label px-4 py-2 text-right">Cost</th>
+                  <th className="iv-stat-label px-5 sm:px-6 py-2 text-right">Priced</th>
                 </tr>
               </thead>
               <tbody>
                 {byPlace.map((row) => (
                   <tr key={row.geofence_id ?? "unknown"} className="border-b border-iv-border/60 last:border-0">
-                    <td className="px-4 py-2 text-iv-text">
+                    <td className="px-5 sm:px-6 py-2.5 text-iv-text">
                       {row.geofence_id ? row.place_name : <span className="text-iv-muted">Unknown</span>}
                     </td>
-                    <td className="px-4 py-2 text-right tabular-nums text-iv-text">{row.sessions_count}</td>
-                    <td className="px-4 py-2 text-right tabular-nums text-iv-text">{row.total_kwh.toFixed(1)} kWh</td>
-                    <td className="px-4 py-2 text-right tabular-nums text-iv-muted">{row.billing_kwh.toFixed(1)} kWh</td>
-                    <td className="px-4 py-2 text-right tabular-nums text-iv-text">{formatMoneyFromEur(row.total_cost)}</td>
-                    <td className="px-4 py-2 text-right tabular-nums text-iv-muted">
+                    <td className="px-4 py-2.5 text-right tabular-nums text-iv-text">{row.sessions_count}</td>
+                    <td className="px-4 py-2.5 text-right tabular-nums text-iv-text">{row.total_kwh.toFixed(1)} kWh</td>
+                    <td className="px-4 py-2.5 text-right tabular-nums text-iv-muted">{row.billing_kwh.toFixed(1)} kWh</td>
+                    <td className="px-4 py-2.5 text-right tabular-nums text-iv-text">{formatMoneyFromEur(row.total_cost)}</td>
+                    <td className="px-5 sm:px-6 py-2.5 text-right tabular-nums text-iv-muted">
                       {row.priced_sessions}/{row.sessions_count}
                     </td>
                   </tr>
@@ -366,19 +339,15 @@ export function ChargingStatisticsDashboard({
               </tbody>
             </table>
           </div>
-          <p className="border-t border-iv-border px-4 py-2 text-xs text-iv-muted">
+          <p className="border-t border-iv-border px-5 sm:px-6 py-3 text-xs text-iv-muted">
             Billed kWh adds each place&apos;s charging loss. Unknown places are never priced by a tariff; add a receipt or pick the place on the session.
           </p>
-        </div>
+        </Panel>
       )}
 
       {usage.length > 0 && (
-        <div className="overflow-hidden rounded-lg border border-iv-border bg-iv-surface">
-          <div className="flex items-center gap-2 border-b border-iv-border px-4 py-3">
-            <CreditCard className="h-5 w-5 text-iv-muted" />
-            <h3 className="font-medium">Subscription usage (current billing period)</h3>
-          </div>
-          <div className="space-y-4 p-4">
+        <Panel title="Subscription usage (current billing period)" icon={CreditCard} iconClassName="text-iv-green">
+          <div className="space-y-5">
             {usage.map((plan) => {
               const pct = plan.used_pct ?? 0;
               return (
@@ -397,7 +366,7 @@ export function ChargingStatisticsDashboard({
                           style={{ width: `${Math.min(100, pct)}%` }}
                         />
                       </div>
-                      <div className="mt-2 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+                      <div className="mt-2 grid grid-cols-2 gap-2 text-xs tabular-nums sm:grid-cols-4">
                         <p className="text-iv-muted">
                           Used <span className="font-medium text-iv-text">{plan.used_kwh.toFixed(2)} kWh</span>
                         </p>
@@ -412,12 +381,12 @@ export function ChargingStatisticsDashboard({
                         </p>
                       </div>
                       {plan.overage_kwh > 0 && (
-                        <p className="mt-1 text-xs text-amber-400">
+                        <p className="mt-1 text-xs text-iv-warning tabular-nums">
                           {plan.overage_kwh.toFixed(2)} kWh over included at the public walk-up rate
                         </p>
                       )}
                       {plan.saved_vs_public_eur != null && plan.overage_rate_eur != null && (
-                        <p className="mt-1 text-xs text-iv-cyan">
+                        <p className="mt-1 text-xs text-iv-cyan tabular-nums">
                           Saved {formatMoneyFromEur(plan.saved_vs_public_eur)} vs public walk-up
                           {plan.included_rate_eur != null
                             ? ` (${formatMoneyFromEur(plan.included_rate_eur, 3)}/kWh included)`
@@ -434,35 +403,29 @@ export function ChargingStatisticsDashboard({
               );
             })}
           </div>
-        </div>
+        </Panel>
       )}
 
-      <div className="overflow-hidden rounded-lg border border-iv-border bg-iv-surface">
-        <div className="flex items-center gap-2 border-b border-iv-border px-4 py-3">
-          <BarChart3 className="h-5 w-5 text-iv-muted" />
-          <h3 className="font-medium">Energy charged by period</h3>
-        </div>
+      <Panel title="Energy charged by period" icon={BarChart3} iconClassName="text-iv-green">
         {chartData.length === 0 ? (
-          <div className="px-4 py-8 text-center text-sm text-iv-muted">No charging data in the selected period.</div>
+          <div className="py-8 text-center text-sm text-iv-muted">No charging data in the selected period.</div>
         ) : (
-          <div className="p-4">
-            <ResponsiveContainer width="100%" height={280}>
-              <BarChart data={chartData} margin={{ top: 8, right: 8, left: 8, bottom: 8 }}>
-                <CartesianGrid strokeDasharray="3 3" className="stroke-iv-border" />
-                <XAxis dataKey="period" tick={{ fontSize: 12 }} className="text-iv-muted" />
-                <YAxis tick={{ fontSize: 12 }} className="text-iv-muted" label={{ value: "kWh", angle: -90, position: "insideLeft" }} />
+          <div className="h-[280px] w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={chartData} margin={chartMargin({ yLabel: true })}>
+                <CartesianGrid {...chartGrid} />
+                <XAxis dataKey="period" {...chartAxis} />
+                <YAxis {...chartValueAxis} label={axisLabel("kWh", "y")} />
                 <Tooltip
-                  contentStyle={{ backgroundColor: "var(--iv-charcoal)", border: "1px solid var(--iv-border)", borderRadius: "8px" }}
-                  labelStyle={{ color: "var(--iv-muted)" }}
-                  itemStyle={{ color: "var(--iv-text)" }}
+                  {...chartBarTooltip}
                   formatter={(value: number) => [value.toFixed(2), "Energy (kWh)"]}
                 />
-                <Bar dataKey="energy_kwh" fill="var(--iv-green)" radius={[4, 4, 0, 0]} name="Energy (kWh)" />
+                <Bar dataKey="energy_kwh" fill={CHART_COLORS.charging} radius={BAR_RADIUS} name="Energy (kWh)" {...seriesMotion(reducedMotion)} />
               </BarChart>
             </ResponsiveContainer>
           </div>
         )}
-      </div>
+      </Panel>
     </div>
   );
 }

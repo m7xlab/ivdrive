@@ -2,7 +2,21 @@
 
 import { useEffect, useState, useCallback } from "react";
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from "recharts";
-import { Loader2, Zap, Clock, BatteryWarning } from "lucide-react";
+import { Zap, Gauge, Clock, Hourglass, BatteryWarning } from "lucide-react";
+import { Panel, PanelEmpty, PanelLoading } from "@/components/ui/Panel";
+import { StatCard, StatGrid } from "@/components/ui/StatCard";
+import {
+  axisLabel,
+  CHART_COLORS,
+  chartAxis,
+  chartGrid,
+  chartMargin,
+  chartTooltip,
+  chartValueAxis,
+  lineSeries,
+  seriesMotion,
+} from "@/lib/chartTheme";
+import { usePrefersReducedMotion } from "@/lib/hooks/use-reduced-motion";
 import { statisticsApi } from "@/lib/api/statistics";
 import { formatSmartDuration } from "@/lib/format";
 
@@ -26,6 +40,7 @@ interface ChargingCurveData {
 export function ChargingCurveDashboard({ vehicleId, dateRange }: { vehicleId: string; dateRange?: { from: Date; to: Date } }) {
   const [data, setData] = useState<ChargingCurveData | null>(null);
   const [loading, setLoading] = useState(true);
+  const reducedMotion = usePrefersReducedMotion();
 
   const fromISO = dateRange?.from?.toISOString();
   const toISO = dateRange?.to?.toISOString();
@@ -51,19 +66,11 @@ export function ChargingCurveDashboard({ vehicleId, dateRange }: { vehicleId: st
   }, [fetchData]);
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center py-12">
-        <Loader2 className="h-8 w-8 animate-spin text-iv-muted" />
-      </div>
-    );
+    return <PanelLoading />;
   }
 
   if (!data) {
-    return (
-      <div className="flex items-center justify-center py-12 text-iv-muted">
-        Failed to load charging curve data.
-      </div>
-    );
+    return <PanelEmpty>Failed to load charging curve data.</PanelEmpty>;
   }
 
   return (
@@ -72,86 +79,66 @@ export function ChargingCurveDashboard({ vehicleId, dateRange }: { vehicleId: st
         Charging power across different battery levels (SoC), highlighting the time spent charging the last 20%.
       </p>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="flex items-center gap-4 rounded-lg border border-iv-border bg-iv-surface p-4">
-          <div className="rounded-lg bg-iv-green/15 p-3">
-            <Zap className="h-6 w-6 text-iv-green" />
-          </div>
-          <div>
-            <p className="text-xs font-medium text-iv-muted">Peak Power</p>
-            <p className="text-2xl font-bold text-iv-text">
-              {data.curve.length > 0 ? Math.max(...data.curve.map(p => p.max_power_kw)).toFixed(1) : 0} kW
-            </p>
-            <p className="text-xs text-iv-muted">max observed</p>
-          </div>
-        </div>
+      <StatGrid cols={4}>
+        <StatCard
+          label="Peak Power"
+          icon={Zap}
+          tone="charging"
+          accent="text-iv-text"
+          value={data.curve.length > 0 ? Math.max(...data.curve.map(p => p.max_power_kw)).toFixed(1) : 0}
+          unit="kW"
+          context="max observed"
+        />
+        <StatCard
+          label="Avg Power"
+          icon={Gauge}
+          tone="driving"
+          accent="text-iv-text"
+          value={data.curve.length > 0
+            ? (data.curve.reduce((s, p) => s + p.avg_power_kw, 0) / data.curve.length).toFixed(1)
+            : 0}
+          unit="kW"
+          context="across whole curve"
+        />
+        <StatCard
+          label="Total Time"
+          icon={Clock}
+          tone="driving"
+          accent="text-iv-text"
+          value={formatSmartDuration(data.total_minutes)}
+          context={`${data.total_energy_kwh.toFixed(1)} kWh added`}
+        />
+        <StatCard
+          label="Time Wasted (80-100%)"
+          icon={Hourglass}
+          tone="danger"
+          value={formatSmartDuration(data.wasted_minutes_80_100)}
+          context={`${data.wasted_pct}% of total`}
+        />
+      </StatGrid>
 
-        <div className="flex items-center gap-4 rounded-lg border border-iv-border bg-iv-surface p-4">
-          <div className="rounded-lg bg-iv-cyan/15 p-3">
-            <Zap className="h-6 w-6 text-iv-cyan" />
-          </div>
-          <div>
-            <p className="text-xs font-medium text-iv-muted">Avg Power</p>
-            <p className="text-2xl font-bold text-iv-text">
-              {data.curve.length > 0
-                ? (data.curve.reduce((s, p) => s + p.avg_power_kw, 0) / data.curve.length).toFixed(1)
-                : 0} kW
-            </p>
-            <p className="text-xs text-iv-muted">across whole curve</p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-4 rounded-lg border border-iv-border bg-iv-surface p-4">
-          <div className="rounded-lg bg-iv-cyan/15 p-3">
-            <Clock className="h-6 w-6 text-iv-cyan" />
-          </div>
-          <div>
-            <p className="text-xs font-medium text-iv-muted">Total Time</p>
-            <p className="text-2xl font-bold text-iv-text">{formatSmartDuration(data.total_minutes)}</p>
-            <p className="text-xs text-iv-muted">{data.total_energy_kwh.toFixed(1)} kWh added</p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-4 rounded-lg border border-iv-border bg-iv-surface p-4">
-          <div className="rounded-lg bg-red-500/15 p-3">
-            <Clock className="h-6 w-6 text-red-500" />
-          </div>
-          <div>
-            <p className="text-xs font-medium text-iv-muted">Time Wasted (80-100%)</p>
-            <p className="text-2xl font-bold text-red-400">{formatSmartDuration(data.wasted_minutes_80_100)}</p>
-            <p className="text-xs text-iv-muted">{data.wasted_pct}% of total</p>
-          </div>
-        </div>
-      </div>
-
-      <div className="overflow-hidden rounded-lg border border-iv-border bg-iv-surface">
-        <div className="flex items-center gap-2 border-b border-iv-border px-4 py-3">
-          <BatteryWarning className="h-5 w-5 text-iv-muted" />
-          <h3 className="font-medium text-iv-text">Charging Power Curve</h3>
-        </div>
-        
+      <Panel title="Charging Power Curve" icon={BatteryWarning} iconClassName="text-iv-green">
         {data.curve.length === 0 ? (
-          <div className="px-4 py-8 text-center text-sm text-iv-muted">No curve data available.</div>
+          <div className="py-8 text-center text-sm text-iv-muted">No curve data available.</div>
         ) : (
-          <div className="p-4">
-            <ResponsiveContainer width="100%" height={300}>
-              <LineChart data={data.curve} margin={{ top: 8, right: 8, left: 8, bottom: 8 }}>
-                <CartesianGrid strokeDasharray="3 3" className="stroke-iv-border" />
-                <XAxis dataKey="soc_pct" tick={{ fontSize: 12 }} className="text-iv-muted" label={{ value: "State of Charge (%)", position: "insideBottom", offset: -5 }} />
-                <YAxis tick={{ fontSize: 12 }} className="text-iv-muted" label={{ value: "Power (kW)", angle: -90, position: "insideLeft" }} />
-                <Tooltip itemStyle={{ color: "var(--iv-text)" }}
-                  contentStyle={{ backgroundColor: "var(--iv-charcoal)", border: "1px solid var(--iv-border)", borderRadius: "8px" }}
-                  labelStyle={{ color: "var(--iv-muted)" }}
+          <div className="h-[300px] w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={data.curve} margin={chartMargin({ yLabel: true, xLabel: true })}>
+                <CartesianGrid {...chartGrid} />
+                <XAxis dataKey="soc_pct" {...chartAxis} label={axisLabel("State of Charge (%)", "x")} />
+                <YAxis {...chartValueAxis} label={axisLabel("Power (kW)", "y")} />
+                <Tooltip
+                  {...chartTooltip}
                   formatter={(value: number, name: string) => [value.toFixed(2), name === "avg_power_kw" ? "Avg Power (kW)" : "Max Power (kW)"]}
                   labelFormatter={(label) => `SoC: ${label}%`}
                 />
-                <Line type="monotone" dataKey="avg_power_kw" stroke="var(--iv-cyan)" strokeWidth={2} dot={false} name="avg_power_kw" />
-                <Line type="monotone" dataKey="max_power_kw" stroke="var(--iv-green)" strokeWidth={2} strokeDasharray="5 5" dot={false} name="max_power_kw" />
+                <Line type="monotone" dataKey="avg_power_kw" stroke={CHART_COLORS.driving} {...lineSeries} {...seriesMotion(reducedMotion)} name="avg_power_kw" />
+                <Line type="monotone" dataKey="max_power_kw" stroke={CHART_COLORS.charging} {...lineSeries} strokeDasharray="5 5" {...seriesMotion(reducedMotion)} name="max_power_kw" />
               </LineChart>
             </ResponsiveContainer>
           </div>
         )}
-      </div>
+      </Panel>
     </div>
   );
 }

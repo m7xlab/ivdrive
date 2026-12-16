@@ -2,7 +2,24 @@
 
 import { useState, useEffect } from "react";
 import { api } from "@/lib/api";
-import { Loader2, Zap, Clock, BatteryWarning } from "lucide-react";
+import { Zap, Clock, BatteryWarning, BarChart3, Battery, Hourglass, Percent } from "lucide-react";
+import { Panel, PanelLoading } from "@/components/ui/Panel";
+import { StatCard, StatGrid } from "@/components/ui/StatCard";
+import {
+  axisLabel,
+  BAR_RADIUS,
+  CHART_COLORS,
+  chartAxis,
+  chartBarTooltip,
+  chartGrid,
+  chartLegend,
+  chartMargin,
+  chartTooltip,
+  chartValueAxis,
+  lineSeries,
+  seriesMotion,
+} from "@/lib/chartTheme";
+import { usePrefersReducedMotion } from "@/lib/hooks/use-reduced-motion";
 import { formatSmartDuration } from "@/lib/format";
 import {
   BarChart,
@@ -43,6 +60,7 @@ interface CCIResponse {
 export function ChargingCurveIntegralsDashboard({ vehicleId, dateRange }: { vehicleId: string; dateRange?: { from: Date; to: Date } }) {
   const [data, setData] = useState<CCIResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const reducedMotion = usePrefersReducedMotion();
   const fromISO = dateRange?.from?.toISOString();
   const toISO = dateRange?.to?.toISOString();
 
@@ -63,22 +81,14 @@ export function ChargingCurveIntegralsDashboard({ vehicleId, dateRange }: { vehi
   }, [vehicleId, fromISO, toISO]);
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center py-12 glass rounded-2xl border border-iv-border p-6 mt-6">
-        <Loader2 className="h-8 w-8 animate-spin text-iv-muted" />
-      </div>
-    );
+    return <PanelLoading className="mt-6" />;
   }
 
   if (!data || data.curve.length === 0) {
     return (
-      <div className="glass rounded-2xl border border-iv-border p-6 mt-6">
-        <div className="flex items-center gap-2 mb-2">
-          <Zap className="h-5 w-5 text-iv-muted" />
-          <h3 className="text-lg font-bold text-iv-text">Charging Curve Integrals</h3>
-        </div>
-        <p className="text-sm text-iv-text-muted">No charging curve data available.</p>
-      </div>
+      <Panel title="Charging Curve Integrals" icon={Zap} iconClassName="text-iv-muted" className="mt-6">
+        <p className="text-sm text-iv-muted">No charging curve data available.</p>
+      </Panel>
     );
   }
 
@@ -90,83 +100,66 @@ export function ChargingCurveIntegralsDashboard({ vehicleId, dateRange }: { vehi
 
   const wastedMinutes = data.wasted_minutes_80_100;
   const wastedPct = data.wasted_pct;
+  const powerName = (name: string) => (name === "avg_power_kw" ? "Avg Power (kW)" : "Max Power (kW)");
 
   return (
     <div className="space-y-6 mt-6">
       {/* Summary cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        {[
-          { label: "Total Energy", value: `${parseFloat(data.total_energy_kwh.toFixed(2))} kWh`, color: "text-iv-cyan" },
-          { label: "Total Time", value: formatSmartDuration(data.total_minutes), color: "text-iv-text" },
-          { label: "Wasted (80-100%)", value: formatSmartDuration(wastedMinutes), color: "text-iv-red" },
-          { label: "Wasted %", value: `${Math.min(100, wastedPct)}%`, color: "text-iv-yellow" },
-        ].map((item) => (
-          <div key={item.label} className="glass rounded-xl border border-iv-border p-4 text-center">
-            <p className="text-xs text-iv-text-muted uppercase tracking-wider">{item.label}</p>
-            <p className={`text-xl font-bold mt-1 ${item.color}`}>{item.value}</p>
-          </div>
-        ))}
-      </div>
+      <StatGrid cols={4}>
+        <StatCard label="Total Energy" icon={Battery} tone="charging" accent="text-iv-cyan" value={parseFloat(data.total_energy_kwh.toFixed(2))} unit="kWh" />
+        <StatCard label="Total Time" icon={Clock} tone="driving" accent="text-iv-text" value={formatSmartDuration(data.total_minutes)} />
+        <StatCard label="Wasted (80-100%)" icon={Hourglass} tone="danger" accent="text-iv-red" value={formatSmartDuration(wastedMinutes)} />
+        <StatCard label="Wasted %" icon={Percent} tone="warning" accent="text-iv-yellow" value={`${Math.min(100, wastedPct)}%`} />
+      </StatGrid>
 
       {/* kW vs SoC% Line Chart */}
-      <div className="glass rounded-2xl border border-iv-border p-6">
-        <div className="flex items-center gap-2 mb-4">
-          <BatteryWarning className="h-5 w-5 text-iv-cyan" />
-          <h3 className="text-lg font-bold text-iv-text">Charging Power vs SoC</h3>
-        </div>
+      <Panel title="Charging Power vs SoC" icon={BatteryWarning} iconClassName="text-iv-cyan">
         <div className="h-72 w-full">
           <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={data.curve} margin={{ top: 8, right: 8, left: 8, bottom: 8 }}>
-              <CartesianGrid strokeDasharray="3 3" className="stroke-iv-border" />
-              <XAxis dataKey="soc_pct" tick={{ fontSize: 12 }} className="text-iv-muted"
-                label={{ value: "SoC %", position: "insideBottom", offset: -5, style: { fill: "var(--iv-muted)" } }} />
-              <YAxis tick={{ fontSize: 12 }} className="text-iv-muted"
-                label={{ value: "Power (kW)", angle: -90, position: "insideLeft", style: { fill: "var(--iv-muted)" } }} />
+            <LineChart data={data.curve} margin={chartMargin({ yLabel: true, xLabel: true })}>
+              <CartesianGrid {...chartGrid} />
+              <XAxis dataKey="soc_pct" {...chartAxis} label={axisLabel("SoC %", "x")} />
+              <YAxis {...chartValueAxis} label={axisLabel("Power (kW)", "y")} />
               <Tooltip
-                contentStyle={{ backgroundColor: "var(--iv-charcoal)", border: "1px solid var(--iv-border)", borderRadius: "8px" }}
-                labelStyle={{ color: "var(--iv-muted)" }}
-                formatter={(value: number, name: string) => [value.toFixed(2), name === "avg_power_kw" ? "Avg Power (kW)" : "Max Power (kW)"]}
+                {...chartTooltip}
+                formatter={(value: number, name: string) => [value.toFixed(2), powerName(name)]}
                 labelFormatter={(label) => `SoC: ${label}%`}
               />
-              <Legend wrapperStyle={{ paddingTop: "16px" }} />
-              <Line type="monotone" dataKey="avg_power_kw" stroke="var(--iv-cyan)" strokeWidth={2} dot={false} name="avg_power_kw" />
-              <Line type="monotone" dataKey="max_power_kw" stroke="var(--iv-green)" strokeWidth={2} strokeDasharray="5 5" dot={false} name="max_power_kw" />
+              <Legend {...chartLegend} formatter={(value: string) => powerName(value)} />
+              <Line type="monotone" dataKey="avg_power_kw" stroke={CHART_COLORS.driving} {...lineSeries} {...seriesMotion(reducedMotion)} name="avg_power_kw" />
+              <Line type="monotone" dataKey="max_power_kw" stroke={CHART_COLORS.charging} {...lineSeries} strokeDasharray="5 5" {...seriesMotion(reducedMotion)} name="max_power_kw" />
             </LineChart>
           </ResponsiveContainer>
         </div>
         {/* Wasted time callout */}
         {wastedMinutes > 0 && (
-          <div className="mt-4 bg-red-500/10 border border-red-500/30 rounded-xl p-4 flex items-center gap-3">
-            <Clock className="h-5 w-5 text-iv-red flex-shrink-0" />
-            <p className="text-sm text-iv-text">
-              <span className="font-bold text-iv-red">{formatSmartDuration(wastedMinutes)} wasted on last 20%</span>
-              <span className="text-iv-text-muted ml-2">(≈{Math.min(100, wastedPct)}% of total charging time)</span>
+          <div className="mt-4 bg-iv-danger/10 border border-iv-danger/30 rounded-xl p-4 flex items-center gap-3">
+            <Clock className="h-5 w-5 text-iv-red flex-shrink-0" aria-hidden="true" />
+            <p className="text-sm text-iv-text tabular-nums">
+              <span className="font-semibold text-iv-red">{formatSmartDuration(wastedMinutes)} wasted on last 20%</span>
+              <span className="text-iv-muted ml-2">(≈{Math.min(100, wastedPct)}% of total charging time)</span>
             </p>
           </div>
         )}
-      </div>
+      </Panel>
 
       {/* Bar chart: energy and time per bracket */}
-      <div className="glass rounded-2xl border border-iv-border p-6">
-        <h3 className="text-lg font-bold text-iv-text mb-4">Energy & Time by SoC Bracket</h3>
+      <Panel title="Energy & Time by SoC Bracket" icon={BarChart3} iconClassName="text-iv-cyan">
         <div className="h-72 w-full">
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={chartData} margin={{ top: 20, right: 30, left: 0, bottom: 5 }}>
-              <CartesianGrid strokeDasharray="3 3" className="stroke-iv-border" />
-              <XAxis dataKey="name" className="text-iv-muted text-xs" />
-              <YAxis yAxisId="left" className="text-iv-muted text-xs" label={{ value: 'kWh', angle: -90, position: 'insideLeft', style: { fill: 'var(--iv-muted)' } }} />
-              <YAxis yAxisId="right" orientation="right" className="text-iv-muted text-xs" label={{ value: 'min', angle: 90, position: 'insideRight', style: { fill: 'var(--iv-muted)' } }} />
-              <Tooltip
-                contentStyle={{ backgroundColor: "var(--iv-charcoal)", border: "1px solid var(--iv-border)", borderRadius: "8px" }}
-                itemStyle={{ color: "var(--iv-text)" }}
-              />
-              <Legend wrapperStyle={{ paddingTop: "16px" }} />
-              <Bar yAxisId="left" dataKey="Energy (kWh)" fill="var(--iv-cyan)" radius={[4, 4, 0, 0]} />
-              <Bar yAxisId="right" dataKey="Time (min)" fill="var(--iv-purple)" radius={[4, 4, 0, 0]} />
+            <BarChart data={chartData} margin={chartMargin({ yLabel: true, rightAxis: true })}>
+              <CartesianGrid {...chartGrid} />
+              <XAxis dataKey="name" {...chartAxis} />
+              <YAxis yAxisId="left" {...chartValueAxis} label={axisLabel("kWh", "y")} />
+              <YAxis yAxisId="right" orientation="right" {...chartValueAxis} label={axisLabel("min", "y-right")} />
+              <Tooltip {...chartBarTooltip} />
+              <Legend {...chartLegend} />
+              <Bar yAxisId="left" dataKey="Energy (kWh)" fill={CHART_COLORS.driving} radius={BAR_RADIUS} {...seriesMotion(reducedMotion)} />
+              <Bar yAxisId="right" dataKey="Time (min)" fill={CHART_COLORS.accent} radius={BAR_RADIUS} {...seriesMotion(reducedMotion)} />
             </BarChart>
           </ResponsiveContainer>
         </div>
-      </div>
+      </Panel>
     </div>
   );
 }
