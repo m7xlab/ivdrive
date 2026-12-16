@@ -7,9 +7,15 @@ export type LatLngBounds = [[number, number], [number, number]];
 
 export function pointsBounds(points: Array<{ latitude: number; longitude: number }>): LatLngBounds | null {
   if (points.length === 0) return null;
-  const lats = points.map((p) => p.latitude);
-  const lons = points.map((p) => p.longitude);
-  return [[Math.min(...lats), Math.min(...lons)], [Math.max(...lats), Math.max(...lons)]];
+  // A loop, not Math.min(...array): spreading a long position trail overflows the call stack.
+  let minLat = Infinity, minLon = Infinity, maxLat = -Infinity, maxLon = -Infinity;
+  for (const p of points) {
+    if (p.latitude < minLat) minLat = p.latitude;
+    if (p.longitude < minLon) minLon = p.longitude;
+    if (p.latitude > maxLat) maxLat = p.latitude;
+    if (p.longitude > maxLon) maxLon = p.longitude;
+  }
+  return [[minLat, minLon], [maxLat, maxLon]];
 }
 
 export function boundsKey(b: LatLngBounds): string {

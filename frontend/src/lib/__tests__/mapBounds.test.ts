@@ -17,4 +17,9 @@ describe("pointsBounds / boundsKey (review of #271)", () => {
     expect(boundsKey(week1)).toBe(boundsKey(sameWeek));
     expect(boundsKey(week2)).not.toBe(boundsKey(week1));
   });
+
+  it("handles a year of positions without overflowing the stack (review of #271)", () => {
+    const many = Array.from({ length: 300_000 }, (_, i) => p(54 + (i % 1000) / 1000, 25 + (i % 500) / 1000));
+    expect(pointsBounds(many)).toEqual([[54, 25], [54.999, 25.499]]);
+  });
 });
