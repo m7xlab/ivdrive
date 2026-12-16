@@ -199,7 +199,8 @@ async def test_stays_split_on_a_silence_longer_than_the_cap(replay_sessionmaker,
     vehicle = await _vehicle(replay_sessionmaker, vehicle_id)
     async with replay_sessionmaker() as s:
         stays = await tbs.load_stays(s, vehicle, t("08:00"), t("12:00"))
-    assert [(s.start, s.end) for s in stays] == [(t("08:00"), t("09:00")), (t("11:00"), t("12:00"))]
+    # after the 09:00 poll the car is presumed there for half a cap (30 min), then nothing is known
+    assert [(s.start, s.end) for s in stays] == [(t("08:00"), t("09:30")), (t("11:00"), t("12:00"))]
     # Gap-tolerant up to the cap: 09:00 -> 10:00 is exactly one cap at the default interval, so the
     # polls form one stay; the last parked poll holds until the window end (11:00 -> 12:00 is within the cap).
     polls2 = (_at(every("08:00", "09:00", 30, NEXT_DAY, odometer=100), *B)
@@ -346,3 +347,18 @@ async def test_a_stay_ends_at_its_last_poll_when_the_next_poll_is_elsewhere(repl
     got = [(round(s.latitude, 4), round(s.longitude, 4), s.start, s.end) for s in stays]
     # the car left A somewhere between 10:00 and 10:45: the split is the midpoint, 10:22:30
     assert got == [(A[0], A[1], t("08:00"), t("10:00") + timedelta(minutes=22, seconds=30)), (B[0], B[1], t("10:45"), t("12:00"))]
+
+
+@pytest.mark.asyncio
+async def test_a_single_poll_stop_followed_by_silence_is_still_a_stay(replay_sessionmaker, vehicle_id):
+    """Review of #255: one poll at a new place and then a gap longer than the cap must not erase the stop."""
+    polls = _at(every("08:00", "09:00", 30, odometer=100), *A)
+    polls += _at([Poll(t("09:40"), odometer=110)], *B)          # one poll at B, then silence until 12:00
+    polls += _at(every("12:00", "12:30", 30, odometer=120), *A)
+    await replay(replay_sessionmaker, vehicle_id, polls)
+    vehicle = await _vehicle(replay_sessionmaker, vehicle_id)
+    async with replay_sessionmaker() as s:
+        stays = await tbs.load_stays(s, vehicle, t("08:00"), t("12:30"))
+    got = [(round(s.latitude, 4), round(s.longitude, 4), s.start, s.end, s.poll_count) for s in stays]
+    assert (B[0], B[1], t("09:40"), t("09:40") + timedelta(minutes=30), 1) in got      # half a cap of presumed presence
+    assert got[0] == (A[0], A[1], t("08:00"), t("09:00") + timedelta(minutes=20), 3)    # 3 polls; A ends halfway to the 09:40 poll
