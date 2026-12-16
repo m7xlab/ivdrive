@@ -953,13 +953,18 @@ async def get_advanced_analytics_overview(
             notes.append(f"no trips with temperature above {kpi_overview.WARM_MIN_CELSIUS:g} °C")
 
     # 2. Charging sessions in the window, and the user's own €/kWh from every session they priced.
+    # A session still in progress has no energy figure yet: it is not counted (it made the cost
+    # cards flip to "no data" while the car was charging), only mentioned in the notes.
     sess_rows = (await db.execute(text("""
-        SELECT energy_kwh, actual_cost_eur
+        SELECT energy_kwh, actual_cost_eur, (session_end IS NULL) AS in_progress
         FROM charging_sessions
         WHERE user_vehicle_id = :vid AND session_start >= :from_dt AND session_start < :to_dt
     """), window)).all()
-    sessions = [kpi_overview.SessionCost(energy_kwh=_f(r[0]), actual_cost_eur=_f(r[1])) for r in sess_rows]
+    sessions_in_progress = sum(1 for r in sess_rows if r[2])
+    sessions = [kpi_overview.SessionCost(energy_kwh=_f(r[0]), actual_cost_eur=_f(r[1])) for r in sess_rows if not r[2]]
     sessions_n = len(sessions)
+    if sessions_in_progress:
+        notes.append(f"{sessions_in_progress} charging session{'s' if sessions_in_progress > 1 else ''} still in progress, not included")
     sessions_with_energy = [s.energy_kwh for s in sessions if s.energy_kwh is not None and s.energy_kwh > 0]
     energy_charged_kwh = sum(sessions_with_energy) if sessions_with_energy else None
 
@@ -1001,13 +1006,14 @@ async def get_advanced_analytics_overview(
         if petrol_price is None:
             notes.append(f"no petrol (Euro95) reference price on file for {country_code}")
 
-    # 4. Charging cost for the window and cost per 100 km.
+    # 4. Charging cost for the window and cost per 100 km: the sum over the sessions that could be
+    # priced, with the ones left out named (the card says "11 of 12 sessions").
     cost = kpi_overview.estimate_charging_cost(sessions, user_avg_price, elec_price)
-    if sessions_n == 0:
+    if sessions_n == 0 and not sessions_in_progress:
         notes.append("no charging sessions in the period")
     else:
         if cost.sessions_without_energy:
-            notes.append(f"{cost.sessions_without_energy} of {sessions_n} charging sessions have no energy figure")
+            notes.append(f"{cost.sessions_without_energy} of {sessions_n} charging sessions have no energy figure and are not in the cost")
         if cost.unpriced_sessions:
             notes.append(
                 f"{cost.unpriced_sessions} charging session(s) ({cost.unpriced_kwh:.1f} kWh) cannot be priced: "
@@ -1020,11 +1026,13 @@ async def get_advanced_analytics_overview(
     if not drain.has_data:
         notes.append("phantom drain needs still parks of 1-72 h with SoC at both trip ends; none in the period")
 
-    # 6. ICE equivalent: only with the user's configured comparison car and a petrol price.
-    ice_l = _f(vehicle.ice_l_per_100km)
+    # 6. ICE equivalent: the comparison car from the vehicle's calibration, or the app default
+    # (8.0 L/100 km, app/constants/calibration.py) when none is stored, the same resolution the
+    # ICE TCO page uses; the payload says which one it was.
+    from app.constants.calibration import effective_vehicle_calibration
+    ice_l = _f(effective_vehicle_calibration(vehicle)["ice_l_per_100km"])
+    ice_source = "vehicle" if vehicle.ice_l_per_100km is not None else "app_default"
     ice_cost = kpi_overview.ice_equivalent_cost(distance_km, ice_l, petrol_price)
-    if ice_l is None:
-        notes.append("ICE comparison needs the vehicle's L/100 km set in calibration")
 
     # 7. Battery SoC range seen in the window (trip ends, session ends, charging polls).
     soc = (await db.execute(text("""
@@ -1071,7 +1079,7 @@ async def get_advanced_analytics_overview(
             "driving_hours": {"value": _r(driving_hours), "trips": int(t["trips_with_time"] or 0)},
             "energy_used_kwh": {"value": _r(energy_used_kwh), "trips": eff_trips},
             "consumption_kwh_100km": {"value": _r(avg_eff), "trips": eff_trips, "distance_km": _r(_f(t["eff_km"]))},
-            "charging_sessions": {"value": sessions_n},
+            "charging_sessions": {"value": sessions_n, "in_progress": sessions_in_progress},
             "energy_charged_kwh": {"value": _r(energy_charged_kwh), "sessions": len(sessions_with_energy)},
             "charging_cost_eur": {
                 "value": _r(cost.total_eur, 2),
@@ -1098,6 +1106,7 @@ async def get_advanced_analytics_overview(
             "ice_equivalent_cost_eur": {
                 "value": _r(ice_cost, 2),
                 "ice_l_per_100km": ice_l,
+                "ice_source": ice_source,
                 "petrol_eur_l": _r(petrol_price, 3),
                 "distance_km": _r(distance_km),
             },

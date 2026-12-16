@@ -8,6 +8,8 @@ import { NO_DATA } from "@/lib/kpi";
 interface KpiCardProps {
   title: string;
   icon?: ReactNode;
+  /** Large faded icon in the top-right corner, like the Charging Mix / HVAC cards. */
+  bgIcon?: ReactNode;
   /** Already formatted; null means the backend could not compute it and the card says so. */
   value: string | null;
   unit?: string;
@@ -23,11 +25,16 @@ interface KpiCardProps {
  * One small KPI tile for the vehicle page's period panel. A null value renders as "—  no data";
  * it never shows a number for a figure the backend did not compute.
  */
-export function KpiCard({ title, icon, value, unit, context, how, accent = "text-iv-text" }: KpiCardProps) {
+export function KpiCard({ title, icon, bgIcon, value, unit, context, how, accent = "text-iv-text" }: KpiCardProps) {
   const hasData = value !== null;
   return (
-    <div className="glass p-4 rounded-2xl border border-iv-border relative" data-testid="kpi-card">
-      <div className="flex items-start justify-between gap-2">
+    <div className="glass p-4 rounded-2xl border border-iv-border relative overflow-hidden group" data-testid="kpi-card">
+      {bgIcon && (
+        <div className="absolute top-0 right-0 p-3 opacity-10 group-hover:opacity-20 transition-opacity pointer-events-none" aria-hidden="true">
+          {bgIcon}
+        </div>
+      )}
+      <div className="flex items-start justify-between gap-2 relative">
         <h3 className="text-[11px] font-bold text-iv-muted uppercase tracking-wider flex items-center gap-1.5">
           {icon}
           {title}
