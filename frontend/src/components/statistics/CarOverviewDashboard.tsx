@@ -11,6 +11,9 @@ import {
   Gauge,
   TrendingUp,
   BarChart3,
+  BatteryLow,
+  Layers,
+  Wallet,
 } from "lucide-react";
 import {
   AreaChart,
@@ -27,6 +30,19 @@ import {
   Legend,
 } from "recharts";
 import { api } from "@/lib/api";
+import { Panel, PanelBadge, SectionHeading } from "@/components/ui/Panel";
+import { StatCard, StatGrid } from "@/components/ui/StatCard";
+import {
+  axisLabel,
+  CHART_COLORS,
+  chartAxis,
+  chartGrid,
+  chartLegend,
+  chartTooltip,
+  chartValueAxis,
+  seriesMotion,
+} from "@/lib/chartTheme";
+import { usePrefersReducedMotion } from "@/lib/hooks/use-reduced-motion";
 import { Battery, Clock, ThermometerSnowflake, Bolt, MapPin, Cloud } from "lucide-react";
 import { cn } from "@/lib/cn";
 import type { TimelineRange } from "./StatisticsShell";
@@ -60,15 +76,24 @@ interface ClimatePenaltyData {
   summary: string;
 }
 
-// ─── Section divider ────────────────────────────────────────────────
-function SectionDivider({ label }: { label: string }) {
+// ─── Series colours (shared chart theme) ────────────────────────────
+const SERIES = {
+  level: CHART_COLORS.driving,
+  range: CHART_COLORS.charging,
+  efficiency: CHART_COLORS.charging,
+  outsideTemp: CHART_COLORS.warning,
+  batteryTemp: CHART_COLORS.danger,
+  consumption: CHART_COLORS.warning,
+  reference: CHART_COLORS.reference,
+  chargePower: CHART_COLORS.charging,
+  chargeRate: CHART_COLORS.driving,
+} as const;
+
+/** Placeholder inside a Panel where a chart will appear once there is data. */
+function EmptyChart({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex items-center gap-2">
-      <div className="h-px flex-1 bg-iv-border/40" />
-      <span className="text-xs bg-iv-surface border border-iv-border text-iv-muted px-2 py-0.5 rounded-full flex items-center gap-1">
-        <Clock size={10} /> {label}
-      </span>
-      <div className="h-px flex-1 bg-iv-border/40" />
+    <div className="min-h-[12rem] flex flex-col items-center justify-center gap-1 px-4 text-center text-iv-muted text-sm border border-dashed border-iv-border rounded-xl">
+      {children}
     </div>
   );
 }
@@ -157,70 +182,95 @@ function toISO(d: Date) {
 }
 
 
-function StatTable({ data, dataKeys }: { data: Array<Record<string, number | string | null | undefined>>, dataKeys: { key: string, label: string, color: string, unit: string, decimals?: number, convert?: (n: number) => number }[] }) {
+type StatTableKey = { key: string; label: string; color: string; unit: string; decimals?: number; convert?: (n: number) => number };
+
+/** Mean / Last / Max / Min per series, in the app font with tabular figures. */
+function StatTable({ data, dataKeys }: { data: Array<Record<string, number | string | null | undefined>>, dataKeys: StatTableKey[] }) {
   if (!data || data.length === 0) return null;
+  const rows = dataKeys
+    .map(({ key, label, color, unit, decimals = 1, convert }) => {
+      const valid = data.filter(d => d[key] != null).map(d => Number(d[key]));
+      if (valid.length === 0) return null;
+      const toDisplay = (n: number) => (convert ? convert(n) : n);
+      const mean = toDisplay(valid.reduce((a, b) => a + b, 0) / valid.length);
+      const last = toDisplay(valid[valid.length - 1]);
+      const max = toDisplay(Math.max(...valid));
+      const min = toDisplay(Math.min(...valid));
+      return { key, label, color, unit, decimals, cells: [mean, last, max, min] };
+    })
+    .filter((r): r is NonNullable<typeof r> => r != null);
+  if (rows.length === 0) return null;
+  const HEAD = ["Mean", "Last *", "Max", "Min"];
   return (
-    <div className="w-full mt-4 bg-iv-charcoal/50 rounded border border-iv-border text-[11px] font-mono">
-      <div className="hidden sm:grid grid-cols-6 border-b border-iv-border/50 py-1.5 px-3 text-iv-cyan font-semibold">
-        <div className="col-span-2">Name</div>
-        <div className="text-right">Mean</div>
-        <div className="text-right">Last *</div>
-        <div className="text-right">Max</div>
-        <div className="text-right">Min</div>
+    <div className="w-full mt-5 border-t border-iv-border/60">
+      {/* Desktop: table */}
+      <table className="hidden sm:table w-full text-xs">
+        <thead>
+          <tr className="text-iv-muted">
+            <th scope="col" className="iv-stat-label text-left font-semibold py-2 pr-3">Name</th>
+            {HEAD.map((h) => (
+              <th key={h} scope="col" className="iv-stat-label text-right font-semibold py-2 pl-3">{h}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.key} className="border-t border-iv-border/40">
+              <td className="py-2 pr-3">
+                <span className="flex items-center gap-2 min-w-0">
+                  <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: r.color }} aria-hidden="true" />
+                  <span className="text-iv-text font-medium truncate">{r.label}</span>
+                </span>
+              </td>
+              {r.cells.map((v, i) => (
+                <td key={HEAD[i]} className="py-2 pl-3 text-right tabular-nums text-iv-text whitespace-nowrap">
+                  {v.toFixed(r.decimals)} <span className="text-iv-muted">{r.unit}</span>
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      {/* Mobile: stacked rows */}
+      <div className="sm:hidden divide-y divide-iv-border/40">
+        {rows.map((r) => (
+          <div key={r.key} className="py-3">
+            <div className="flex items-center gap-2 mb-2">
+              <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: r.color }} aria-hidden="true" />
+              <span className="text-iv-text text-xs font-semibold">{r.label}</span>
+            </div>
+            <div className="grid grid-cols-2 gap-x-4 gap-y-1">
+              {r.cells.map((v, i) => (
+                <div key={HEAD[i]} className="flex justify-between gap-2">
+                  <span className="iv-stat-label text-iv-muted">{HEAD[i].replace(" *", "")}</span>
+                  <span className="text-xs text-iv-text tabular-nums">{v.toFixed(r.decimals)} {r.unit}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
       </div>
-      {dataKeys.map(({key, label, color, unit, decimals = 1, convert}) => {
-         const valid = data.filter(d => d[key] != null).map(d => Number(d[key]));
-         if (valid.length === 0) return null;
-         const toDisplay = (n: number) => (convert ? convert(n) : n);
-         const mean = toDisplay(valid.reduce((a,b)=>a+b,0)/valid.length);
-         const last = toDisplay(valid[valid.length-1]);
-         const max = toDisplay(Math.max(...valid));
-         const min = toDisplay(Math.min(...valid));
-         return (
-           <React.Fragment key={key}>
-             {/* Desktop: Grid Row */}
-             <div className="hidden sm:grid grid-cols-6 py-1.5 px-3 hover:bg-iv-surface/50 border-b border-iv-border/20 last:border-0 items-center">
-               <div className="col-span-2 flex items-center gap-2">
-                 <div className="w-2.5 h-1 rounded-full" style={{ backgroundColor: color }} />
-                 <span className="text-iv-text font-sans text-xs font-medium truncate">{label}</span>
-               </div>
-               <div className="text-right text-iv-muted">{mean.toFixed(decimals)} {unit}</div>
-               <div className="text-right text-iv-muted">{last.toFixed(decimals)} {unit}</div>
-               <div className="text-right text-iv-muted">{max.toFixed(decimals)} {unit}</div>
-               <div className="text-right text-iv-muted">{min.toFixed(decimals)} {unit}</div>
-             </div>
-             
-             {/* Mobile: Stacked Row */}
-             <div className="sm:hidden flex flex-col gap-1 p-3 border-b border-iv-border/20 last:border-0">
-               <div className="flex items-center gap-2 mb-1">
-                 <div className="w-2.5 h-1 rounded-full" style={{ backgroundColor: color }} />
-                 <span className="text-iv-text font-sans text-xs font-bold">{label}</span>
-               </div>
-               <div className="grid grid-cols-2 gap-x-4 gap-y-1">
-                 <div className="flex justify-between">
-                   <span className="text-iv-muted uppercase text-[9px]">Mean:</span>
-                   <span className="text-iv-text">{mean.toFixed(decimals)} {unit}</span>
-                 </div>
-                 <div className="flex justify-between">
-                   <span className="text-iv-muted uppercase text-[9px]">Last:</span>
-                   <span className="text-iv-text">{last.toFixed(decimals)} {unit}</span>
-                 </div>
-                 <div className="flex justify-between">
-                   <span className="text-iv-muted uppercase text-[9px]">Max:</span>
-                   <span className="text-iv-text">{max.toFixed(decimals)} {unit}</span>
-                 </div>
-                 <div className="flex justify-between">
-                   <span className="text-iv-muted uppercase text-[9px]">Min:</span>
-                   <span className="text-iv-text">{min.toFixed(decimals)} {unit}</span>
-                 </div>
-               </div>
-             </div>
-           </React.Fragment>
-         );
-      })}
     </div>
   );
 }
+
+/** Custom tooltip body in the shared chart tooltip style. */
+function TooltipCard({ title, rows }: { title: string; rows: { key: string; name: React.ReactNode; value: string; color?: string }[] }) {
+  return (
+    <div style={chartTooltip.contentStyle}>
+      <p className="text-xs font-semibold text-iv-text mb-1">{title}</p>
+      {rows.map((r) => (
+        <p key={r.key} className="flex items-center gap-2 text-xs text-iv-text tabular-nums leading-5">
+          {r.color && <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: r.color }} aria-hidden="true" />}
+          <span className="text-iv-muted">{r.name}</span>
+          <span className="ml-auto pl-3 font-semibold">{r.value}</span>
+        </p>
+      ))}
+    </div>
+  );
+}
+
 
 export function CarOverviewDashboard({
 
@@ -229,6 +279,7 @@ export function CarOverviewDashboard({
   stats = [],
 }: CarOverviewDashboardProps) {
   const { formatDistance, formatSpeed, formatTemp, formatMoneyFromEur, formatConsumption, unitSystem, consumptionLabel } = useLocale();
+  const reducedMotion = usePrefersReducedMotion();
   const [globalToggles, setGlobalToggles] = useState<Record<StateToggleId, boolean>>(() => loadGlobalToggles());
   const [battery, setBattery] = useState<BatteryPoint[]>([]);
   const [range, setRange] = useState<RangePoint[]>([]);
@@ -429,8 +480,8 @@ export function CarOverviewDashboard({
 
   if (loading && !hasAnyData) {
     return (
-      <div className="glass rounded-xl p-12 flex flex-col items-center justify-center gap-3">
-        <div className="h-10 w-10 animate-spin rounded-full border-2 border-iv-border border-t-iv-green" />
+      <div className="glass rounded-2xl p-12 flex flex-col items-center justify-center gap-3" role="status">
+        <div className="h-8 w-8 animate-spin motion-reduce:animate-none rounded-full border-2 border-iv-border border-t-iv-green" />
         <p className="text-sm text-iv-muted">Loading Car Overview...</p>
       </div>
     );
@@ -438,8 +489,8 @@ export function CarOverviewDashboard({
 
   if (!hasAnyData) {
     return (
-      <div className="glass rounded-xl p-12 text-center">
-        <Activity size={32} className="mx-auto mb-3 text-iv-muted" />
+      <div className="glass rounded-2xl p-12 text-center">
+        <Activity size={24} className="mx-auto mb-3 text-iv-muted" aria-hidden="true" />
         <p className="text-sm text-iv-muted">No telemetry data for this period yet.</p>
         <p className="text-xs text-iv-muted mt-1">Data appears as the collector syncs your vehicle.</p>
       </div>
@@ -564,100 +615,95 @@ export function CarOverviewDashboard({
     [rangeFromMs, rangeToMs]
   );
 
+  const timeTooltipTitle = (label: unknown) => (label != null ? format(new Date(label as number), "d MMM HH:mm") : "");
+  const toDistanceNumber = (km: number) => (usesMiles(unitSystem) ? kmToMiles(km) : km);
+  const toTempNumber = (c: number) => (usesFahrenheit(unitSystem) ? cToF(c) : c);
+  const toSpeedNumber = (kmh: number) => (usesMiles(unitSystem) ? kmhToMph(kmh) : kmh);
+  const motion = seriesMotion(reducedMotion);
+
   return (
     <div className="space-y-6">
       {/* ── Live Pulse Hero ── */}
-      <div className="glass rounded-2xl border border-iv-border p-6">
-        <div className="flex items-center justify-between mb-8">
-          <div>
-            <h3 className="text-lg font-bold text-iv-text flex items-center gap-2">
-              <Bolt className="w-5 h-5 text-iv-green" />
-              Live Pulse Telemetry
-            </h3>
-            <p className="text-sm text-iv-text-muted">Real-time status updates</p>
-          </div>
-          {pulse && (
-            <span className={`text-xs font-semibold px-3 py-1 rounded-full ${pulse.is_online ? "bg-emerald-500/20 text-emerald-400" : "bg-rose-500/20 text-rose-400"}`}>
+      <Panel
+        title="Live Pulse Telemetry"
+        icon={Bolt}
+        iconClassName="text-iv-green"
+        subtitle="Real-time status updates"
+        meta={
+          pulse ? (
+            <PanelBadge tone={pulse.is_online ? "good" : "danger"}>
               {pulse.is_online ? "● ONLINE" : "OFFLINE"}
-            </span>
-          )}
-        </div>
+            </PanelBadge>
+          ) : undefined
+        }
+      >
         {!pulse ? (
-          <div className="h-32 flex items-center justify-center">
-            <div className="h-10 w-10 animate-spin rounded-full border-2 border-iv-border border-t-iv-green" />
+          <div className="h-32 flex items-center justify-center" role="status" aria-label="Loading live pulse">
+            <div className="h-8 w-8 animate-spin motion-reduce:animate-none rounded-full border-2 border-iv-border border-t-iv-green" />
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-iv-surface rounded-xl p-5 border border-iv-border/50">
-              <p className="text-sm text-iv-text-muted flex items-center gap-2 mb-3">
-                <Bolt className="w-4 h-4 text-iv-green" /> State of Charge
-              </p>
-              <p className="text-3xl font-bold text-iv-text">{pulse.battery_pct}<span className="text-lg font-normal text-iv-text-muted">%</span></p>
-              <div className="w-full bg-iv-charcoal h-2 rounded-full mt-4 overflow-hidden">
-                <div className="bg-iv-green h-full" style={{ width: `${pulse.battery_pct}%` }} />
+          <StatGrid cols={4}>
+            <StatCard label="State of Charge" icon={Bolt} tone="charging" accent="text-iv-text" value={pulse.battery_pct} unit="%">
+              <div className="w-full bg-iv-border/50 h-1.5 rounded-full overflow-hidden">
+                <div className="bg-iv-green h-full rounded-full" style={{ width: `${pulse.battery_pct}%` }} />
               </div>
-            </div>
+            </StatCard>
 
-            <div className="bg-iv-surface rounded-xl p-5 border border-iv-border/50">
-              <p className="text-sm text-iv-text-muted flex items-center gap-2 mb-3">
-                <MapPin className="w-4 h-4 text-iv-cyan" /> Est. Full Range
-              </p>
-              <p className="text-3xl font-bold text-iv-text">{formatDistance(pulse.remaining_range_km)}</p>
-              {pulse.battery_pct > 0 && (
-                <p className="text-xs text-iv-text-muted mt-4">
-                  Calculated Max: <span className="text-iv-text">{formatDistance((pulse.remaining_range_km / pulse.battery_pct) * 100)}</span>
-                </p>
-              )}
-            </div>
+            <StatCard
+              label="Est. Full Range"
+              icon={MapPin}
+              tone="driving"
+              accent="text-iv-text"
+              value={formatDistance(pulse.remaining_range_km)}
+              context={
+                pulse.battery_pct > 0 ? (
+                  <>Calculated Max: <span className="text-iv-text">{formatDistance((pulse.remaining_range_km / pulse.battery_pct) * 100)}</span></>
+                ) : undefined
+              }
+            />
 
             {(pulse.status === "CHARGING" || pulse.status === "READY_FOR_CHARGING") ? (
-              <div className="bg-iv-surface rounded-xl p-5 border border-emerald-500/30">
-                <p className="text-sm text-iv-text-muted flex items-center gap-2 mb-3">
-                  <Clock className="w-4 h-4 text-emerald-400" /> Charging Speed
-                </p>
-                <p className="text-3xl font-bold text-iv-text">{pulse.charging_power_kw}<span className="text-lg font-normal text-iv-text-muted">kW</span></p>
-                <p className="text-xs text-iv-text-muted mt-4 text-emerald-400">
-                  {formatSmartDuration(pulse.remaining_charge_time_min)} to target
-                </p>
-              </div>
+              <StatCard
+                label="Charging Speed"
+                icon={Clock}
+                tone="charging"
+                accent="text-iv-text"
+                value={pulse.charging_power_kw}
+                unit="kW"
+                context={<span className="text-iv-green">{formatSmartDuration(pulse.remaining_charge_time_min)} to target</span>}
+              />
             ) : (
-              <div className="bg-iv-surface rounded-xl p-5 border border-iv-border/50">
-                <p className="text-sm text-iv-text-muted flex items-center gap-2 mb-3">
-                  <MapPin className="w-4 h-4 text-iv-text-muted" /> Motion Status
-                </p>
-                <p className="text-xl font-bold text-iv-text mt-3">{pulse.status}</p>
-              </div>
+              <StatCard label="Motion Status" icon={MapPin} value={pulse.status} />
             )}
 
-            <div className="bg-iv-surface rounded-xl p-5 border border-iv-border/50">
-              <p className="text-sm text-iv-text-muted flex items-center gap-2 mb-3">
-                <Cloud className="w-4 h-4 text-amber-500" /> Local Weather
-              </p>
-              <p className="text-3xl font-bold text-iv-text">
-                {pulse.temperature_celsius !== null ? formatTemp(pulse.temperature_celsius) : "--"}
-              </p>
-              <p className="text-xs text-iv-text-muted mt-4">Ambient Temp</p>
-            </div>
-          </div>
+            <StatCard
+              label="Local Weather"
+              icon={<Cloud size={14} className="shrink-0 text-iv-warning" aria-hidden="true" />}
+              bgIcon={<Cloud size={72} strokeWidth={1.25} aria-hidden="true" />}
+              value={pulse.temperature_celsius !== null ? formatTemp(pulse.temperature_celsius) : "--"}
+              context="Ambient Temp"
+            />
+          </StatGrid>
         )}
-      </div>
+      </Panel>
 
       {/* ── Efficiency Profile Metrics ── */}
-      <SectionDivider label="Efficiency Profile Metrics" />
+      <SectionHeading icon={Layers}>Efficiency Profile Metrics</SectionHeading>
       <div className="flex flex-wrap items-center gap-2">
         {STATE_TOGGLES.map(({ id, label, icon: Icon }) => (
           <button
             key={id}
             type="button"
             onClick={() => toggle(id)}
+            aria-pressed={globalToggles[id]}
             className={cn(
-              "inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-sm font-medium transition-all",
+              "inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors motion-reduce:transition-none",
               globalToggles[id]
                 ? "border-iv-green/50 bg-iv-green/15 text-iv-green"
                 : "border-iv-border bg-iv-surface/60 text-iv-muted hover:text-iv-text"
             )}
           >
-            <Icon size={16} />
+            <Icon size={14} aria-hidden="true" />
             {label}
           </button>
         ))}
@@ -668,10 +714,7 @@ export function CarOverviewDashboard({
 
       {/* ── Levels & Range ── */}
       {levelsRangeData.length > 0 && (
-        <div className="glass rounded-xl p-5">
-          <h3 className="text-sm font-medium text-iv-muted mb-4 flex items-center gap-2">
-            <Gauge size={14} /> Levels & Range
-          </h3>
+        <Panel title="Levels & Range" icon={Gauge}>
           <div className="h-[280px]">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart
@@ -679,6 +722,7 @@ export function CarOverviewDashboard({
                 margin={{ top: 8, right: 8, left: 8, bottom: 8 }}
               >
                 <XAxis
+                  {...chartAxis}
                   dataKey="timeMs"
                   type="number"
                   domain={levelsDomain}
@@ -688,12 +732,9 @@ export function CarOverviewDashboard({
                       ? format(new Date(v), "HH:mm")
                       : format(new Date(v), "d MMM HH:mm");
                   }}
-                  stroke="#8b8fa3"
-                  fontSize={11}
-                  tickLine={false}
-                  axisLine={false}
+                  minTickGap={32}
                 />
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--iv-border)" opacity={0.5} />
+                <CartesianGrid {...chartGrid} />
                 {/* State bands behind the data so they are visible */}
                 {bandTimestamps.map((band, i) => (
                   <ReferenceArea
@@ -706,100 +747,98 @@ export function CarOverviewDashboard({
                   />
                 ))}
                 <YAxis
+                  {...chartValueAxis}
                   yAxisId="level"
                   orientation="left"
-                  stroke="#8b8fa3"
-                  fontSize={11}
-                  tickLine={false}
-                  axisLine={false}
-                  tickFormatter={(v) => `${v}%`}
+                  tickFormatter={(v) => `${v}`}
                   domain={['auto', 'auto']}
+                  label={axisLabel("%", "y")}
                 />
                 <YAxis
+                  {...chartValueAxis}
                   yAxisId="range"
                   orientation="right"
-                  stroke="#8b8fa3"
-                  fontSize={11}
-                  tickLine={false}
-                  axisLine={false}
-                  tickFormatter={(v) => formatDistance(v)}
+                  tickFormatter={(v) => toDistanceNumber(Number(v)).toFixed(0)}
+                  label={axisLabel(distanceLabel(unitSystem), "y-right")}
                 />
                 {levelsRangeData.some((d) => d.outside_temp != null) && (
                   <YAxis
+                    {...chartValueAxis}
                     yAxisId="temp"
                     orientation="right"
-                    stroke="#f59e0b"
-                    fontSize={10}
-                    tickLine={false}
-                    axisLine={false}
-                    tickFormatter={(v) => formatTemp(v)}
+                    tickFormatter={(v) => toTempNumber(Number(v)).toFixed(0)}
+                    label={axisLabel(tempLabel(unitSystem), "y-right")}
                   />
                 )}
-                <Tooltip itemStyle={{ color: "var(--iv-text)" }}
+                <Tooltip
+                  cursor={chartTooltip.cursor}
                   content={({ active, payload, label }) => {
                     if (!active || !payload?.length) return null;
                     return (
-                      <div className="rounded-lg bg-iv-charcoal border border-iv-border px-3 py-2 shadow-xl">
-                        <p className="text-xs text-iv-muted">
-                          {label != null ? format(new Date(label as number), "d MMM HH:mm") : ""}
-                        </p>
-                        {payload.map((p) => (
-                          <p key={p.dataKey} className="text-sm font-semibold text-iv-text">
-                            {p.name}: {p.value != null ? (p.dataKey === "level" ? `${Number(p.value).toFixed(1)}%` : p.dataKey === "outside_temp" || p.dataKey === "battery_temp" ? formatTemp(Number(p.value)) : formatDistance(Number(p.value))) : "—"}
-                          </p>
-                        ))}
-                      </div>
+                      <TooltipCard
+                        title={timeTooltipTitle(label)}
+                        rows={payload.map((p) => ({
+                          key: String(p.dataKey),
+                          name: p.name,
+                          color: p.color,
+                          value: p.value != null ? (p.dataKey === "level" ? `${Number(p.value).toFixed(1)}%` : p.dataKey === "outside_temp" || p.dataKey === "battery_temp" ? formatTemp(Number(p.value)) : formatDistance(Number(p.value))) : "—",
+                        }))}
+                      />
                     );
                   }}
                 />
                 {levelsRangeData.some((d) => d.range_km != null) && (
                   <Area
+                    {...motion}
                     yAxisId="range"
                     type="monotone"
                     dataKey="range_km"
                     name="Range"
-                    stroke="#4BA82E"
-                    fill="#4BA82E"
-                    fillOpacity={0.3}
+                    stroke={SERIES.range}
+                    fill={SERIES.range}
+                    fillOpacity={0.18}
                     strokeWidth={2}
                     connectNulls
                   />
                 )}
                 {levelsRangeData.some((d) => d.level != null) && (
                   <Area
+                    {...motion}
                     yAxisId="level"
                     type="monotone"
                     dataKey="level"
                     name="Level %"
-                    stroke="#00D4FF"
-                    fill="#00D4FF"
-                    fillOpacity={0.2}
+                    stroke={SERIES.level}
+                    fill={SERIES.level}
+                    fillOpacity={0.12}
                     strokeWidth={2}
                     connectNulls
                   />
                 )}
                 {levelsRangeData.some((d) => d.outside_temp != null) && (
                   <Line
+                    {...motion}
                     yAxisId="temp"
                     type="monotone"
                     dataKey="outside_temp"
                     name="Outside temp"
-                    stroke="#f59e0b"
-                    strokeWidth={1}
-                    dot={{ r: 1, strokeWidth: 1 }}
+                    stroke={SERIES.outsideTemp}
+                    strokeWidth={1.5}
+                    dot={false}
                     connectNulls
                   />
                 )}
-              
+
                 {levelsRangeData.some((d) => d.battery_temp != null) && (
                   <Line
+                    {...motion}
                     yAxisId="temp"
                     type="monotone"
                     dataKey="battery_temp"
                     name="Battery temp"
-                    stroke="#e11d48"
-                    strokeWidth={1}
-                    dot={{ r: 1, strokeWidth: 1 }}
+                    stroke={SERIES.batteryTemp}
+                    strokeWidth={1.5}
+                    dot={false}
                     connectNulls
                   />
                 )}
@@ -807,27 +846,24 @@ export function CarOverviewDashboard({
             </ResponsiveContainer>
           </div>
           <StatTable data={levelsRangeData} dataKeys={[
-            { key: "level", label: "Level %", color: "#00D4FF", unit: "%", decimals: 0 },
-            { key: "range_km", label: "Range", color: "#4BA82E", unit: distanceLabel(unitSystem), decimals: 0, convert: (v: number) => usesMiles(unitSystem) ? kmToMiles(v) : v },
-            { key: "outside_temp", label: "Outside Temperature", color: "#f59e0b", unit: tempLabel(unitSystem), decimals: 1, convert: (v: number) => usesFahrenheit(unitSystem) ? cToF(v) : v },
-            { key: "battery_temp", label: "Battery Temperature", color: "#e11d48", unit: tempLabel(unitSystem), decimals: 1, convert: (v: number) => usesFahrenheit(unitSystem) ? cToF(v) : v }
+            { key: "level", label: "Level %", color: SERIES.level, unit: "%", decimals: 0 },
+            { key: "range_km", label: "Range", color: SERIES.range, unit: distanceLabel(unitSystem), decimals: 0, convert: (v: number) => usesMiles(unitSystem) ? kmToMiles(v) : v },
+            { key: "outside_temp", label: "Outside Temperature", color: SERIES.outsideTemp, unit: tempLabel(unitSystem), decimals: 1, convert: (v: number) => usesFahrenheit(unitSystem) ? cToF(v) : v },
+            { key: "battery_temp", label: "Battery Temperature", color: SERIES.batteryTemp, unit: tempLabel(unitSystem), decimals: 1, convert: (v: number) => usesFahrenheit(unitSystem) ? cToF(v) : v }
           ]} />
           {(avgKmPerPct != null || useStep) && (
-            <p className="text-xs text-iv-muted mt-3">
+            <p className="text-xs text-iv-muted mt-3 leading-relaxed">
               {useStep && <span>Step-style (first/last date per segment). </span>}
               {avgKmPerPct != null && (
-                <span>Avg {distanceLabel(unitSystem)}/% (range per SoC): {formatDistance(avgKmPerPct)}/% — trend of how range drops with level.</span>
+                <span>Avg {distanceLabel(unitSystem)}/% (range per SoC): <span className="tabular-nums">{formatDistance(avgKmPerPct)}</span>/% — trend of how range drops with level.</span>
               )}
             </p>
           )}
-        </div>
+        </Panel>
       )}
 
       {/* ── Consumption & Range at 100% SoC ── */}
-      <div className="glass rounded-xl p-5">
-        <h3 className="text-sm font-medium text-iv-muted mb-4 flex items-center gap-2">
-          <TrendingUp size={14} /> Consumption & Range extrapolated to 100% SoC
-        </h3>
+      <Panel title="Consumption & Range extrapolated to 100% SoC" icon={TrendingUp}>
         {rangeAt100ChartData.length > 0 || wltpKm != null ? (
           <>
           <div className="h-[280px]">
@@ -847,6 +883,7 @@ export function CarOverviewDashboard({
                 margin={{ top: 8, right: 8, left: 8, bottom: 8 }}
               >
                 <XAxis
+                  {...chartAxis}
                   dataKey="timeMs"
                   type="number"
                   domain={rangeAt100Domain}
@@ -856,12 +893,8 @@ export function CarOverviewDashboard({
                       ? format(new Date(v), "HH:mm")
                       : format(new Date(v), "d MMM");
                   }}
-                  stroke="#8b8fa3"
-                  fontSize={11}
-                  tickLine={false}
-                  axisLine={false}
                 />
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--iv-border)" opacity={0.5} />
+                <CartesianGrid {...chartGrid} />
                 {bandTimestamps.map((band, i) => (
                   <ReferenceArea
                     key={`ra100-${band.from_date}-${i}`}
@@ -873,96 +906,93 @@ export function CarOverviewDashboard({
                   />
                 ))}
                 <YAxis
+                  {...chartValueAxis}
                   yAxisId="range100"
-                  stroke="#8b8fa3"
-                  fontSize={11}
-                  tickLine={false}
-                  axisLine={false}
-                  tickFormatter={(v) => formatDistance(v)}
+                  tickFormatter={(v) => toDistanceNumber(Number(v)).toFixed(0)}
+                  label={axisLabel(distanceLabel(unitSystem), "y")}
                 />
                 <YAxis
+                  {...chartValueAxis}
                   yAxisId="cons"
                   orientation="right"
-                  stroke="#f59e0b"
-                  fontSize={11}
-                  tickLine={false}
-                  axisLine={false}
-                  tickFormatter={(v) => `${kwhPer100kmToDisplay(v, unitSystem).toFixed(1)} ${consumptionLabel}`}
+                  tickFormatter={(v) => kwhPer100kmToDisplay(v, unitSystem).toFixed(1)}
+                  label={axisLabel(consumptionLabel, "y-right")}
+                  width={72}
                 />
-                <Tooltip itemStyle={{ color: "var(--iv-text)" }}
+                <Tooltip
+                  cursor={chartTooltip.cursor}
                   content={({ active, payload, label }) => {
                     if (!active || !payload?.length) return null;
                     return (
-                      <div className="rounded-lg bg-iv-charcoal border border-iv-border px-3 py-2 shadow-xl">
-                        <p className="text-xs text-iv-muted">
-                          {label != null ? format(new Date(label as number), "d MMM HH:mm") : ""}
-                        </p>
-                        {payload.map((p) => (
-                          <p key={p.dataKey} className="text-sm font-semibold text-iv-text">
-                            {p.name}: {p.value != null ? (p.dataKey === "consumption" ? formatConsumption(Number(p.value)) : formatDistance(Number(p.value))) : "—"}
-                          </p>
-                        ))}
-                      </div>
+                      <TooltipCard
+                        title={timeTooltipTitle(label)}
+                        rows={payload.map((p) => ({
+                          key: String(p.dataKey),
+                          name: p.name,
+                          color: p.color,
+                          value: p.value != null ? (p.dataKey === "consumption" ? formatConsumption(Number(p.value)) : formatDistance(Number(p.value))) : "—",
+                        }))}
+                      />
                     );
                   }}
                 />
                 <Area
+                  {...motion}
                   yAxisId="range100"
                   type="step"
                   dataKey="range_estimated_full"
                   name="Range at 100% primary"
-                  stroke="#4BA82E"
-                  fill="#4BA82E"
-                  fillOpacity={0.2}
+                  stroke={SERIES.range}
+                  fill={SERIES.range}
+                  fillOpacity={0.15}
                   strokeWidth={2}
-                  dot={{ r: 1, strokeWidth: 1 }}
+                  dot={false}
                   connectNulls
                 />
                 {wltpKm != null && (
                   <Line
+                    {...motion}
                     yAxisId="range100"
                     type="step"
                     dataKey="wltp"
                     name="WLTP"
-                    stroke="#8b8fa3"
+                    stroke={SERIES.reference}
                     strokeWidth={1}
                     strokeDasharray="4 4"
                     dot={false}
                   />
                 )}
 
-              <Line
+                <Line
+                  {...motion}
                   yAxisId="cons"
                   type="monotone"
                   dataKey="consumption"
                   name="Electric Consumption"
-                  stroke="#f59e0b"
+                  stroke={SERIES.consumption}
                   strokeWidth={2}
-                  dot={{ r: 1, strokeWidth: 1 }}
+                  dot={false}
                   connectNulls
                 />
               </ComposedChart>
             </ResponsiveContainer>
           </div>
           <StatTable data={rangeAt100ChartData.length > 0 ? rangeAt100ChartData.map(d => ({ ...d, wltp: wltpKm ?? undefined })) : [{wltp: wltpKm ?? undefined}]} dataKeys={[
-            { key: "range_estimated_full", label: "Range at 100% primary", color: "#4BA82E", unit: distanceLabel(unitSystem), decimals: 0, convert: (v: number) => usesMiles(unitSystem) ? kmToMiles(v) : v },
-            { key: "consumption", label: "Electric Consumption primary", color: "#f59e0b", unit: consumptionLabel, decimals: 2, convert: (v: number) => kwhPer100kmToDisplay(v, unitSystem) },
-            { key: "wltp", label: "WLTP primary", color: "#4BA82E", unit: distanceLabel(unitSystem), decimals: 0, convert: (v: number) => usesMiles(unitSystem) ? kmToMiles(v) : v }
+            { key: "range_estimated_full", label: "Range at 100% primary", color: SERIES.range, unit: distanceLabel(unitSystem), decimals: 0, convert: (v: number) => usesMiles(unitSystem) ? kmToMiles(v) : v },
+            { key: "consumption", label: "Electric Consumption primary", color: SERIES.consumption, unit: consumptionLabel, decimals: 2, convert: (v: number) => kwhPer100kmToDisplay(v, unitSystem) },
+            { key: "wltp", label: "WLTP primary", color: SERIES.reference, unit: distanceLabel(unitSystem), decimals: 0, convert: (v: number) => usesMiles(unitSystem) ? kmToMiles(v) : v }
           ]} />
           </>
         ) : (
-          <div className="h-[200px] flex flex-col items-center justify-center gap-1 text-iv-muted text-sm border border-dashed border-iv-border rounded-lg">
+          <EmptyChart>
             <p>Range at 100% and WLTP will appear as the collector stores drive data.</p>
             <p className="text-xs">Electric consumption ({consumptionLabel}) will be added when derived from drive data.</p>
-          </div>
+          </EmptyChart>
         )}
-      </div>
+      </Panel>
 
       {/* ── Efficiency ── */}
-      <div className="glass rounded-xl p-5">
-        <h3 className="text-sm font-medium text-iv-muted mb-4 flex items-center gap-2">
-          <BarChart3 size={14} /> Efficiency
-        </h3>
+      <Panel title="Efficiency" icon={BarChart3}>
         {efficiencyChartData.length > 0 ? (
           <>
           <div className="h-[280px]">
@@ -975,6 +1005,7 @@ export function CarOverviewDashboard({
                 margin={{ top: 8, right: 8, left: 8, bottom: 8 }}
               >
                 <XAxis
+                  {...chartAxis}
                   dataKey="timeMs"
                   type="number"
                   domain={efficiencyDomain}
@@ -984,12 +1015,8 @@ export function CarOverviewDashboard({
                       ? format(new Date(v), "HH:mm")
                       : format(new Date(v), "d MMM");
                   }}
-                  stroke="#8b8fa3"
-                  fontSize={11}
-                  tickLine={false}
-                  axisLine={false}
                 />
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--iv-border)" opacity={0.5} />
+                <CartesianGrid {...chartGrid} />
                 {bandTimestamps.map((band, i) => (
                   <ReferenceArea
                     key={`eff-${band.from_date}-${i}`}
@@ -1000,71 +1027,66 @@ export function CarOverviewDashboard({
                   />
                 ))}
                 <YAxis
-                  stroke="#8b8fa3"
-                  fontSize={11}
-                  tickLine={false}
-                  axisLine={false}
-                  tickFormatter={(v) => `${v}%`}
+                  {...chartValueAxis}
+                  tickFormatter={(v) => `${v}`}
                   domain={['auto', 'auto']}
+                  label={axisLabel("%", "y")}
                 />
-                <Tooltip itemStyle={{ color: "var(--iv-text)" }}
+                <Tooltip
+                  cursor={chartTooltip.cursor}
                   content={({ active, payload, label }) => {
                     if (!active || !payload?.length) return null;
                     return (
-                      <div className="rounded-lg bg-iv-charcoal border border-iv-border px-3 py-2 shadow-xl">
-                        <p className="text-xs text-iv-muted">
-                          {label != null ? format(new Date(label as number), "d MMM HH:mm") : ""}
-                        </p>
-                        {payload.map((p) => (
-                          <p key={p.dataKey} className="text-sm font-semibold text-iv-text">
-                            {p.name}: {p.value != null ? `${Number(p.value).toFixed(1)}%` : "—"}
-                          </p>
-                        ))}
-                      </div>
+                      <TooltipCard
+                        title={timeTooltipTitle(label)}
+                        rows={payload.map((p) => ({
+                          key: String(p.dataKey),
+                          name: p.name,
+                          color: p.color,
+                          value: p.value != null ? `${Number(p.value).toFixed(1)}%` : "—",
+                        }))}
+                      />
                     );
                   }}
                 />
                 <Area
+                  {...motion}
                   type="step"
                   dataKey="efficiency_pct"
                   name="Efficiency primary"
-                  stroke="#4BA82E"
-                  fill="#4BA82E"
-                  fillOpacity={0.2}
+                  stroke={SERIES.efficiency}
+                  fill={SERIES.efficiency}
+                  fillOpacity={0.15}
                   strokeWidth={2}
-                  dot={{ r: 1, strokeWidth: 1 }}
+                  dot={false}
                   connectNulls
                 />
                 <Line
+                  {...motion}
                   type="monotone"
                   dataKey="ref100"
                   name="100% = WLTP Range"
-                  stroke="#8b8fa3"
+                  stroke={SERIES.reference}
                   strokeWidth={1}
                   strokeDasharray="4 4"
-                  dot={{ r: 1, strokeWidth: 1 }}
+                  dot={false}
                 />
               </ComposedChart>
             </ResponsiveContainer>
           </div>
           <StatTable data={efficiencyChartData.map(d => ({...d, ref100: 100}))} dataKeys={[
-            { key: "efficiency_pct", label: "Efficiency primary", color: "#4BA82E", unit: "%", decimals: 1 },
-            { key: "ref100", label: "100% = WLTP Range", color: "#8b8fa3", unit: "%", decimals: 0 }
+            { key: "efficiency_pct", label: "Efficiency primary", color: SERIES.efficiency, unit: "%", decimals: 1 },
+            { key: "ref100", label: "100% = WLTP Range", color: SERIES.reference, unit: "%", decimals: 0 }
           ]} />
           </>
         ) : (
-          <div className="h-[200px] flex items-center justify-center text-iv-muted text-sm border border-dashed border-iv-border rounded-lg">
-            Efficiency vs WLTP will appear as drive data and WLTP are available.
-          </div>
+          <EmptyChart>Efficiency vs WLTP will appear as drive data and WLTP are available.</EmptyChart>
         )}
-      </div>
+      </Panel>
 
       {/* ── Charging Power & Rate ── */}
       {chargingChartData.length > 0 && (
-        <div className="glass rounded-xl p-5">
-          <h3 className="text-sm font-medium text-iv-muted mb-4 flex items-center gap-2">
-            <Zap size={14} /> Charging Power & Rate
-          </h3>
+        <Panel title="Charging Power & Rate" icon={Zap} iconClassName="text-iv-green">
           <div className="h-[280px]">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart
@@ -1072,6 +1094,7 @@ export function CarOverviewDashboard({
                 margin={{ top: 8, right: 8, left: 8, bottom: 8 }}
               >
                 <XAxis
+                  {...chartAxis}
                   dataKey="timeMs"
                   type="number"
                   domain={chargingDomain}
@@ -1081,12 +1104,8 @@ export function CarOverviewDashboard({
                       ? format(new Date(v), "HH:mm")
                       : format(new Date(v), "d MMM");
                   }}
-                  stroke="#8b8fa3"
-                  fontSize={11}
-                  tickLine={false}
-                  axisLine={false}
                 />
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--iv-border)" opacity={0.5} />
+                <CartesianGrid {...chartGrid} />
                 {bandTimestamps.map((band, i) => (
                   <ReferenceArea
                     key={`ch-${band.from_date}-${i}`}
@@ -1098,68 +1117,64 @@ export function CarOverviewDashboard({
                   />
                 ))}
                 <YAxis
+                  {...chartValueAxis}
                   yAxisId="power"
-                  stroke="#8b8fa3"
-                  fontSize={11}
-                  tickLine={false}
-                  axisLine={false}
-                  tickFormatter={(v) => `${v} kW`}
+                  tickFormatter={(v) => `${v}`}
+                  label={axisLabel("kW", "y")}
                 />
                 <YAxis
+                  {...chartValueAxis}
                   yAxisId="rate"
                   orientation="right"
-                  stroke="#8b8fa3"
-                  fontSize={11}
-                  tickLine={false}
-                  axisLine={false}
-                  tickFormatter={(v) => formatSpeed(v)}
+                  tickFormatter={(v) => toSpeedNumber(Number(v)).toFixed(0)}
+                  label={axisLabel(speedLabel(unitSystem), "y-right")}
                 />
                 {(chargingChartData.some((d) => d.outside_temp != null || d.battery_temp != null)) && (
                   <YAxis
+                    {...chartValueAxis}
                     yAxisId="temp"
                     orientation="right"
-                    stroke="#f59e0b"
-                    fontSize={10}
-                    tickLine={false}
-                    axisLine={false}
-                    tickFormatter={(v) => formatTemp(v)}
+                    tickFormatter={(v) => toTempNumber(Number(v)).toFixed(0)}
+                    label={axisLabel(tempLabel(unitSystem), "y-right")}
                   />
                 )}
-                <Tooltip itemStyle={{ color: "var(--iv-text)" }}
+                <Tooltip
+                  cursor={chartTooltip.cursor}
                   content={({ active, payload, label }) => {
                     if (!active || !payload?.length) return null;
                     return (
-                      <div className="rounded-lg bg-iv-charcoal border border-iv-border px-3 py-2 shadow-xl">
-                        <p className="text-xs text-iv-muted">
-                          {label != null ? format(new Date(label as number), "d MMM HH:mm") : ""}
-                        </p>
-                        {payload.map((p) => (
-                          <p key={p.dataKey} className="text-sm font-semibold text-iv-text">
-                            {p.name}: {p.value != null ? (p.dataKey === "power" ? `${p.value} kW` : p.dataKey === "rate" ? formatSpeed(Number(p.value)) : formatTemp(Number(p.value))) : "—"}
-                          </p>
-                        ))}
-                      </div>
+                      <TooltipCard
+                        title={timeTooltipTitle(label)}
+                        rows={payload.map((p) => ({
+                          key: String(p.dataKey),
+                          name: p.name,
+                          color: p.color,
+                          value: p.value != null ? (p.dataKey === "power" ? `${p.value} kW` : p.dataKey === "rate" ? formatSpeed(Number(p.value)) : formatTemp(Number(p.value))) : "—",
+                        }))}
+                      />
                     );
                   }}
                 />
                 <Line
+                  {...motion}
                   yAxisId="power"
                   type="monotone"
                   dataKey="power"
                   name="Charging Power"
-                  stroke="#00D4FF"
+                  stroke={SERIES.chargePower}
                   strokeWidth={2}
-                  dot={{ r: 1, strokeWidth: 1 }}
+                  dot={false}
                   connectNulls
                 />
                 <Line
+                  {...motion}
                   yAxisId="rate"
                   type="monotone"
                   dataKey="rate"
                   name="Charging Rate"
-                  stroke="#4BA82E"
+                  stroke={SERIES.chargeRate}
                   strokeWidth={2}
-                  dot={{ r: 1, strokeWidth: 1 }}
+                  dot={false}
                   connectNulls
                 />
 
@@ -1167,37 +1182,32 @@ export function CarOverviewDashboard({
             </ResponsiveContainer>
           </div>
           <StatTable data={chargingChartData} dataKeys={[
-            { key: "power", label: "Charging Power", color: "#00D4FF", unit: "kW", decimals: 1 },
-            { key: "rate", label: "Charging Rate", color: "#4BA82E", unit: speedLabel(unitSystem), decimals: 0, convert: (v: number) => usesMiles(unitSystem) ? kmhToMph(v) : v },
-            { key: "outside_temp", label: "Outside Temperature", color: "#f59e0b", unit: tempLabel(unitSystem), decimals: 1, convert: (v: number) => usesFahrenheit(unitSystem) ? cToF(v) : v },
-            { key: "battery_temp", label: "Battery Temperature", color: "#e11d48", unit: tempLabel(unitSystem), decimals: 1, convert: (v: number) => usesFahrenheit(unitSystem) ? cToF(v) : v }
+            { key: "power", label: "Charging Power", color: SERIES.chargePower, unit: "kW", decimals: 1 },
+            { key: "rate", label: "Charging Rate", color: SERIES.chargeRate, unit: speedLabel(unitSystem), decimals: 0, convert: (v: number) => usesMiles(unitSystem) ? kmhToMph(v) : v },
+            { key: "outside_temp", label: "Outside Temperature", color: SERIES.outsideTemp, unit: tempLabel(unitSystem), decimals: 1, convert: (v: number) => usesFahrenheit(unitSystem) ? cToF(v) : v },
+            { key: "battery_temp", label: "Battery Temperature", color: SERIES.batteryTemp, unit: tempLabel(unitSystem), decimals: 1, convert: (v: number) => usesFahrenheit(unitSystem) ? cToF(v) : v }
           ]} />
-        </div>
+        </Panel>
       )}
 
-
-
       {/* ── States Timeline ── */}
-      <div className="glass rounded-xl p-5 border border-iv-border">
-        <h3 className="text-sm font-medium text-iv-muted mb-4 flex items-center gap-2">
-          <Activity size={14} /> States Timeline
-        </h3>
-        <div className="space-y-4">
+      <Panel title="States Timeline" icon={Activity}>
+        <div className="space-y-3">
           {STATE_TOGGLES.map(({ id, label, icon: Icon }) => {
             const bands = stateBands.filter((b) => b.state === id);
             const spanMs = rangeToMs - rangeFromMs || 1;
-            
+
             return (
-              <div key={id} className="relative">
-                <div className="flex items-center gap-3 mb-1">
-                  <Icon size={14} className={cn(
-                    id === "online" ? "text-iv-green" : 
-                    id === "climatization" ? "text-amber-400" : 
+              <div key={id} className="grid grid-cols-[7rem_1fr] items-center gap-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Icon size={14} aria-hidden="true" className={cn("shrink-0",
+                    id === "online" ? "text-iv-green" :
+                    id === "climatization" ? "text-amber-400" :
                     id === "charging" ? "text-iv-cyan" : "text-purple-500"
                   )} />
-                  <span className="text-xs font-semibold text-iv-text w-24">{label}</span>
+                  <span className="text-xs font-medium text-iv-text truncate">{label}</span>
                 </div>
-                <div className="relative h-6 w-full bg-iv-surface/50 rounded-md overflow-hidden border border-iv-border/50">
+                <div className="relative h-5 w-full bg-iv-border/30 rounded-full overflow-hidden">
                   {bands.map((b, i) => {
                     const fromMs = new Date(b.from_date).getTime();
                     const toMs = new Date(b.to_date).getTime();
@@ -1205,16 +1215,16 @@ export function CarOverviewDashboard({
                     const leftMs = Math.max(rangeFromMs, fromMs);
                     const rightMs = Math.min(rangeToMs, toMs);
                     if (leftMs > rightMs) return null; // Outside range entirely
-                    
+
                     const leftPct = ((leftMs - rangeFromMs) / spanMs) * 100;
                     const widthPct = ((rightMs - leftMs) / spanMs) * 100;
-                    
+
                     return (
                       <div
                         key={i}
-                        className={cn("absolute h-full rounded-sm opacity-80", 
-                          id === "online" ? "bg-iv-green" : 
-                          id === "climatization" ? "bg-amber-400" : 
+                        className={cn("absolute h-full rounded-full opacity-85",
+                          id === "online" ? "bg-iv-green" :
+                          id === "climatization" ? "bg-amber-400" :
                           id === "charging" ? "bg-iv-cyan" : "bg-purple-500"
                         )}
                         style={{ left: `${leftPct}%`, width: `${Math.max(widthPct, 0.5)}%` }}
@@ -1226,113 +1236,98 @@ export function CarOverviewDashboard({
               </div>
             );
           })}
-          <div className="flex justify-between text-[10px] text-iv-muted mt-2 border-t border-iv-border/50 pt-2">
-            <span>{format(new Date(rangeFromMs), "d MMM HH:mm")}</span>
-            <span>{format(new Date(rangeToMs), "d MMM HH:mm")}</span>
+          <div className="grid grid-cols-[7rem_1fr] gap-3 pt-1">
+            <span />
+            <div className="flex justify-between text-[11px] text-iv-muted tabular-nums">
+              <span>{format(new Date(rangeFromMs), "d MMM HH:mm")}</span>
+              <span>{format(new Date(rangeToMs), "d MMM HH:mm")}</span>
+            </div>
           </div>
         </div>
-      </div>
+      </Panel>
 
       {/* Period summary (existing stats table + bar charts when available) */}
       {/* ── Climate Penalty ── */}
-      <SectionDivider label="Climate Penalty" />
-      <div className="glass rounded-xl p-5">
-        <h3 className="text-sm font-medium text-iv-muted mb-2 flex items-center gap-2">
-          <ThermometerSnowflake size={14} /> Climate Penalty
-        </h3>
-        <p className="text-xs text-iv-text-muted mb-4">{climatePenalty?.summary || "Analyzing climate data..."}</p>
+      <SectionHeading icon={ThermometerSnowflake}>Climate Penalty</SectionHeading>
+      <Panel
+        title="Climate Penalty"
+        icon={ThermometerSnowflake}
+        subtitle={climatePenalty?.summary || "Analyzing climate data..."}
+      >
         {climatePenalty?.by_temperature && climatePenalty.by_temperature.length > 0 ? (
-          <div className="h-56">
+          <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart 
+              <LineChart
                 data={climatePenalty.by_temperature.map(row => ({
                   temperature: row.temperature,
                   HEATING: row.states.HEATING?.avg_kwh_100km != null ? kwhPer100kmToDisplay(row.states.HEATING.avg_kwh_100km, unitSystem) : null,
                   COOLING: row.states.COOLING?.avg_kwh_100km != null ? kwhPer100kmToDisplay(row.states.COOLING.avg_kwh_100km, unitSystem) : null,
                   OFF: row.states.OFF?.avg_kwh_100km != null ? kwhPer100kmToDisplay(row.states.OFF.avg_kwh_100km, unitSystem) : null,
-                }))} 
-                margin={{ top: 8, right: 8, left: 8, bottom: 8 }}
+                }))}
+                margin={{ top: 8, right: 8, left: 8, bottom: 16 }}
               >
                 <XAxis
+                  {...chartAxis}
                   dataKey="temperature"
-                  tickFormatter={(v) => formatTemp(v)}
-                  stroke="#8b8fa3"
-                  fontSize={11}
-                  tickLine={false}
-                  axisLine={false}
+                  tickFormatter={(v) => toTempNumber(Number(v)).toFixed(0)}
+                  label={axisLabel(`Outside ${tempLabel(unitSystem)}`, "x")}
                 />
                 <YAxis
-                  tickFormatter={(v) => `${Number(v).toFixed(1)} ${consumptionLabel}`}
-                  stroke="#8b8fa3"
-                  fontSize={11}
-                  tickLine={false}
-                  axisLine={false}
+                  {...chartValueAxis}
+                  tickFormatter={(v) => Number(v).toFixed(0)}
                   domain={["auto", "auto"]}
+                  label={axisLabel(consumptionLabel, "y")}
+                  width={64}
                 />
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--iv-border)" opacity={0.5} />
+                <CartesianGrid {...chartGrid} />
                 <Tooltip
+                  {...chartTooltip}
                   labelFormatter={(label) => formatTemp(Number(label))}
-                  contentStyle={{ backgroundColor: "#1C1C2E", borderColor: "#2a2d42", borderRadius: "12px", color: "#fff" }}
                 />
-                <Legend wrapperStyle={{ fontSize: 10, paddingTop: 10 }} />
-                <Line type="monotone" dataKey="HEATING" stroke="#f97316" strokeWidth={2} dot={{ r: 2 }} connectNulls name="Heating" />
-                <Line type="monotone" dataKey="COOLING" stroke="#00D4FF" strokeWidth={2} dot={{ r: 2 }} connectNulls name="Cooling" />
-                <Line type="monotone" dataKey="OFF" stroke="#10b981" strokeWidth={2} strokeDasharray="4 4" dot={{ r: 1 }} connectNulls name="Climate Off" />
+                <Legend {...chartLegend} />
+                <Line {...motion} type="monotone" dataKey="HEATING" stroke={CHART_COLORS.heating} strokeWidth={2} dot={{ r: 2 }} connectNulls name="Heating" />
+                <Line {...motion} type="monotone" dataKey="COOLING" stroke={CHART_COLORS.cooling} strokeWidth={2} dot={{ r: 2 }} connectNulls name="Cooling" />
+                <Line {...motion} type="monotone" dataKey="OFF" stroke={CHART_COLORS.charging} strokeWidth={2} strokeDasharray="4 4" dot={{ r: 1 }} connectNulls name="Climate Off" />
               </LineChart>
             </ResponsiveContainer>
           </div>
         ) : (
-          <div className="text-sm text-iv-muted">No climate penalty data available for this period.</div>
+          <EmptyChart>No climate penalty data available for this period.</EmptyChart>
         )}
-      </div>
+      </Panel>
 
       {/* ── Vampire Drain ── */}
-      <SectionDivider label="Vampire Drain" />
-      <div className="glass rounded-2xl border border-iv-border p-6">
-        <h3 className="text-sm font-medium text-iv-muted flex items-center gap-2 mb-4">
-          <Battery size={14} /> Vampire Drain (Parked Standby)
-        </h3>
+      <SectionHeading icon={BatteryLow}>Vampire Drain</SectionHeading>
+      <Panel title="Vampire Drain (Parked Standby)" icon={Battery}>
         {vampireDrain == null ? (
           <p className="text-sm text-iv-muted">Vampire drain will appear once parked samples are loaded.</p>
         ) : vampireDrain.has_data ? (
           <>
           {/* Summary cards */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+          <StatGrid cols={4} className="mb-6">
+            <StatCard size="sm" label="Drain Rate" icon={BatteryLow} accent="text-iv-yellow" value={`${vampireDrain.avg_drain_pct_per_day.toFixed(2)}%`} context="per 24 h parked" />
+            <StatCard size="sm" label="Daily Loss" icon={Zap} value={`${vampireDrain.drain_kwh_per_day.toFixed(3)} kWh`} context="per 24 h parked" />
+            <StatCard size="sm" label="Weekly Cost" icon={Wallet} value={formatMoneyFromEur(vampireDrain.cost_per_week_eur)} context={`${vampireDrain.drain_kwh_per_week.toFixed(2)} kWh lost`} />
+            <StatCard size="sm" label="Monthly Cost" icon={Wallet} accent="text-iv-red" value={formatMoneyFromEur(vampireDrain.cost_per_month_eur)} context={`${vampireDrain.drain_kwh_per_month.toFixed(2)} kWh lost`} />
+          </StatGrid>
+
+          {/* Cost breakdown */}
+          <div className="grid grid-cols-3 gap-4 sm:gap-6 text-center">
             {([
-              { label: "Drain Rate", value: `${vampireDrain.avg_drain_pct_per_day.toFixed(2)}%`, sub: "per 24 h parked", color: "text-iv-yellow" },
-              { label: "Daily Loss", value: `${vampireDrain.drain_kwh_per_day.toFixed(3)} kWh`, sub: "per 24 h parked", color: "text-iv-text" },
-              { label: "Weekly Cost", value: formatMoneyFromEur(vampireDrain.cost_per_week_eur), sub: `${vampireDrain.drain_kwh_per_week.toFixed(2)} kWh lost`, color: "text-iv-text" },
-              { label: "Monthly Cost", value: formatMoneyFromEur(vampireDrain.cost_per_month_eur), sub: `${vampireDrain.drain_kwh_per_month.toFixed(2)} kWh lost`, color: "text-iv-red" },
+              { label: "Per 24 h parked", value: formatMoneyFromEur(vampireDrain.cost_per_day_eur), sub: `${vampireDrain.drain_kwh_per_day.toFixed(3)} kWh lost`, color: "text-iv-text" },
+              { label: "Per Week", value: formatMoneyFromEur(vampireDrain.cost_per_week_eur), sub: `${vampireDrain.drain_kwh_per_week.toFixed(2)} kWh lost`, color: "text-iv-cyan" },
+              { label: "Per Month", value: formatMoneyFromEur(vampireDrain.cost_per_month_eur), sub: `${vampireDrain.drain_kwh_per_month.toFixed(2)} kWh lost`, color: "text-iv-red" },
             ] as const).map((item) => (
-              <div key={item.label} className="glass rounded-xl border border-iv-border p-4 text-center">
-                <p className="text-xs text-iv-text-muted uppercase tracking-wider">{item.label}</p>
-                <p className={`text-xl font-bold mt-1 ${item.color}`}>{item.value}</p>
-                <p className="text-xs text-iv-muted">{item.sub}</p>
+              <div key={item.label}>
+                <p className="iv-stat-label text-iv-muted mb-1.5">{item.label}</p>
+                <p className={cn("iv-stat-value text-2xl font-semibold", item.color)}>{item.value}</p>
+                <p className="text-xs text-iv-muted mt-1 tabular-nums">{item.sub}</p>
               </div>
             ))}
           </div>
-
-          {/* Cost breakdown */}
-          <div className="grid grid-cols-3 gap-6 text-center">
-            <div>
-              <p className="text-xs text-iv-text-muted uppercase tracking-wider mb-1">Per 24 h parked</p>
-              <p className="text-2xl font-bold text-iv-text">{formatMoneyFromEur(vampireDrain.cost_per_day_eur)}</p>
-              <p className="text-xs text-iv-muted mt-1">{vampireDrain.drain_kwh_per_day.toFixed(3)} kWh lost</p>
-            </div>
-            <div>
-              <p className="text-xs text-iv-text-muted uppercase tracking-wider mb-1">Per Week</p>
-              <p className="text-2xl font-bold text-iv-cyan">{formatMoneyFromEur(vampireDrain.cost_per_week_eur)}</p>
-              <p className="text-xs text-iv-muted mt-1">{vampireDrain.drain_kwh_per_week.toFixed(2)} kWh lost</p>
-            </div>
-            <div>
-              <p className="text-xs text-iv-text-muted uppercase tracking-wider mb-1">Per Month</p>
-              <p className="text-2xl font-bold text-iv-red">{formatMoneyFromEur(vampireDrain.cost_per_month_eur)}</p>
-              <p className="text-xs text-iv-muted mt-1">{vampireDrain.drain_kwh_per_month.toFixed(2)} kWh lost</p>
-            </div>
-          </div>
-          <div className="mt-6 pt-4 border-t border-iv-border">
-            <p className="text-sm text-iv-text-muted">
-              While parked, <span className="font-bold text-iv-text">{vampireDrain.avg_drain_pct_per_day.toFixed(2)}% of your {vampireDrain.battery_capacity_kwh} kWh battery</span> is lost
+          <div className="mt-6 pt-4 border-t border-iv-border/60">
+            <p className="text-sm text-iv-muted leading-relaxed">
+              While parked, <span className="font-semibold text-iv-text">{vampireDrain.avg_drain_pct_per_day.toFixed(2)}% of your {vampireDrain.battery_capacity_kwh} kWh battery</span> is lost
               per 24 hours to standby systems.
               Based on {vampireDrain.sample_count} parked interval{vampireDrain.sample_count === 1 ? "" : "s"}
               {vampireDrain.zero_drop_count > 0 ? ` (${vampireDrain.zero_drop_count} with no displayed SoC drop)` : ""}
@@ -1348,43 +1343,38 @@ export function CarOverviewDashboard({
             that stay still, with SoC at both ends and no charging in between.
           </p>
         )}
-      </div>
+      </Panel>
 
       {/* ── Period Summary ── */}
       {stats.length > 0 && (
-        <div className="space-y-4">
-          <h3 className="text-sm font-medium text-iv-muted flex items-center gap-2">
-            <BarChart3 size={14} /> Period summary
-          </h3>
-          <div className="glass rounded-xl overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-iv-border text-left text-xs text-iv-muted uppercase tracking-wider">
-                    <th className="px-4 py-3">Period</th>
-                    <th className="px-4 py-3">Drives</th>
-                    <th className="px-4 py-3">Distance</th>
-                    <th className="px-4 py-3">Charges</th>
-                    <th className="px-4 py-3">Energy</th>
-                    <th className="px-4 py-3">Avg/Session</th>
+        <Panel title="Period summary" icon={BarChart3}>
+          <div className="overflow-x-auto -mx-5 sm:-mx-6">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-iv-border/60 text-left text-iv-muted">
+                  <th scope="col" className="iv-stat-label px-5 sm:px-6 py-2.5">Period</th>
+                  <th scope="col" className="iv-stat-label px-4 py-2.5 text-right">Drives</th>
+                  <th scope="col" className="iv-stat-label px-4 py-2.5 text-right">Distance</th>
+                  <th scope="col" className="iv-stat-label px-4 py-2.5 text-right">Charges</th>
+                  <th scope="col" className="iv-stat-label px-4 py-2.5 text-right">Energy</th>
+                  <th scope="col" className="iv-stat-label px-5 sm:px-6 py-2.5 text-right">Avg/Session</th>
+                </tr>
+              </thead>
+              <tbody className="tabular-nums">
+                {stats.map((s, i) => (
+                  <tr key={i} className="border-b border-iv-border/40 last:border-0 hover:bg-iv-surface/50">
+                    <td className="px-5 sm:px-6 py-2.5 text-iv-text">{new Date(s.period).toLocaleDateString()}</td>
+                    <td className="px-4 py-2.5 text-right text-iv-green font-medium">{s.drives_count}</td>
+                    <td className="px-4 py-2.5 text-right text-iv-text">{formatDistance(s.total_distance_km)}</td>
+                    <td className="px-4 py-2.5 text-right text-iv-cyan font-medium">{s.charging_sessions_count}</td>
+                    <td className="px-4 py-2.5 text-right text-iv-text">{s.total_energy_kwh.toFixed(1)} kWh</td>
+                    <td className="px-5 sm:px-6 py-2.5 text-right text-iv-muted">{s.avg_energy_per_session_kwh.toFixed(1)} kWh</td>
                   </tr>
-                </thead>
-                <tbody>
-                  {stats.map((s, i) => (
-                    <tr key={i} className="border-b border-iv-border/50 hover:bg-iv-surface/50">
-                      <td className="px-4 py-3 text-iv-text">{new Date(s.period).toLocaleDateString()}</td>
-                      <td className="px-4 py-3 text-iv-green font-medium">{s.drives_count}</td>
-                      <td className="px-4 py-3 text-iv-text">{formatDistance(s.total_distance_km)}</td>
-                      <td className="px-4 py-3 text-iv-cyan font-medium">{s.charging_sessions_count}</td>
-                      <td className="px-4 py-3 text-iv-text">{s.total_energy_kwh.toFixed(1)} kWh</td>
-                      <td className="px-4 py-3 text-iv-muted">{s.avg_energy_per_session_kwh.toFixed(1)} kWh</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                ))}
+              </tbody>
+            </table>
           </div>
-        </div>
+        </Panel>
       )}
     </div>
   );
