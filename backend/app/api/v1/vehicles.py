@@ -38,6 +38,7 @@ from app.schemas.telemetry import (
     AirConditioningItem,
     BatteryHistoryItem,
     ChargingSessionItem,
+    ChargingSessionPlaceSet,
     ChargingStateItem,
     ConnectionStateItem,
     MaintenanceItem,
@@ -62,6 +63,7 @@ from app.schemas.vehicle import (
     TopPlaceItem,
 )
 from app.services.cache import invalidate_vehicle_cache
+from app.services.charging_places import assign_place, load_charging_places, load_user_geofences_by_id, place_fields
 from app.services.crypto import decrypt_field, encrypt_field, hash_field
 from app.services.events import publish_vehicle_deleted, publish_vehicle_linked, publish_vehicle_refresh, publish_vehicle_updated
 from app.services.external_apis import reverse_geocode_address
@@ -975,7 +977,67 @@ async def get_charging_sessions(
         stmt, ChargingSession.session_start, from_date, to_date, limit
     )
     result = await db.execute(stmt)
-    return result.scalars().all()
+    rows = result.scalars().all()
+    places = await load_user_geofences_by_id(db, user.id)
+    return [
+        ChargingSessionItem.model_validate(s).model_copy(update=place_fields(s, places))
+        for s in rows
+    ]
+
+
+async def _get_charging_session(vehicle_id: uuid.UUID, session_id: int, user: User, db: AsyncSession) -> ChargingSession:
+    vehicle = await _get_user_vehicle(vehicle_id, user, db)
+    row = (await db.execute(
+        select(ChargingSession).where(ChargingSession.id == session_id, ChargingSession.user_vehicle_id == vehicle.id)
+    )).scalar_one_or_none()
+    if not row:
+        raise HTTPException(status_code=404, detail="Charging session not found")
+    return row
+
+
+@router.put("/{vehicle_id}/charging/sessions/{session_id}/place", response_model=ChargingSessionItem)
+async def set_charging_session_place(
+    vehicle_id: uuid.UUID,
+    session_id: int,
+    body: ChargingSessionPlaceSet,
+    user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Set the charging place of a session by hand (geofence_id null = Unknown). Automatic matching
+    never overwrites a manual choice; DELETE the place to hand it back to matching (#188)."""
+    row = await _get_charging_session(vehicle_id, session_id, user, db)
+    places = await load_user_geofences_by_id(db, user.id)
+    if body.geofence_id is not None and body.geofence_id not in places:
+        raise HTTPException(status_code=404, detail="Geofence not found")
+    if body.geofence_id is not None and not places[body.geofence_id].is_charging_place:
+        raise HTTPException(status_code=400, detail="This geofence is not marked as a charging place")
+    row.geofence_id = body.geofence_id
+    row.place_manual = True
+    await db.commit()
+    await db.refresh(row)
+    await invalidate_vehicle_cache(str(row.user_vehicle_id))
+    return ChargingSessionItem.model_validate(row).model_copy(update=place_fields(row, places))
+
+
+@router.delete("/{vehicle_id}/charging/sessions/{session_id}/place", response_model=ChargingSessionItem)
+async def reset_charging_session_place(
+    vehicle_id: uuid.UUID,
+    session_id: int,
+    user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Drop the manual place choice and match the session against the charging places again."""
+    row = await _get_charging_session(vehicle_id, session_id, user, db)
+    row.place_manual = False
+    outcome = await assign_place(db, row, await load_charging_places(db, user.id))
+    if outcome.no_position:
+        # Nothing to match against: the old manual pick must not survive as if it were automatic.
+        row.geofence_id = None
+    await db.commit()
+    await db.refresh(row)
+    await invalidate_vehicle_cache(str(row.user_vehicle_id))
+    places = await load_user_geofences_by_id(db, user.id)
+    return ChargingSessionItem.model_validate(row).model_copy(update=place_fields(row, places))
 
 
 @router.get("/{vehicle_id}/trips", response_model=list[TripItem])

@@ -143,6 +143,9 @@ async def create_geofence(
         longitude=body.longitude,
         radius_meters=body.radius_meters,
         address=body.address,
+        is_charging_place=body.is_charging_place,
+        tariff_eur_per_kwh=body.tariff_eur_per_kwh,
+        charging_loss_pct=body.charging_loss_pct,
     )
     db.add(geofence)
     await db.flush()

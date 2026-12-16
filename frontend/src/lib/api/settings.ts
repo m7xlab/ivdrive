@@ -12,9 +12,32 @@ export const settingsApi = {
     longitude: number;
     radius_meters: number;
     address?: string;
+    is_charging_place?: boolean;
+    tariff_eur_per_kwh?: number | null;
+    charging_loss_pct?: number | null;
   }) {
     const res = await apiFetch("/api/v1/settings/geofences", {
       method: "POST",
+      body: JSON.stringify(data),
+    });
+    return res.json();
+  },
+
+  async updateGeofence(
+    id: string,
+    data: {
+      name?: string;
+      latitude?: number;
+      longitude?: number;
+      radius_meters?: number;
+      address?: string | null;
+      is_charging_place?: boolean;
+      tariff_eur_per_kwh?: number | null;
+      charging_loss_pct?: number | null;
+    }
+  ) {
+    const res = await apiFetch(`/api/v1/settings/geofences/${id}`, {
+      method: "PUT",
       body: JSON.stringify(data),
     });
     return res.json();

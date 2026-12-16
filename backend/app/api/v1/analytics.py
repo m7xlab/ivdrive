@@ -26,6 +26,15 @@ from pydantic import BaseModel, Field
 
 from app.models.charging_plan import UserChargingPlan
 from app.schemas.charging_plan import SuggestCostResponse
+from app.services.charging_places import (
+    COST_BASIS_NONE,
+    COST_BASIS_PLACE,
+    COST_BASIS_RECEIPT,
+    load_user_geofences_by_id,
+    place_fields,
+    session_cost,
+    assign_place_on_close,
+)
 from app.services.charging_plans import (
     count_overlapping_periods,
     current_subscription_usage,
@@ -120,9 +129,11 @@ async def get_charging_sessions(
     result = await db.execute(stmt)
     sessions = result.scalars().all()
     plan_costs = await plan_costs_for_sessions(db, user.id, list(sessions))
+    places = await load_user_geofences_by_id(db, user.id)
 
     return [
         {
+            **place_fields(s, places),      # geofence_id, place_name, place_manual, cost_basis, estimated_cost_eur
             "id": s.id,
             "session_start": s.session_start.isoformat() if s.session_start else None,
             "session_end": s.session_end.isoformat() if s.session_end else None,
@@ -175,6 +186,8 @@ async def create_charging_session(
     )
     db.add(row)
     try:
+        await db.flush()
+        await assign_place_on_close(db, row, user.id)   # a hand-entered charge is matched like a collected one
         await db.commit()
     except IntegrityError:
         await db.rollback()
@@ -2040,6 +2053,26 @@ class ChargingEconomicsSession(BaseModel):
     plan_type: str | None = None
     plan_name: str | None = None
     plan_cost_eur: float | None = None
+    geofence_id: str | None = None
+    place_name: str | None = None
+    cost_basis: str = "none"     # receipt | place_tariff | plan | none (how paid_eur was obtained)
+
+
+class ChargingEconomicsPlaceTotals(BaseModel):
+    """Totals per charging place (#188); geofence_id None = Unknown."""
+    geofence_id: str | None = None
+    place_name: str
+    sessions_count: int
+    total_kwh: float
+    billing_kwh: float
+    total_cost: float
+    priced_sessions: int           # sessions with a receipt or a place tariff
+
+
+class ChargingEconomicsKwhSplit(BaseModel):
+    priced_kwh: float              # receipt or plan allocation
+    estimated_kwh: float           # place tariff
+    unpriced_kwh: float            # nothing better than the grid-average fallback
 
 
 class ChargingEconomicsTypeTotals(BaseModel):
@@ -2067,6 +2100,8 @@ class ChargingEconomicsResponse(BaseModel):
     country_code: str
     by_type: dict[str, ChargingEconomicsTypeTotals]
     by_plan: list[ChargingEconomicsPlanTotals] = []
+    by_place: list[ChargingEconomicsPlaceTotals] = []
+    kwh_split: ChargingEconomicsKwhSplit = ChargingEconomicsKwhSplit(priced_kwh=0.0, estimated_kwh=0.0, unpriced_kwh=0.0)
     subscription_usage: list[SubscriptionUsage] = []
     subscription_fees_eur: float
     subscription_savings_eur: float
@@ -2129,6 +2164,7 @@ async def get_charging_economics(
     plans = await load_user_plans(db, user.id)
     plans_by_id = {p.id: p for p in plans}
     plan_costs = await plan_costs_for_sessions(db, user.id, list(sessions), plans=plans)
+    places = await load_user_geofences_by_id(db, user.id)
 
     rows: list[ChargingEconomicsSession] = []
     total_energy = 0.0
@@ -2139,6 +2175,8 @@ async def get_charging_economics(
         for key in ("subscription", "home", "public", "unknown")
     }
     plan_buckets: dict[str, dict[str, Any]] = {}
+    place_buckets: dict[str, dict[str, Any]] = {}
+    kwh_split = {"priced_kwh": 0.0, "estimated_kwh": 0.0, "unpriced_kwh": 0.0}
     sub_allocated = 0.0
     sub_counterfactual = 0.0
 
@@ -2146,12 +2184,37 @@ async def get_charging_economics(
         energy = s.energy_kwh or 0.0
         alloc = plan_costs.get(s.id) or {}
         plan = plans_by_id.get(s.charging_plan_id) if s.charging_plan_id else None
+        place = places.get(s.geofence_id) if s.geofence_id else None
+        place_basis, place_cost = session_cost(s, place)
+        # Precedence: plan allocation > receipt > place tariff (#188) > grid-average fallback.
         if alloc.get("plan_cost_eur") is not None:
-            paid = float(alloc["plan_cost_eur"])
-        elif s.actual_cost_eur is not None:
-            paid = float(s.actual_cost_eur)
+            paid, cost_basis = float(alloc["plan_cost_eur"]), "plan"
+        elif place_basis == COST_BASIS_RECEIPT:
+            paid, cost_basis = float(place_cost), COST_BASIS_RECEIPT
+        elif place_basis == COST_BASIS_PLACE:
+            paid, cost_basis = float(place_cost), COST_BASIS_PLACE
         else:
-            paid = float(s.base_cost_eur or 0.0)
+            paid, cost_basis = float(s.base_cost_eur or 0.0), COST_BASIS_NONE
+        if cost_basis in ("plan", COST_BASIS_RECEIPT):
+            kwh_split["priced_kwh"] += energy
+        elif cost_basis == COST_BASIS_PLACE:
+            kwh_split["estimated_kwh"] += energy
+        else:
+            kwh_split["unpriced_kwh"] += energy
+        place_key = str(s.geofence_id) if place else "unknown"
+        pbucket = place_buckets.setdefault(place_key, {
+            "geofence_id": str(place.id) if place else None,
+            "place_name": place.name if place else "Unknown",
+            "sessions_count": 0, "total_kwh": 0.0, "billing_kwh": 0.0, "total_cost": 0.0, "priced_sessions": 0,
+        })
+        pbucket["sessions_count"] += 1
+        pbucket["total_kwh"] += energy
+        # The loss applies only while the geofence is a charging place, like the tariff (review of #257).
+        pbucket["billing_kwh"] += (energy * (1.0 + float(place.charging_loss_pct or 0) / 100.0)
+                                   if place is not None and place.is_charging_place else energy)
+        pbucket["total_cost"] += paid
+        if cost_basis != COST_BASIS_NONE:
+            pbucket["priced_sessions"] += 1
         base_cost = energy * elec_price
         markup = paid - base_cost
         plan_type = plan.plan_type if plan else "unknown"
@@ -2173,6 +2236,9 @@ async def get_charging_economics(
             plan_type=plan_type if plan else None,
             plan_name=plan_name if plan else None,
             plan_cost_eur=alloc.get("plan_cost_eur"),
+            geofence_id=str(place.id) if place else None,
+            place_name=place.name if place else None,
+            cost_basis=cost_basis,
         ))
         total_energy += energy
         total_base += base_cost
@@ -2239,6 +2305,18 @@ async def get_charging_economics(
         )
         for vals in plan_buckets.values()
     ]
+    by_place = [
+        ChargingEconomicsPlaceTotals(
+            geofence_id=vals["geofence_id"],
+            place_name=vals["place_name"],
+            sessions_count=int(vals["sessions_count"]),
+            total_kwh=round(vals["total_kwh"], 2),
+            billing_kwh=round(vals["billing_kwh"], 2),
+            total_cost=round(vals["total_cost"], 2),
+            priced_sessions=int(vals["priced_sessions"]),
+        )
+        for vals in sorted(place_buckets.values(), key=lambda v: (v["geofence_id"] is None, -v["total_kwh"]))
+    ]
     usage_rows = await current_subscription_usage(db, user.id)
 
     return ChargingEconomicsResponse(
@@ -2251,6 +2329,8 @@ async def get_charging_economics(
         country_code=country_code,
         by_type=by_type,
         by_plan=by_plan,
+        by_place=by_place,
+        kwh_split=ChargingEconomicsKwhSplit(**{k: round(v, 2) for k, v in kwh_split.items()}),
         subscription_usage=[SubscriptionUsage(**row) for row in usage_rows],
         subscription_fees_eur=round(subscription_fees, 2),
         subscription_savings_eur=round(savings, 2),

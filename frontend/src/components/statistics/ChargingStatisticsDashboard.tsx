@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useCallback } from "react";
 import { format, parseISO } from "date-fns";
-import { BarChart3, Loader2, Zap, Battery, Banknote, PieChart, CreditCard } from "lucide-react";
+import { BarChart3, Loader2, Zap, Battery, Banknote, PieChart, CreditCard, MapPin } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, PieChart as RePieChart, Pie, Cell } from "recharts";
 import { api } from "@/lib/api";
 import { useLocale } from "@/lib/locale";
@@ -44,6 +44,18 @@ interface Economics {
     total_kwh: number;
     total_paid: number;
   }>;
+  // Charging places (#188): totals per matched geofence, geofence_id null = Unknown.
+  by_place?: Array<{
+    geofence_id: string | null;
+    place_name: string;
+    sessions_count: number;
+    total_kwh: number;
+    billing_kwh: number;
+    total_cost: number;
+    priced_sessions: number;
+  }>;
+  // priced = receipt or plan; estimated = place tariff; unpriced = grid-average fallback only
+  kwh_split?: { priced_kwh: number; estimated_kwh: number; unpriced_kwh: number };
   subscription_usage?: Array<{
     plan_id: string;
     plan_name: string;
@@ -148,6 +160,16 @@ export function ChargingStatisticsDashboard({
       : [];
   const pieTotal = pieData.reduce((sum, row) => sum + row.value, 0);
   const usage = economics?.subscription_usage ?? [];
+  const byPlace = economics?.by_place ?? [];
+  const split = economics?.kwh_split;
+  const splitTotal = split ? split.priced_kwh + split.estimated_kwh + split.unpriced_kwh : 0;
+  const splitRows = split
+    ? [
+        { key: "priced", label: "Priced", hint: "receipt or plan", kwh: split.priced_kwh, color: "var(--iv-green)" },
+        { key: "estimated", label: "Estimated", hint: "place tariff", kwh: split.estimated_kwh, color: "var(--iv-cyan)" },
+        { key: "unpriced", label: "Unpriced", hint: "unknown place, no receipt", kwh: split.unpriced_kwh, color: "var(--iv-muted)" },
+      ]
+    : [];
 
   if (loading) {
     return (
@@ -273,6 +295,80 @@ export function ChargingStatisticsDashboard({
               })}
             </ul>
           </div>
+        </div>
+      )}
+
+      {split && splitTotal > 0 && (
+        <div className="overflow-hidden rounded-lg border border-iv-border bg-iv-surface">
+          <div className="flex items-center gap-2 border-b border-iv-border px-4 py-3">
+            <Banknote className="h-5 w-5 text-iv-muted" />
+            <h3 className="font-medium">How the energy is priced</h3>
+          </div>
+          <div className="p-4">
+            <div className="flex h-2 overflow-hidden rounded-full bg-iv-border" aria-hidden>
+              {splitRows.map((row) => (
+                <div
+                  key={row.key}
+                  className="h-full"
+                  style={{ width: `${(row.kwh / splitTotal) * 100}%`, backgroundColor: row.color }}
+                />
+              ))}
+            </div>
+            <div className="mt-3 grid grid-cols-1 gap-2 text-xs sm:grid-cols-3">
+              {splitRows.map((row) => (
+                <p key={row.key} className="flex items-center gap-2 text-iv-muted">
+                  <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: row.color }} aria-hidden />
+                  <span>
+                    {row.label} <span className="font-medium text-iv-text">{row.kwh.toFixed(1)} kWh</span>
+                    <span className="tabular-nums"> ({splitTotal > 0 ? ((row.kwh / splitTotal) * 100).toFixed(0) : 0}%)</span>
+                    <span className="block text-[11px]">{row.hint}</span>
+                  </span>
+                </p>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {byPlace.length > 0 && (
+        <div className="overflow-hidden rounded-lg border border-iv-border bg-iv-surface">
+          <div className="flex items-center gap-2 border-b border-iv-border px-4 py-3">
+            <MapPin className="h-5 w-5 text-iv-muted" />
+            <h3 className="font-medium">Cost by charging place</h3>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-iv-border text-left text-xs text-iv-muted">
+                  <th className="px-4 py-2 font-medium">Place</th>
+                  <th className="px-4 py-2 text-right font-medium">Sessions</th>
+                  <th className="px-4 py-2 text-right font-medium">Energy</th>
+                  <th className="px-4 py-2 text-right font-medium">Billed kWh</th>
+                  <th className="px-4 py-2 text-right font-medium">Cost</th>
+                  <th className="px-4 py-2 text-right font-medium">Priced</th>
+                </tr>
+              </thead>
+              <tbody>
+                {byPlace.map((row) => (
+                  <tr key={row.geofence_id ?? "unknown"} className="border-b border-iv-border/60 last:border-0">
+                    <td className="px-4 py-2 text-iv-text">
+                      {row.geofence_id ? row.place_name : <span className="text-iv-muted">Unknown</span>}
+                    </td>
+                    <td className="px-4 py-2 text-right tabular-nums text-iv-text">{row.sessions_count}</td>
+                    <td className="px-4 py-2 text-right tabular-nums text-iv-text">{row.total_kwh.toFixed(1)} kWh</td>
+                    <td className="px-4 py-2 text-right tabular-nums text-iv-muted">{row.billing_kwh.toFixed(1)} kWh</td>
+                    <td className="px-4 py-2 text-right tabular-nums text-iv-text">{formatMoneyFromEur(row.total_cost)}</td>
+                    <td className="px-4 py-2 text-right tabular-nums text-iv-muted">
+                      {row.priced_sessions}/{row.sessions_count}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="border-t border-iv-border px-4 py-2 text-xs text-iv-muted">
+            Billed kWh adds each place&apos;s charging loss. Unknown places are never priced by a tariff; add a receipt or pick the place on the session.
+          </p>
         </div>
       )}
 
