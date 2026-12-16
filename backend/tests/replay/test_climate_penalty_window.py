@@ -122,6 +122,13 @@ async def test_without_a_window_the_endpoint_matches_v_climate_penalty_breakdown
         await _trip_with_hvac(s, vid, TO - timedelta(days=2), "HEATING", -3.0, 20.0, 6.0)
         await _trip_with_hvac(s, vid, TO - timedelta(days=3), "OFF", -2.6, 30.0, 7.5)
         await _trip_with_hvac(s, vid, TO - timedelta(days=40), "COOLING", 27.7, 15.0, 4.2)
+        # Below the WHERE thresholds (review of #272): too short, zero energy, unknown temperature.
+        # Both sides must drop them; a divergence shows up as a row on one side only.
+        await _trip_with_hvac(s, vid, TO - timedelta(days=7), "HEATING", -1.0, 1.0, 0.4)
+        await _trip_with_hvac(s, vid, TO - timedelta(days=8), "OFF", -1.0, 12.0, 0.0)
+        s.add(Trip(user_vehicle_id=vid, start_date=TO - timedelta(days=9), end_date=TO - timedelta(days=9) + timedelta(minutes=30),
+                   start_odometer=1.0, end_odometer=11.0, distance_km=10.0, kwh_consumed=2.0, avg_temp_celsius=None))
+        s.add(AirConditioningState(user_vehicle_id=vid, captured_at=TO - timedelta(days=9) + timedelta(minutes=5), state="HEATING"))
         # open trip: no end_date, states inside the 4-hour fallback window
         open_start = TO - timedelta(days=5)
         s.add(Trip(user_vehicle_id=vid, start_date=open_start, end_date=None, start_odometer=1.0, end_odometer=26.0,
@@ -149,7 +156,7 @@ async def test_without_a_window_the_endpoint_matches_v_climate_penalty_breakdown
         for row in r.json()["by_temperature"] for st, v in row["states"].items()
     }
     assert from_api == from_view
-    assert len(from_view) == 5   # all five trips counted, the open one and the tied one included
+    assert len(from_view) == 5   # the five qualifying trips, open and tied included; the three below the thresholds are not
 
 
 async def test_the_last_day_of_the_period_is_included(api):
