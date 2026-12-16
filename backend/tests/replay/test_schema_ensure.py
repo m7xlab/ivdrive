@@ -116,3 +116,60 @@ def test_every_column_the_repair_adds_is_also_in_the_presence_check():
     added = re.findall(r"ALTER TABLE (\w+) ADD COLUMN IF NOT EXISTS (\w+)", "\n".join(se._STATEMENTS))
     missing = [f"{table}.{col}" for table, col in added if col not in present]
     assert not missing, f"added by the repair but not checked by _PRESENT: {missing}"
+
+
+@pytest.mark.asyncio
+async def test_a_fresh_install_gets_the_migration_only_tables(replay_sessionmaker):
+    """The documented fresh install (ORM create_all, then `alembic stamp head`) never ran the
+    migrations that create the AI, Battery Passport and geocoding tables, so nine tables were
+    missing on every fresh installation (2026-12-15). The startup repair creates them."""
+    from sqlalchemy import text
+    from app.services.schema_ensure import MIGRATION_ONLY_TABLE_NAMES, ensure_trip_edit_schema
+    engine = replay_sessionmaker.kw["bind"]
+    async with engine.connect() as conn:
+        before = (await conn.execute(text(
+            "SELECT count(*) FROM information_schema.tables WHERE table_schema = current_schema() "
+            "AND table_name = ANY(:names)"), {"names": list(MIGRATION_ONLY_TABLE_NAMES)})).scalar_one()
+    assert before == 0                                       # create_all alone does not make them
+    assert await ensure_trip_edit_schema(engine) is True
+    async with engine.connect() as conn:
+        after = (await conn.execute(text(
+            "SELECT count(*) FROM information_schema.tables WHERE table_schema = current_schema() "
+            "AND table_name = ANY(:names)"), {"names": list(MIGRATION_ONLY_TABLE_NAMES)})).scalar_one()
+        dedup = (await conn.execute(text(
+            "SELECT count(*) FROM pg_indexes WHERE indexname = 'idx_queue_pending_dedup'"))).scalar_one()
+        tiers = (await conn.execute(text("SELECT count(*) FROM battery_tier_configs"))).scalar_one()
+        dims = (await conn.execute(text(
+            "SELECT atttypmod FROM pg_attribute WHERE attrelid = 'ai_embeddings'::regclass AND attname = 'embedding'"))).scalar_one()
+    assert after == len(MIGRATION_ONLY_TABLE_NAMES) and dedup == 1 and tiers == 3 and dims == 768
+    assert await ensure_trip_edit_schema(engine) is True   # second run: nothing to do, no error
+
+
+def test_every_migration_only_table_is_in_the_presence_check():
+    from app.services import schema_ensure as se
+    present = str(se._PRESENT)
+    for name in se.MIGRATION_ONLY_TABLE_NAMES:
+        assert f"'{name}'" in present, f"{name} is created by the repair but not checked for"
+        assert f"CREATE TABLE IF NOT EXISTS {name} " in "\n".join(se._MIGRATION_ONLY_TABLES)
+
+
+@pytest.mark.asyncio
+async def test_a_postgres_without_pgvector_still_gets_every_other_repair(replay_sessionmaker, monkeypatch):
+    """PR #253 review: one transaction for everything would roll back the sign-in repairs when the
+    pgvector statements fail (no superuser, extension not installed)."""
+    from sqlalchemy import text
+    from app.services import schema_ensure as se
+    monkeypatch.setattr(se, "_VECTOR_STATEMENTS", ("CREATE EXTENSION IF NOT EXISTS this_extension_does_not_exist",))
+    engine = replay_sessionmaker.kw["bind"]
+    async with engine.begin() as conn:                       # take the core repairs away first
+        await conn.execute(text("ALTER TABLE users DROP COLUMN token_version"))
+    assert await se.ensure_trip_edit_schema(engine) is True
+    async with engine.connect() as conn:
+        core = (await conn.execute(text(
+            "SELECT count(*) FROM information_schema.columns WHERE table_name='users' AND column_name='token_version'"))).scalar_one()
+        plain = (await conn.execute(text(
+            "SELECT count(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_name = ANY(:n)"),
+            {"n": [t for t in se.MIGRATION_ONLY_TABLE_NAMES if t != "ai_embeddings"]})).scalar_one()
+        ai = (await conn.execute(text(
+            "SELECT count(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='ai_embeddings'"))).scalar_one()
+    assert core == 1 and plain == len(se.MIGRATION_ONLY_TABLE_NAMES) - 1 and ai == 0
