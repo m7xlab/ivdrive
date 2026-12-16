@@ -202,6 +202,12 @@ function getPolylinePositions(trip: TripAnalyticsItem): [[number, number], [numb
 
 // --- Main Component ---
 
+
+/** Energy taken from an estimated boundary (anchored start or a rebuilt row) is shown as "~" (#247). */
+function isEstimatedEnergy(t: { data_quality?: string | null }): boolean {
+  return t.data_quality === "estimated_start" || t.data_quality === "reconstructed";
+}
+
 export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsDashboardProps) {
 
   const [allTrips, setAllTrips] = useState<TripAnalyticsItem[]>([]);
@@ -250,11 +256,6 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
     } catch {
 
       return { display_name: "Location", retry_after_seconds: 8 };
-
-/** Energy taken from an estimated boundary (anchored start or a rebuilt row) is shown as "~" (#247). */
-function isEstimatedEnergy(t: { data_quality?: string | null }): boolean {
-  return t.data_quality === "estimated_start" || t.data_quality === "reconstructed";
-}
 
     }
 
