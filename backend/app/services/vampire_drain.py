@@ -131,11 +131,19 @@ def compute_vampire_drain(
     )
 
 
-async def vampire_drain_for_vehicle(db: AsyncSession, vehicle_id: UUID) -> VampireDrainStats:
-    """Load trips + charging sessions and compute parked drain for one vehicle."""
+async def vampire_drain_for_vehicle(
+    db: AsyncSession,
+    vehicle_id: UUID,
+    from_date: datetime | None = None,
+    to_date: datetime | None = None,
+) -> VampireDrainStats:
+    """Load trips + charging sessions and compute parked drain for one vehicle.
+
+    With ``from_date``/``to_date`` only trips starting inside the window take part, so the parked
+    gaps are the window's own; without them the figure is all-time."""
     from app.models.telemetry import ChargingSession, Trip
 
-    trip_res = await db.execute(
+    trip_stmt = (
         select(Trip)
         .where(Trip.user_vehicle_id == vehicle_id)
         .where(Trip.start_soc.is_not(None))
@@ -143,6 +151,11 @@ async def vampire_drain_for_vehicle(db: AsyncSession, vehicle_id: UUID) -> Vampi
         .where(Trip.end_date.is_not(None))
         .order_by(Trip.start_date)
     )
+    if from_date is not None:
+        trip_stmt = trip_stmt.where(Trip.start_date >= from_date)
+    if to_date is not None:
+        trip_stmt = trip_stmt.where(Trip.start_date < to_date)
+    trip_res = await db.execute(trip_stmt)
     trips: list[TripEndpoint] = []
     for t in trip_res.scalars().all():
         if t.start_date is None or t.end_date is None or t.start_soc is None or t.end_soc is None:
