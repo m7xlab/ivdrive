@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import { MapPin, Loader2, Zap, Car, Clock, Home, Briefcase, WifiOff, KeyRound, CircleDashed } from "lucide-react";
+import { MapPin, Loader2, Zap, Car, Clock, Home, Briefcase, WifiOff, KeyRound } from "lucide-react";
 import "leaflet/dist/leaflet.css";
 import { api } from "@/lib/api";
 import { useTheme } from "next-themes";
@@ -163,13 +163,12 @@ function StayIcon({ label, isCharging }: { label: string; isCharging: boolean })
   return <MapPin size={15} className="text-iv-muted" />;
 }
 
-/** Card styling per time-budget bucket. No "Parked" card: it is the remainder of the window. */
+/** Card styling per time-budget bucket. No "Parked" and no "No data" card: only observed activity. */
 const BUDGET_STYLES: Record<BudgetCardKey, { barColor: string; textColor: string; accent: string; icon: React.ReactNode }> = {
   driving:  { barColor: "bg-iv-cyan",          textColor: "text-iv-cyan",    accent: "border-iv-cyan/30",    icon: <Car size={16} className="text-iv-cyan" /> },
   charging: { barColor: "bg-iv-green",         textColor: "text-iv-green",   accent: "border-iv-green/30",   icon: <Zap size={16} className="text-iv-green" /> },
   ignition: { barColor: "bg-yellow-500/70",    textColor: "text-yellow-400", accent: "border-yellow-500/30", icon: <KeyRound size={16} className="text-yellow-400" /> },
   offline:  { barColor: "bg-iv-border",        textColor: "text-iv-muted",   accent: "border-iv-border",     icon: <WifiOff size={16} className="text-iv-muted" /> },
-  unknown:  { barColor: "bg-iv-text-muted/40", textColor: "text-iv-muted",   accent: "border-dashed border-iv-border", icon: <CircleDashed size={16} className="text-iv-muted" /> },
 };
 
 /** Shared fixed height for Top Places + Activity Timeline cards (scroll inside body). */
@@ -229,11 +228,11 @@ export function MovementDashboard({ vehicleId, dateRange }: MovementDashboardPro
     stayCount: p.stay_count,
   }));
 
-  // Shares are over the selected window; the unlabelled remainder of the bar is parked time.
+  // Shares are over the active time (the sum of the buckets); parked time is not budgeted.
   const budget = timeBudget ? buildTimeBudgetCards(timeBudget) : null;
   const allBuckets = budget ? budget.cards.map((c) => ({ ...c, ...BUDGET_STYLES[c.key] })) : [];
   const visibleBuckets = allBuckets.filter((b) => b.seconds > 60);
-  const windowHours = budget ? budget.windowSeconds / 3600 : 0;
+  const activeHours = budget ? budget.totalSeconds / 3600 : 0;
 
   return (
     <div className="space-y-6">
@@ -251,7 +250,7 @@ export function MovementDashboard({ vehicleId, dateRange }: MovementDashboardPro
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
               {allBuckets.map((b) => {
                 const hours = b.seconds / 3600;
                 return (
@@ -261,7 +260,7 @@ export function MovementDashboard({ vehicleId, dateRange }: MovementDashboardPro
                       <span className="text-xs font-semibold text-iv-muted uppercase tracking-wide">{b.label}</span>
                     </div>
                     <p className={`text-2xl font-bold ${b.textColor}`}>{formatSmartDuration(b.seconds / 60)}</p>
-                    <p className="text-xs text-iv-muted">{b.pct.toFixed(1)}% of the period</p>
+                    <p className="text-xs text-iv-muted">{b.pct.toFixed(1)}% of active time</p>
                     <p className="text-xs text-iv-muted/70">{hours.toFixed(1)}h total</p>
                   </div>
                 );
@@ -271,7 +270,7 @@ export function MovementDashboard({ vehicleId, dateRange }: MovementDashboardPro
             {budget && (
               <div className="space-y-2">
                 <div className="flex rounded-full overflow-hidden h-2.5 gap-px bg-iv-border/30"
-                  title={`Period: ${windowHours.toFixed(1)}h; the unmarked rest is parked`}>
+                  title={`Active time: ${activeHours.toFixed(1)}h (driving, charging, ignition, offline)`}>
                   {visibleBuckets.map((b) => (
                     <div key={b.key} className={`${b.barColor} transition-all`}
                       style={{ width: `${b.pct}%` }}
@@ -285,8 +284,8 @@ export function MovementDashboard({ vehicleId, dateRange }: MovementDashboardPro
                       {b.label} · {formatSmartDuration(b.seconds / 60)}
                     </span>
                   ))}
-                  <span className="ml-auto text-xs text-iv-muted" data-testid="coverage-line">
-                    {budget.coveragePct.toFixed(1)} % of the period observed
+                  <span className="ml-auto text-xs text-iv-muted" data-testid="active-time-line">
+                    {activeHours.toFixed(1)} h active in the period
                   </span>
                 </div>
               </div>
