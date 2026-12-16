@@ -9,6 +9,11 @@ export function clampIndex(index: number, count: number): number {
   return count <= 0 ? 0 : Math.min(Math.max(index, 0), count - 1);
 }
 
+/** Thumbnail strip scroll: smooth normally, an instant jump when the user prefers reduced motion. */
+export function thumbScrollBehavior(reducedMotion: boolean): ScrollBehavior {
+  return reducedMotion ? "auto" : "smooth";
+}
+
 /** "UNMODIFIED_EXTERIOR_FRONT" -> "Exterior front". */
 export function viewTypeLabel(viewType: string | null | undefined): string {
   if (!viewType) return "";
