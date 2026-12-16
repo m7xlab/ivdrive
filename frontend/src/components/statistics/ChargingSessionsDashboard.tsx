@@ -7,7 +7,7 @@ import { Plug, Zap, Banknote, Edit, MapPin, Plus, Trash2, X } from "lucide-react
 import { api, ApiError } from "@/lib/api";
 import { useLocale } from "@/lib/locale";
 import { useToast } from "@/components/ui/feedback";
-import { placeLabel, sessionCostDisplay } from "@/lib/chargingCost";
+import { needsAddress, placeLabel, sessionCostDisplay } from "@/lib/chargingCost";
 
 interface ChargingPlan {
   id: string;
@@ -186,8 +186,7 @@ export function ChargingSessionsDashboard({
       let retryMs = 0;
       for (const s of sessions) {
         if (!isMounted) return;
-        // A place, a manual "Unknown (no tariff)", or no position: nothing to resolve.
-        if (s.place_name || s.place_manual || s.latitude == null || s.longitude == null) continue;
+        if (!needsAddress(s) || s.latitude == null || s.longitude == null) continue;   // the second check only narrows the type
         const key = api.coordKey(s.latitude, s.longitude);
         if (resolved.has(key) || failed.has(key)) continue;
         const cached = api.peekReverseGeocode(s.latitude, s.longitude);
