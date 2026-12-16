@@ -16,7 +16,9 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.telemetry import BatteryLevel, ChargingState, ConnectionState, DeletedTrip, OdometerReading, Trip
+from app.models.telemetry import (
+    BatteryLevel, ChargingCurve, ChargingState, ConnectionState, DeletedTrip, OdometerReading, Trip,
+)
 from app.models.vehicle import UserVehicle
 
 # How long after a trip closes a late odometer update may still belong to it.
@@ -226,12 +228,32 @@ async def create_reconstructed_trips(
         kwh = None
         exact_start = await soc_at(session, vehicle_id, g.start, window=SOC_BOUND_TOLERANCE)
         exact_end = await soc_at(session, vehicle_id, g.end, window=SOC_BOUND_TOLERANCE)
+        # Škoda often never reports CHARGING (home AC shows CONNECT_CABLE with power), so a charge
+        # inside the gap is any band touching it that is CHARGING or carries power, or a rise in the
+        # immutable levels observed inside the gap (review of #258).
         charged_inside = (await session.execute(
             select(ChargingState.id).where(
-                ChargingState.user_vehicle_id == vehicle_id, ChargingState.state == "CHARGING",
+                ChargingState.user_vehicle_id == vehicle_id,
                 ChargingState.first_date <= g.end, ChargingState.last_date >= g.start,
+                (ChargingState.state == "CHARGING") | (ChargingState.charge_power_kw > 0),
             ).limit(1)
         )).first() is not None
+        if not charged_inside:
+            # Per-poll charging curve points (Login path) keep the power the compacted band loses.
+            charged_inside = (await session.execute(
+                select(ChargingCurve.id).where(
+                    ChargingCurve.user_vehicle_id == vehicle_id, ChargingCurve.power_kw > 0,
+                    ChargingCurve.captured_at >= g.start, ChargingCurve.captured_at <= g.end,
+                ).limit(1)
+            )).first() is not None
+        if not charged_inside:
+            inside = (await session.execute(
+                select(BatteryLevel.soc_pct).where(
+                    BatteryLevel.user_vehicle_id == vehicle_id,
+                    BatteryLevel.captured_at >= g.start, BatteryLevel.captured_at <= g.end,
+                ).order_by(BatteryLevel.captured_at)
+            )).scalars().all()
+            charged_inside = any(b > a for a, b in zip(inside, inside[1:]))
         if (exact_start is not None and exact_end is not None and exact_start > exact_end and not charged_inside):
             kwh = (exact_start - exact_end) / 100.0 * float(capacity_kwh)
         session.add(Trip(

@@ -349,7 +349,18 @@ async def process_completed_trips_and_charges(
                         taken = (await session.execute(
                             select(Trip.id).where(Trip.user_vehicle_id == user_vehicle_id, Trip.start_date == anchor.captured_at).limit(1)
                         )).first() is not None
-                        if (soc_dropped or moved) and not taken:
+                        # A trip that already covers the time between the anchor and this poll (one closed
+                        # blind at an outage cutoff) must not be overlapped: its kilometres would be
+                        # counted twice (review of #258). With the default intervals the outage gap is
+                        # twice the anchor window, so this only bites with short parked intervals.
+                        prior = (await session.execute(
+                            select(Trip.id).where(
+                                Trip.user_vehicle_id == user_vehicle_id,
+                                Trip.start_date <= latest_conn.captured_at,
+                                Trip.end_date >= anchor.captured_at,
+                            ).limit(1)
+                        )).first() is not None
+                        if (soc_dropped or moved) and not taken and not prior:
                             start_dt = anchor.captured_at
                             start_quality = "estimated_start"
                             if anchor_soc is not None:

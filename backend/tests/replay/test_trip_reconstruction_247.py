@@ -315,3 +315,35 @@ async def test_a_rebuilt_row_has_no_energy_when_the_gap_hides_a_charge_or_the_le
     rows = [x for x in await trips(replay_sessionmaker, vehicle_id) if x.data_quality == "reconstructed"]
     assert len(rows) == 1 and rows[0].distance_km == 20.0 and rows[0].kwh_consumed is None
     assert rows[0].start_soc == 80 and rows[0].end_soc == 75                 # the levels stay, the energy does not
+
+
+@pytest.mark.asyncio
+async def test_the_anchor_never_overlaps_a_trip_closed_blind_at_an_outage(replay_sessionmaker, vehicle_id, monkeypatch):
+    """Review of #258: with a short parked interval the anchor window can reach back past an outage
+    cutoff; the new trip must then start at its own poll, not inside the previous trip."""
+    from app.models.vehicle import UserVehicle
+    async with replay_sessionmaker() as s:
+        v = await s.get(UserVehicle, vehicle_id)
+        v.parked_interval_seconds = 60                   # outage gap 3 min, anchor window still 45 min
+        await s.commit()
+    monkeypatch.setattr(analytics, "TRIP_OUTAGE_MIN", timedelta(minutes=3))
+    polls = [P("08:00", 100, 80), P("08:01", 100, 79, moving=True), P("08:02", 102, 78, moving=True),
+             P("08:12", 110, 74, moving=True), P("08:13", 112, 73, moving=True), P("08:20", 112, 73)]
+    await replay(replay_sessionmaker, vehicle_id, polls)
+    rows = await trips(replay_sessionmaker, vehicle_id)
+    assert len(rows) == 2
+    first, second = rows
+    assert first.end_date == t("08:02", DAY)                                       # closed blind at the cutoff
+    assert second.start_date == t("08:12", DAY) and second.start_odometer >= first.end_odometer
+    assert sum(x.distance_km for x in rows) == 12.0                                 # 100 -> 112 once, not twice
+
+
+@pytest.mark.asyncio
+async def test_a_hidden_home_top_up_without_a_charging_band_still_blocks_rebuilt_energy(replay_sessionmaker, vehicle_id):
+    """Review of #258: home AC shows CONNECT_CABLE with power, never CHARGING."""
+    polls = [P("06:00", 43000, 80), P("06:30", 43000, 80),
+             P("07:00", 43020, 75, state="CONNECT_CABLE", kw=7),              # found plugged in and drawing power
+             P("10:30", 43020, 90, state="READY_FOR_CHARGING", kw=0)]         # charge finished: a new band
+    await replay(replay_sessionmaker, vehicle_id, polls)
+    rows = [x for x in await trips(replay_sessionmaker, vehicle_id) if x.data_quality == "reconstructed"]
+    assert len(rows) == 1 and rows[0].kwh_consumed is None and rows[0].distance_km == 20.0
