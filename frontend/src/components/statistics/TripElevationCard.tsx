@@ -40,7 +40,7 @@ export function TripElevationCard({ vehicleId, tripId }: TripElevationCardProps)
   if (loading) {
     return (
       <div className="flex items-center justify-center py-4">
-        <Loader2 className="h-5 w-5 animate-spin text-iv-muted" />
+        <Loader2 className="h-5 w-5 animate-spin motion-reduce:animate-none text-iv-muted" aria-label="Loading elevation" />
       </div>
     );
   }
@@ -54,32 +54,32 @@ export function TripElevationCard({ vehicleId, tripId }: TripElevationCardProps)
   }
 
   return (
-    <div className="mt-4 bg-iv-surface/40 rounded-xl p-4 border border-iv-border/30 space-y-3">
-      <div className="flex items-center gap-2 mb-2">
-        <Mountain size={14} className="text-iv-cyan" />
-        <h4 className="text-xs font-semibold text-iv-text uppercase tracking-wider">Elevation Stats</h4>
+    <div className="mt-4 bg-iv-surface/40 rounded-xl p-4 border border-iv-border/40 space-y-3">
+      <div className="flex items-center gap-2">
+        <Mountain size={14} className="text-iv-cyan" aria-hidden="true" />
+        <h4 className="iv-stat-label text-iv-muted">Elevation Stats</h4>
       </div>
 
       <div className="grid grid-cols-2 gap-3">
         <div className="flex items-center gap-2">
-          <TrendingUp size={12} className="text-iv-red" />
-          <span className="text-[11px] text-iv-muted">Uphill</span>
-          <span className="text-xs font-bold text-iv-text ml-auto">
+          <TrendingUp size={12} className="text-iv-red" aria-hidden="true" />
+          <span className="text-xs text-iv-muted">Uphill</span>
+          <span className="iv-stat-value text-sm font-semibold text-iv-text ml-auto">
             {stats.elevation_gain_m.toFixed(0)}m
           </span>
         </div>
         <div className="flex items-center gap-2">
-          <TrendingDown size={12} className="text-iv-green" />
-          <span className="text-[11px] text-iv-muted">Downhill</span>
-          <span className="text-xs font-bold text-iv-text ml-auto">
+          <TrendingDown size={12} className="text-iv-green" aria-hidden="true" />
+          <span className="text-xs text-iv-muted">Downhill</span>
+          <span className="iv-stat-value text-sm font-semibold text-iv-text ml-auto">
             {stats.elevation_loss_m.toFixed(0)}m
           </span>
         </div>
       </div>
 
-      <div className="pt-2 border-t border-iv-border/30 flex items-center justify-between">
-        <span className="text-[10px] text-iv-muted">Net elevation change</span>
-        <span className={`text-xs font-bold ${stats.net_elevation_m > 0 ? "text-iv-red" : "text-iv-green"}`}>
+      <div className="pt-2 border-t border-iv-border/40 flex items-center justify-between">
+        <span className="text-xs text-iv-muted">Net elevation change</span>
+        <span className={`iv-stat-value text-sm font-semibold ${stats.net_elevation_m > 0 ? "text-iv-red" : "text-iv-green"}`}>
           {stats.net_elevation_m > 0 ? "+" : ""}{stats.net_elevation_m.toFixed(1)} m
         </span>
       </div>

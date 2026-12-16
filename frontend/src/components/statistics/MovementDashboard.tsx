@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState, useCallback, useRef } from "react";
-import { MapPin, Loader2, Zap, Car, Clock, Home, Briefcase, WifiOff, KeyRound } from "lucide-react";
+import { MapPin, Loader2, Zap, Car, Clock, Home, Briefcase, WifiOff, KeyRound, Hourglass, ListTree, Map as MapIcon } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import "leaflet/dist/leaflet.css";
 import { api } from "@/lib/api";
 import { useTheme } from "next-themes";
@@ -13,6 +14,8 @@ import { useMounted } from "@/lib/hooks/use-mounted";
 import { groupByDayNewestFirst } from "@/lib/timelineDays";
 import { resolveSessionAddresses, settledPlaceLabel, syncFailedSet } from "@/lib/sessionAddresses";
 import { boundsKey, pointsBounds } from "@/lib/mapBounds";
+import { Panel, PanelBadge, SectionHeading } from "@/components/ui/Panel";
+import { StatCard, StatGrid } from "@/components/ui/StatCard";
 
 export interface MovementDashboardProps {
   vehicleId: string;
@@ -167,16 +170,26 @@ function StayIcon({ label, isCharging }: { label: string; isCharging: boolean })
 }
 
 /** Card styling per time-budget bucket. No "Parked" and no "No data" card: only observed activity. */
-const BUDGET_STYLES: Record<BudgetCardKey, { barColor: string; textColor: string; accent: string; icon: React.ReactNode }> = {
-  driving:  { barColor: "bg-iv-cyan",          textColor: "text-iv-cyan",    accent: "border-iv-cyan/30",    icon: <Car size={16} className="text-iv-cyan" /> },
-  charging: { barColor: "bg-iv-green",         textColor: "text-iv-green",   accent: "border-iv-green/30",   icon: <Zap size={16} className="text-iv-green" /> },
-  ignition: { barColor: "bg-yellow-500/70",    textColor: "text-yellow-400", accent: "border-yellow-500/30", icon: <KeyRound size={16} className="text-yellow-400" /> },
-  offline:  { barColor: "bg-iv-border",        textColor: "text-iv-muted",   accent: "border-iv-border",     icon: <WifiOff size={16} className="text-iv-muted" /> },
+const BUDGET_STYLES: Record<BudgetCardKey, { barColor: string; textColor: string; Icon: LucideIcon }> = {
+  driving:  { barColor: "bg-iv-cyan",    textColor: "text-iv-cyan",    Icon: Car },
+  charging: { barColor: "bg-iv-green",   textColor: "text-iv-green",   Icon: Zap },
+  ignition: { barColor: "bg-iv-warning", textColor: "text-iv-warning", Icon: KeyRound },
+  offline:  { barColor: "bg-iv-border",  textColor: "text-iv-muted",   Icon: WifiOff },
 };
 
 /** Shared fixed height for Top Places + Activity Timeline cards (scroll inside body). */
 const MOVEMENT_PANEL_CLASS =
-  "glass rounded-xl p-5 flex flex-col min-h-0 h-[570px] max-h-[70vh] overflow-hidden";
+  "glass rounded-2xl p-5 sm:p-6 flex flex-col min-h-0 h-[570px] max-h-[70vh] overflow-hidden";
+
+/** Same title row as ui/Panel; these two cards need their own flex column so the body can scroll. */
+function MovementPanelTitle({ icon: Icon, children }: { icon: LucideIcon; children: React.ReactNode }) {
+  return (
+    <h3 className="iv-panel-title shrink-0 text-[15px] font-semibold text-iv-text flex items-center gap-2 leading-snug">
+      <Icon size={16} className="shrink-0 text-iv-cyan" aria-hidden="true" />
+      {children}
+    </h3>
+  );
+}
 
 export function MovementDashboard({ vehicleId, dateRange }: MovementDashboardProps) {
   const [locations, setLocations] = useState<VisitedLocation[]>([]);
@@ -276,46 +289,43 @@ export function MovementDashboard({ vehicleId, dateRange }: MovementDashboardPro
     <div className="space-y-6">
 
       {/* ── Period Time Budget ── */}
-      <div className="glass rounded-xl p-5 space-y-4">
-        <div className="flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-iv-text">Time Budget</h3>
-          <span className="text-xs bg-iv-surface border border-iv-border text-iv-muted px-2 py-0.5 rounded-full">Period</span>
-        </div>
-
+      <Panel title="Time Budget" icon={Hourglass} meta={<PanelBadge>Period</PanelBadge>}>
         {loadingBudget ? (
-          <div className="flex items-center gap-2 text-iv-muted text-sm py-4">
-            <Loader2 size={16} className="animate-spin" /> Loading…
+          <div className="flex items-center gap-2 text-iv-muted text-sm py-4" role="status">
+            <Loader2 size={16} className="animate-spin motion-reduce:animate-none" /> Loading…
           </div>
         ) : (
-          <>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+          <div className="space-y-4">
+            <StatGrid cols={4}>
               {allBuckets.map((b) => {
                 const hours = b.seconds / 3600;
                 return (
-                  <div key={b.key} className={`bg-iv-surface/60 rounded-xl p-4 border ${b.accent} space-y-1`}>
-                    <div className="flex items-center gap-2">
-                      {b.icon}
-                      <span className="text-xs font-semibold text-iv-muted uppercase tracking-wide">{b.label}</span>
-                    </div>
-                    <p className={`text-2xl font-bold ${b.textColor}`}>{formatSmartDuration(b.seconds / 60)}</p>
-                    <p className="text-xs text-iv-muted">{b.pct.toFixed(1)}% of active time</p>
-                    <p className="text-xs text-iv-muted/70">{hours.toFixed(1)}h total</p>
-                  </div>
+                  <StatCard
+                    key={b.key}
+                    label={b.label}
+                    icon={<b.Icon size={14} className={`shrink-0 ${b.textColor}`} aria-hidden="true" />}
+                    bgIcon={<b.Icon size={72} strokeWidth={1.25} className={b.textColor} />}
+                    value={formatSmartDuration(b.seconds / 60)}
+                    accent={b.textColor}
+                    context={`${b.pct.toFixed(1)}% of active time`}
+                  >
+                    <p className="text-xs text-iv-muted/70 tabular-nums">{hours.toFixed(1)}h total</p>
+                  </StatCard>
                 );
               })}
-            </div>
+            </StatGrid>
 
             {budget && (
               <div className="space-y-2">
-                <div className="flex rounded-full overflow-hidden h-2.5 gap-px bg-iv-border/30"
+                <div className="flex rounded-full overflow-hidden h-2 gap-px bg-iv-border/30"
                   title={`Active time: ${activeHours.toFixed(1)}h (driving, charging, ignition, offline)`}>
                   {visibleBuckets.map((b) => (
-                    <div key={b.key} className={`${b.barColor} transition-all`}
+                    <div key={b.key} className={`${b.barColor} transition-all motion-reduce:transition-none`}
                       style={{ width: `${b.pct}%` }}
                       title={`${b.label}: ${formatSmartDuration(b.seconds / 60)} (${b.pct.toFixed(1)}%)`} />
                   ))}
                 </div>
-                <div className="flex gap-4 flex-wrap items-center">
+                <div className="flex gap-4 flex-wrap items-center tabular-nums">
                   {visibleBuckets.map((b) => (
                     <span key={b.key} className="flex items-center gap-1.5 text-xs text-iv-muted">
                       <span className={`inline-block w-2 h-2 rounded-full ${b.barColor}`} />
@@ -328,30 +338,24 @@ export function MovementDashboard({ vehicleId, dateRange }: MovementDashboardPro
                 </div>
               </div>
             )}
-          </>
+          </div>
         )}
-      </div>
+      </Panel>
 
-      {/* Period badge for lower sections */}
-      <div className="flex items-center gap-2">
-        <div className="h-px flex-1 bg-iv-border/40" />
-        <span className="text-xs bg-iv-surface border border-iv-border text-iv-muted px-2 py-0.5 rounded-full flex items-center gap-1">
-          <Clock size={10} /> Selected period
-        </span>
-        <div className="h-px flex-1 bg-iv-border/40" />
-      </div>
+      {/* Period heading for lower sections */}
+      <SectionHeading icon={Clock}>Selected period</SectionHeading>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
 
         {/* Top Places — fixed 570px card height; list scrolls */}
         <div className={MOVEMENT_PANEL_CLASS}>
-          <h3 className="text-sm font-semibold text-iv-text shrink-0">Top Places</h3>
+          <MovementPanelTitle icon={MapPin}>Top Places</MovementPanelTitle>
           {topPlaceStats.length === 0 ? (
             <div className="flex-1 min-h-0 flex items-center justify-center mt-3">
               <p className="text-sm text-iv-muted text-center px-2">No distinct places detected</p>
             </div>
           ) : (
-            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain no-scrollbar space-y-2 mt-3 pr-1">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain no-scrollbar space-y-2 mt-4 pr-1">
               {topPlaceStats.map((place) => (
                 <div key={place.label} className="flex items-center gap-3 p-3 rounded-xl bg-iv-surface/60 border border-iv-border/50">
                   <div className={`p-2 rounded-full shrink-0 ${place.charging ? "bg-iv-green/10" : "bg-iv-cyan/10"}`}>
@@ -359,11 +363,11 @@ export function MovementDashboard({ vehicleId, dateRange }: MovementDashboardPro
                   </div>
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-medium text-iv-text truncate">{place.label}</p>
-                    <p className="text-xs text-iv-muted">{place.lat.toFixed(5)}, {place.lon.toFixed(5)}</p>
+                    <p className="text-xs text-iv-muted tabular-nums">{place.lat.toFixed(5)}, {place.lon.toFixed(5)}</p>
                   </div>
                   <div className="flex flex-col items-end gap-0.5 shrink-0">
-                    <span className="text-sm font-bold text-iv-text">{formatDurationMs(place.ms)}</span>
-                    <span className="text-xs text-iv-muted">{place.stayCount ?? 0} stays</span>
+                    <span className="iv-stat-value text-sm font-semibold text-iv-text">{formatDurationMs(place.ms)}</span>
+                    <span className="text-xs text-iv-muted tabular-nums">{place.stayCount ?? 0} stays</span>
                   </div>
                 </div>
               ))}
@@ -373,20 +377,20 @@ export function MovementDashboard({ vehicleId, dateRange }: MovementDashboardPro
 
         {/* Activity Timeline — same fixed height as Top Places */}
         <div className={MOVEMENT_PANEL_CLASS}>
-          <h3 className="text-sm font-semibold text-iv-text shrink-0">Activity Timeline</h3>
-          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain no-scrollbar space-y-0.5 mt-3 pr-1">
+          <MovementPanelTitle icon={ListTree}>Activity Timeline</MovementPanelTitle>
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain no-scrollbar space-y-0.5 mt-4 pr-1">
             {timeline.length === 0 ? (
               <div className="flex items-center justify-center min-h-[120px]">
                 <p className="text-sm text-iv-muted text-center px-2">No activity detected</p>
               </div>
             ) : timelineDays.map((day) => (
               <div key={day.key}>
-                <p className="sticky top-0 z-10 bg-iv-charcoal/95 backdrop-blur-sm px-2.5 pt-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-iv-muted">{day.label}</p>
+                <p className="sticky top-0 z-10 bg-iv-charcoal/95 backdrop-blur-sm px-2.5 pt-3 pb-1.5 iv-stat-label text-iv-muted">{day.label}</p>
                 {day.items.map((event) => {
                   if (event.type === "stay") {
                     const s = event.data as StayEvent;
                     return (
-                      <div key={`stay-${s.arrivalTime.getTime()}`} className="flex items-start gap-3 p-2.5 rounded-lg hover:bg-iv-surface/60 transition-colors">
+                      <div key={`stay-${s.arrivalTime.getTime()}`} className="flex items-start gap-3 p-2.5 rounded-lg hover:bg-iv-surface/60 transition-colors motion-reduce:transition-none">
                         <div className={`mt-0.5 p-1.5 rounded-full shrink-0 ${s.isCharging ? "bg-iv-green/10" : "bg-iv-surface"}`}>
                           <StayIcon label={s.label} isCharging={s.isCharging} />
                         </div>
@@ -396,7 +400,7 @@ export function MovementDashboard({ vehicleId, dateRange }: MovementDashboardPro
                             {formatTime(s.arrivalTime)} → {formatTime(s.departureTime)}
                           </p>
                         </div>
-                        <span className="text-xs font-bold text-iv-text shrink-0 tabular-nums">{formatDurationMs(s.durationMs)}</span>
+                        <span className="iv-stat-value text-xs font-semibold text-iv-text shrink-0">{formatDurationMs(s.durationMs)}</span>
                       </div>
                     );
                   }
@@ -436,7 +440,7 @@ function MovementMap({ locations, stayEvents }: { locations: VisitedLocation[]; 
 
   if (!MapComponents || locations.length === 0) {
     return (
-      <div className="glass rounded-xl h-64 flex items-center justify-center text-iv-muted text-sm">
+      <div className="glass rounded-2xl h-64 flex items-center justify-center text-iv-muted text-sm">
         {!MapComponents ? "Loading map…" : "No location data"}
       </div>
     );
@@ -453,8 +457,11 @@ function MovementMap({ locations, stayEvents }: { locations: VisitedLocation[]; 
   const tileUrl = getCartoTileUrl(isDark);
 
   return (
-    <div className="glass rounded-xl overflow-hidden">
-      <div className="p-3 border-b border-iv-border text-xs text-iv-muted flex gap-4">
+    <div className="glass rounded-2xl overflow-hidden">
+      <div className="px-5 py-3 border-b border-iv-border/60 text-xs text-iv-muted flex flex-wrap items-center gap-4">
+        <span className="iv-panel-title text-[15px] font-semibold text-iv-text flex items-center gap-2 mr-auto">
+          <MapIcon size={16} className="text-iv-cyan" aria-hidden="true" /> Map
+        </span>
         <span className="flex items-center gap-1.5"><span className="inline-block w-2.5 h-2.5 rounded-full bg-blue-400/70" /> Position trail</span>
         <span className="flex items-center gap-1.5"><span className="inline-block w-2.5 h-2.5 rounded-full bg-[#00D4FF]" /> Stay</span>
         <span className="flex items-center gap-1.5"><span className="inline-block w-2.5 h-2.5 rounded-full bg-[#4BA82E]" /> Charging stay</span>

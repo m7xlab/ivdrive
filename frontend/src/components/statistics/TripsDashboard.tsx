@@ -9,7 +9,9 @@ import { resolveSessionAddresses, settledPlaceLabel, syncFailedSet } from "@/lib
 
 import { format, parseISO, getYear, getMonth } from "date-fns";
 
-import { Loader2, Car, Calendar, ChevronRight } from "lucide-react";
+import { Car, Calendar, ChevronRight, Route, Clock, Gauge, ListOrdered, Hash } from "lucide-react";
+import { Panel, PanelEmpty, PanelLoading } from "@/components/ui/Panel";
+import { StatCard, StatGrid } from "@/components/ui/StatCard";
 
 import { api } from "@/lib/api";
 
@@ -472,96 +474,52 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
 
   if (loading) {
-
-    return <div className="flex items-center justify-center py-24"><Loader2 className="h-8 w-8 animate-spin text-iv-muted" /></div>;
-
+    return <PanelLoading />;
   }
-
-
 
   if (allTrips.length === 0) {
-
-    return <div className="py-24 text-center text-sm text-iv-muted">No trips recorded for the selected period.</div>;
-
+    return <PanelEmpty icon={Route}>No trips recorded for the selected period.</PanelEmpty>;
   }
 
-
-
   return (
-
     <div className="space-y-6">
-
       {/* --- STATISTICS MODE: SHOW SUMMARY CARDS --- */}
-
       {dateRange && (
-
-        <div className="glass rounded-2xl p-6 space-y-4">
-
-          <div className="flex items-center justify-between">
-
-            <div className="flex items-baseline gap-2">
-
-              <h3 className="text-sm font-semibold text-iv-text">Trip Summary</h3>
-
-              {summarySubtitle && <span className="text-xs font-medium text-iv-muted">({summarySubtitle})</span>}
-
-            </div>
-
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-
-            <div className="bg-iv-surface/60 rounded-xl p-4 border border-iv-border/50">
-
-              <p className="text-[10px] font-bold text-iv-muted uppercase mb-1">Total Trips</p>
-
-              <p className="text-2xl font-bold text-iv-text">{summary.totalTrips}</p>
-
-            </div>
-
-            <div className="bg-iv-surface/60 rounded-xl p-4 border border-iv-border/50">
-
-              <p className="text-[10px] font-bold text-iv-muted uppercase mb-1">Total Distance</p>
-
-              <p className="text-2xl font-bold text-iv-text">{formatDistance(summary.totalDistance, 1)}</p>
-
-              {summary.reconstructedDistance > 0 && (
-                <p className="text-[10px] text-iv-muted mt-1">incl. {formatDistance(summary.reconstructedDistance, 1)} reconstructed from the odometer (no poll saw the car move)</p>
-              )}
-
-            </div>
-
-            <div className="bg-iv-surface/60 rounded-xl p-4 border border-iv-border/50">
-
-              <p className="text-[10px] font-bold text-iv-muted uppercase mb-1">Total Time</p>
-
-              <p className="text-2xl font-bold text-iv-text">{formatDuration(summary.totalTime)}</p>
-
-            </div>
-
-            <div className="bg-iv-surface/60 rounded-xl p-4 border border-iv-cyan/30">
-
-              <p className="text-[10px] font-bold text-iv-cyan uppercase mb-1 tracking-wider">Avg. Efficiency</p>
-
-              <p className="text-2xl font-bold text-iv-cyan">{summary.avgEfficiency > 0 ? `${summary.estimatedEnergyKm > 0 ? "~" : ""}${kwhPer100ToDisplay(summary.avgEfficiency).toFixed(2)}` : '—'}</p>
-
-              {summary.avgEfficiency > 0 && <p className="text-[10px] text-iv-muted mt-1">{consumptionLabel}</p>}
+        <Panel
+          title="Trip Summary"
+          icon={Route}
+          meta={summarySubtitle ? <span className="tabular-nums">({summarySubtitle})</span> : undefined}
+        >
+          <StatGrid cols={4}>
+            <StatCard label="Total Trips" icon={Hash} tone="driving" accent="text-iv-text" value={String(summary.totalTrips)} />
+            <StatCard
+              label="Total Distance"
+              icon={Route}
+              tone="driving"
+              accent="text-iv-text"
+              value={formatDistance(summary.totalDistance, 1)}
+              context={summary.reconstructedDistance > 0
+                ? `incl. ${formatDistance(summary.reconstructedDistance, 1)} reconstructed from the odometer (no poll saw the car move)`
+                : undefined}
+            />
+            <StatCard label="Total Time" icon={Clock} tone="driving" accent="text-iv-text" value={formatDuration(summary.totalTime)} />
+            <StatCard
+              label="Avg. Efficiency"
+              icon={Gauge}
+              tone="driving"
+              value={summary.avgEfficiency > 0 ? `${summary.estimatedEnergyKm > 0 ? "~" : ""}${kwhPer100ToDisplay(summary.avgEfficiency).toFixed(2)}` : '—'}
+              unit={summary.avgEfficiency > 0 ? consumptionLabel : undefined}
+            >
               {summary.avgEfficiency > 0 && summary.estimatedEnergyKm > 0 && (
-                <p className="text-[10px] text-iv-muted mt-1">{formatDistance(summary.estimatedEnergyKm, 1)} of that with energy inferred at an estimated boundary</p>
+                <p className="text-xs text-iv-muted leading-snug">{formatDistance(summary.estimatedEnergyKm, 1)} of that with energy inferred at an estimated boundary</p>
               )}
               {summary.avgEfficiency > 0 && summary.efficiencyKm < summary.totalDistance - 0.05 && (
-                <p className="text-[10px] text-iv-muted mt-1">based on {formatDistance(summary.efficiencyKm, 1)} of {formatDistance(summary.totalDistance, 1)} (energy unknown for the rest)</p>
+                <p className="text-xs text-iv-muted leading-snug">based on {formatDistance(summary.efficiencyKm, 1)} of {formatDistance(summary.totalDistance, 1)} (energy unknown for the rest)</p>
               )}
-
-            </div>
-
-          </div>
-
-        </div>
-
+            </StatCard>
+          </StatGrid>
+        </Panel>
       )}
-
-
 
       {/* --- YEAR & MONTH NAVIGATION (Overview Mode) --- */}
 
@@ -579,7 +537,7 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
                 onClick={() => { setSelectedYear(year); setVisibleCount(10); }}
 
-                className={`px-4 py-2 rounded-xl text-sm font-bold transition-all border ${selectedYear === year ? 'bg-iv-cyan text-iv-surface border-iv-cyan' : 'bg-iv-surface/40 text-iv-text border-iv-border/50 hover:border-iv-cyan/50'}`}
+                className={`px-4 py-2 rounded-xl text-sm font-semibold tabular-nums transition-colors motion-reduce:transition-none border ${selectedYear === year ? 'bg-iv-cyan text-iv-surface border-iv-cyan' : 'bg-iv-surface/40 text-iv-text border-iv-border/50 hover:border-iv-cyan/50'}`}
 
               >
 
@@ -595,7 +553,7 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
           {selectedYear && (
 
-            <div className="flex flex-wrap gap-2 animate-in fade-in slide-in-from-top-1">
+            <div className="flex flex-wrap gap-2 animate-in fade-in slide-in-from-top-1 motion-reduce:animate-none">
 
               {structure.find(s => s.year === selectedYear)?.months.map(m => (
 
@@ -605,7 +563,7 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
                   onClick={() => { setSelectedMonth(m); setVisibleCount(10); }}
 
-                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${selectedMonth === m ? 'bg-iv-cyan/20 text-iv-cyan border border-iv-cyan/30' : 'bg-iv-surface/20 text-iv-muted border border-iv-border/30 hover:text-iv-text'}`}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors motion-reduce:transition-none ${selectedMonth === m ? 'bg-iv-cyan/20 text-iv-cyan border border-iv-cyan/30' : 'bg-iv-surface/20 text-iv-muted border border-iv-border/30 hover:text-iv-text'}`}
 
                 >
 
@@ -631,7 +589,7 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
 
-          <div className="lg:col-span-2 glass rounded-2xl overflow-hidden h-[400px] lg:h-[500px] border border-iv-border/50">
+          <div className="lg:col-span-2 glass rounded-2xl overflow-hidden h-[400px] lg:h-[500px]">
 
             <MapContainer 
 
@@ -695,9 +653,12 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
 
 
-          <div className="glass rounded-2xl p-4 flex flex-col h-[400px] lg:h-[500px]">
+          <div className="glass rounded-2xl p-4 sm:p-5 flex flex-col h-[400px] lg:h-[500px]">
 
-            <h3 className="text-sm font-semibold text-iv-text mb-4">Trips</h3>
+            <h3 className="iv-panel-title text-[15px] font-semibold text-iv-text mb-4 flex items-center gap-2">
+              <ListOrdered size={16} className="text-iv-cyan" aria-hidden="true" />
+              Trips
+            </h3>
 
             <div className="flex-1 space-y-2 overflow-y-auto no-scrollbar pr-1">
 
@@ -715,7 +676,7 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
                       tabIndex={0}
                       aria-label={`Trip ${trip.trip_id}`}
 
-                      className={`flex items-center gap-3 p-3 rounded-xl bg-iv-surface/60 border transition-all cursor-pointer ${isActive ? 'border-iv-cyan/50 bg-iv-cyan/5' : 'border-iv-border/40 hover:border-iv-border'}`}
+                      className={`flex items-center gap-3 p-3 rounded-xl bg-iv-surface/60 border transition-colors motion-reduce:transition-none cursor-pointer ${isActive ? 'border-iv-cyan/50 bg-iv-cyan/5' : 'border-iv-border/40 hover:border-iv-border'}`}
 
                       onClick={() => {
 
@@ -731,7 +692,7 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
                       <div className="p-2 rounded-full shrink-0 bg-iv-cyan/10">
 
-                        <Car size={14} className={`text-iv-cyan ${isActive ? 'animate-pulse' : ''}`} />
+                        <Car size={14} className={`text-iv-cyan ${isActive ? 'animate-pulse motion-reduce:animate-none' : ''}`} />
 
                       </div>
 
@@ -745,15 +706,15 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
                         </p>
 
-                        <p className="text-[10px] text-iv-muted">{format(parseISO(trip.start_time), "MMM d, HH:mm")}<TripQualityBadge quality={trip.data_quality} edited={trip.manually_edited} /></p>
+                        <p className="text-[11px] text-iv-muted tabular-nums">{format(parseISO(trip.start_time), "MMM d, HH:mm")}<TripQualityBadge quality={trip.data_quality} edited={trip.manually_edited} /></p>
 
                       </div>
 
-                      <div className="text-right shrink-0">
+                      <div className="text-right shrink-0 tabular-nums">
 
-                        <p className="text-xs font-bold text-iv-text">{formatDistance(trip.distance_km, 1)}</p>
+                        <p className="iv-stat-value text-sm font-semibold text-iv-text">{formatDistance(trip.distance_km, 1)}</p>
 
-                        <p className="text-[9px] text-iv-cyan font-medium" title={isEstimatedEnergy(trip) ? "Energy inferred from the battery level at an estimated boundary" : undefined}>{trip.efficiency_kwh_100km != null ? `${isEstimatedEnergy(trip) ? "~" : ""}${formatConsumption(trip.efficiency_kwh_100km)}` : "—"}</p>
+                        <p className="text-[11px] text-iv-cyan font-medium" title={isEstimatedEnergy(trip) ? "Energy inferred from the battery level at an estimated boundary" : undefined}>{trip.efficiency_kwh_100km != null ? `${isEstimatedEnergy(trip) ? "~" : ""}${formatConsumption(trip.efficiency_kwh_100km)}` : "—"}</p>
 
                         {expandedTripId === trip.trip_id && (
 
@@ -797,7 +758,7 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
                   onClick={() => setVisibleCount(prev => prev + 10)}
 
-                  className="w-full py-3 mt-2 rounded-xl border border-dashed border-iv-border hover:border-iv-cyan hover:bg-iv-cyan/5 text-xs font-medium text-iv-muted hover:text-iv-cyan transition-all flex items-center justify-center gap-2"
+                  className="w-full py-3 mt-2 rounded-xl border border-dashed border-iv-border hover:border-iv-cyan hover:bg-iv-cyan/5 text-xs font-medium text-iv-muted hover:text-iv-cyan transition-colors motion-reduce:transition-none flex items-center justify-center gap-2"
 
                 >
 
@@ -815,13 +776,7 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
       ) : (
 
-        <div className="glass rounded-3xl p-20 text-center flex flex-col items-center gap-4 border-dashed">
-
-          <Calendar className="text-iv-muted opacity-10" size={64} />
-
-          <p className="text-sm text-iv-muted font-medium">Select a month above to view your trip history</p>
-
-        </div>
+        <PanelEmpty icon={Calendar} className="py-16">Select a month above to view your trip history</PanelEmpty>
 
       )}
 
