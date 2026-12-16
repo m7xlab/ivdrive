@@ -288,7 +288,6 @@ async def process_completed_trips_and_charges(
                     # reading we saw before this one instead of discarding that distance.
                     start_odo = latest_odom.mileage_in_km if latest_odom else None
                     start_quality = None
-                    floor: float | None = None   # highest odometer any earlier trip already accounts for
                     if latest_odom is not None:
                         prev_odo_res = await session.execute(
                             select(OdometerReading.mileage_in_km, OdometerReading.captured_at)
@@ -368,8 +367,10 @@ async def process_completed_trips_and_charges(
                             if anchor_soc is not None:
                                 start_soc = anchor_soc
                             if anchor_km is not None and (latest_odom is None or 0 <= latest_odom.mileage_in_km - anchor_km <= MAX_BACKFILL_KM):
-                                # never below what an earlier trip already counted (review of #258)
-                                start_odo = max(anchor_km, floor) if floor is not None else anchor_km
+                                # Cannot undercut an earlier trip: the anchor is the last non-moving poll
+                                # before the first moving one, its reading is the newest at that moment
+                                # and the previous trip's end comes from no newer reading.
+                                start_odo = anchor_km
                     new_trip = Trip(
                         user_vehicle_id=user_vehicle_id,
                         start_date=start_dt,

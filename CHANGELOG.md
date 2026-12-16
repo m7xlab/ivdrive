@@ -25,7 +25,6 @@
 - A fresh install made with `init_db` had none of the Battery Passport tables and no tier rows, so the admin battery endpoints failed; the tables are now part of the ORM schema and the tiers are seeded at install and API start (never overwriting edits).
 - A reverse-geocode failure no longer writes the car's coordinates to the log.
 - The energy aggregates treat a 0 kWh trip with distance as unknown energy; a charging session without energy or a receipt makes the period's cost unknown; reference prices are looked up only for the vehicle's own country.
-- A trip anchored at a parked observation never overlaps or double-counts an earlier trip's kilometres.
 
 ### Notes
 - Rebuild **api**, **collector** and **web**. **Two migrations** (`b7c1d9e3f5a2`, `a7b9c1d3e5f7`, one head): run `alembic upgrade head` before starting the new containers; the API and collector also create these objects at startup if the migration is late.
