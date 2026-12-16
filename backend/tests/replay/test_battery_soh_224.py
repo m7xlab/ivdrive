@@ -10,7 +10,8 @@ import pytest
 from app.models.telemetry import Drive, DriveRangeEstimatedFull
 from app.services import battery_health_v2 as bh
 
-NOW = datetime(2026, 11, 14, 12, 0, tzinfo=timezone.utc)
+# Anchored to the live clock: the method filters on now() - lookback, so a fixed date would rot.
+NOW = datetime.now(timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0)
 
 
 async def _daily_ranges(sm, vid, per_day: dict[int, int], km=400.0):
@@ -96,3 +97,11 @@ async def test_a_single_day_of_data_has_no_earlier_half(replay_sessionmaker, veh
     assert r.inputs["days_first_half"] == 0 and r.inputs["days_second_half"] == 1
     assert r.inputs["first_half_median_date"] is None and r.inputs["halves_apart_days"] == 0
     assert "12 samples on 1 day span" in r.inputs["reason"]
+
+
+def test_confidence_counts_days_not_samples():
+    """Review of PR #254: three dense polling days must not outrank four months sampled once a day."""
+    from app.services.battery_health_v2 import _confidence_from_samples
+    assert _confidence_from_samples("range_drift_over_time", 3) == "low"       # 3 days × 500 samples
+    assert _confidence_from_samples("range_drift_over_time", 75) == "medium"   # the reporter's 75 days
+    assert _confidence_from_samples("range_drift_over_time", 120) == "high"    # once a day for 120 days

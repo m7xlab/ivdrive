@@ -79,7 +79,7 @@ SAMPLE_THRESHOLDS: Dict[str, Tuple[int, int]] = {
     "cell_imbalance":         (2000, 500),
     "throughput":             (50, 20),
     "fleet_benchmark":        (5, 2),
-    "range_drift_over_time":  (3000, 500),
+    "range_drift_over_time":  (90, 30),       # days with data, not samples (#224): polling rate must not buy confidence
 }
 
 # ===== Domain constants =====
@@ -824,7 +824,7 @@ async def estimate_range_drift_over_time(
         method="range_drift_over_time",
         soh_pct=soh_pct,
         sample_count=len(rows),
-        confidence=_confidence_from_samples("range_drift_over_time", len(rows)),
+        confidence=_confidence_from_samples("range_drift_over_time", len(days)),   # one observation per day
         inputs=data_window,
         extra={"first_half_median_km": round(first_med, 1),
                "second_half_median_km": round(second_med, 1),
