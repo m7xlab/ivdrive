@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { needsAddress, placeLabel, sessionCostDisplay } from "../chargingCost";
+import { placeLabel, sessionCostDisplay } from "../chargingCost";
 
 describe("sessionCostDisplay (#188)", () => {
   it("shows the plan allocation first", () => {
@@ -42,12 +42,3 @@ describe("sessionCostDisplay (#188)", () => {
   });
 });
 
-describe("needsAddress", () => {
-  it("resolves an address only for a session without a place, not set by hand, with a position", () => {
-    expect(needsAddress({ place_name: null, place_manual: false, latitude: 54.68, longitude: 25.28 })).toBe(true);
-    expect(needsAddress({ place_name: "Home", place_manual: false, latitude: 54.68, longitude: 25.28 })).toBe(false);
-    expect(needsAddress({ place_name: null, place_manual: true, latitude: 54.68, longitude: 25.28 })).toBe(false);   // manual "Unknown (no tariff)"
-    expect(needsAddress({ place_name: null, place_manual: false, latitude: null, longitude: null })).toBe(false);
-    expect(needsAddress({})).toBe(false);
-  });
-});

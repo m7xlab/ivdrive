@@ -7,7 +7,8 @@ import { Plug, Zap, Banknote, Edit, MapPin, Plus, Trash2, X } from "lucide-react
 import { api, ApiError } from "@/lib/api";
 import { useLocale } from "@/lib/locale";
 import { useToast } from "@/components/ui/feedback";
-import { needsAddress, placeLabel, sessionCostDisplay } from "@/lib/chargingCost";
+import { placeLabel, sessionCostDisplay } from "@/lib/chargingCost";
+import { resolveSessionAddresses } from "@/lib/sessionAddresses";
 
 interface ChargingPlan {
   id: string;
@@ -176,47 +177,19 @@ export function ChargingSessionsDashboard({
     fetchSessions();
   }, [fetchSessions]);
 
+  const failedAddressesRef = useRef(new Set<string>());   // survives refetches: a failed lookup is never retried while mounted
   useEffect(() => {
     let isMounted = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const resolved = new Map(addresses);
-    const failed = new Set<string>();   // a request that errored is not retried while this list is mounted
-    const resolve = async () => {
-      let changed = false;
-      let retryMs = 0;
-      for (const s of sessions) {
-        if (!isMounted) return;
-        if (!needsAddress(s) || s.latitude == null || s.longitude == null) continue;   // the second check only narrows the type
-        const key = api.coordKey(s.latitude, s.longitude);
-        if (resolved.has(key) || failed.has(key)) continue;
-        const cached = api.peekReverseGeocode(s.latitude, s.longitude);
-        if (cached) {
-          resolved.set(key, cached);
-          changed = true;
-          continue;
-        }
-        let data: { display_name: string; retry_after_seconds?: number | null };
-        try {
-          data = await api.reverseGeocode(s.latitude, s.longitude);
-        } catch {
-          failed.add(key);   // geocoder unreachable or blocked: no retry loop, the row keeps "Unknown place"
-          continue;
-        }
-        if (!isMounted) return;
-        const name = data.display_name;
-        if (name && name !== "Location" && name !== "Unknown Location") {
-          resolved.set(key, name);
-          changed = true;
-        } else if (data.retry_after_seconds != null && data.retry_after_seconds > 0) {
-          retryMs = Math.max(retryMs, data.retry_after_seconds * 1000);   // only an explicit rate limit is retried
-        } else {
-          failed.add(key);
-        }
-      }
-      if (isMounted && changed) setAddresses(new Map(resolved));
-      if (isMounted && retryMs > 0) timer = setTimeout(resolve, retryMs);
+    const geo = { coordKey: api.coordKey, peek: api.peekReverseGeocode, lookup: api.reverseGeocode };
+    const run = async () => {
+      const { changed, retryMs } = await resolveSessionAddresses(sessions, resolved, failedAddressesRef.current, geo, () => isMounted);
+      if (!isMounted) return;
+      if (changed) setAddresses(new Map(resolved));
+      if (retryMs > 0) timer = setTimeout(run, retryMs);   // only an explicit server rate limit schedules another run
     };
-    resolve();
+    run();
     return () => {
       isMounted = false;
       if (timer) clearTimeout(timer);
@@ -667,7 +640,7 @@ export function ChargingSessionsDashboard({
                     className="w-full rounded-lg bg-iv-surface border border-iv-border px-4 py-2.5 text-iv-text focus:border-iv-cyan focus:ring-1 focus:ring-iv-cyan outline-none transition-all"
                   >
                     <option value={PLACE_AUTO}>
-                      Automatic{editingSession && !editingSession.place_manual ? ` (${editingSession.place_name || (addressOf(editingSession) ? `near ${addressOf(editingSession)}` : "Unknown")})` : ""}
+                      Automatic{editingSession && !editingSession.place_manual ? ` (${placeLabel(editingSession.place_name, false, addressOf(editingSession))})` : ""}
                     </option>
                     <option value={PLACE_UNKNOWN}>Unknown (no tariff)</option>
                     {places.map((p) => (

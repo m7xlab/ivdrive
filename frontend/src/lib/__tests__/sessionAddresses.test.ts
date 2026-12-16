@@ -1,0 +1,77 @@
+import { describe, expect, it, vi } from "vitest";
+
+import { needsAddress, resolveSessionAddresses, type GeocodeClient } from "../sessionAddresses";
+
+const key = (lat: number, lon: number) => `${lat.toFixed(4)},${lon.toFixed(4)}`;
+const at = (lat: number, lon: number) => ({ place_name: null, place_manual: false, latitude: lat, longitude: lon });
+
+function client(lookup: GeocodeClient["lookup"], peek: GeocodeClient["peek"] = () => null): GeocodeClient {
+  return { coordKey: key, peek, lookup };
+}
+
+describe("needsAddress", () => {
+  it("resolves an address only for a session without a place, not set by hand, with a position", () => {
+    expect(needsAddress(at(54.68, 25.28))).toBe(true);
+    expect(needsAddress({ ...at(54.68, 25.28), place_name: "Home" })).toBe(false);
+    expect(needsAddress({ ...at(54.68, 25.28), place_manual: true })).toBe(false);   // manual "Unknown (no tariff)"
+    expect(needsAddress({ place_name: null, place_manual: false, latitude: null, longitude: null })).toBe(false);
+    expect(needsAddress({})).toBe(false);
+  });
+});
+
+describe("resolveSessionAddresses", () => {
+  it("stores a usable name and asks once per coordinate", async () => {
+    const lookup = vi.fn(async () => ({ display_name: "Gedimino pr. 9, Vilnius", retry_after_seconds: null }));
+    const resolved = new Map<string, string>();
+    const failed = new Set<string>();
+    const out = await resolveSessionAddresses([at(54.68, 25.28), at(54.68, 25.28)], resolved, failed, client(lookup));
+    expect(out).toEqual({ changed: true, retryMs: 0 });
+    expect(resolved.get(key(54.68, 25.28))).toBe("Gedimino pr. 9, Vilnius");
+    expect(lookup).toHaveBeenCalledTimes(1);
+  });
+
+  it("never asks for a placed, manual-unknown or position-less session, and uses the cache first", async () => {
+    const lookup = vi.fn(async () => ({ display_name: "x" }));
+    const peek = vi.fn((lat: number) => (lat === 1 ? "Cached street 1" : null));
+    const resolved = new Map<string, string>();
+    const out = await resolveSessionAddresses(
+      [{ ...at(54.68, 25.28), place_name: "Home" }, { ...at(54.69, 25.29), place_manual: true }, { place_name: null }, at(1, 1)],
+      resolved, new Set(), client(lookup, peek),
+    );
+    expect(lookup).not.toHaveBeenCalled();
+    expect(out.changed).toBe(true);
+    expect(resolved.get(key(1, 1))).toBe("Cached street 1");
+  });
+
+  it("marks a thrown lookup as failed and does not ask again on the next run (review of #268)", async () => {
+    const lookup = vi.fn(async () => { throw new Error("geocoder down"); });
+    const resolved = new Map<string, string>();
+    const failed = new Set<string>();
+    const first = await resolveSessionAddresses([at(54.68, 25.28)], resolved, failed, client(lookup));
+    expect(first).toEqual({ changed: false, retryMs: 0 });
+    expect(failed.has(key(54.68, 25.28))).toBe(true);
+    const second = await resolveSessionAddresses([at(54.68, 25.28)], resolved, failed, client(lookup));   // a refetch of the list
+    expect(second).toEqual({ changed: false, retryMs: 0 });
+    expect(lookup).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries only when the server sends an explicit rate limit, and then once per hint", async () => {
+    const lookup = vi.fn(async () => ({ display_name: "Location", retry_after_seconds: 8 }));
+    const resolved = new Map<string, string>();
+    const failed = new Set<string>();
+    const out = await resolveSessionAddresses([at(54.68, 25.28), at(54.70, 25.30)], resolved, failed, client(lookup));
+    expect(out).toEqual({ changed: false, retryMs: 8000 });
+    expect(failed.size).toBe(0);   // a rate-limited coordinate is asked again on the retry run
+    const noHint = vi.fn(async () => ({ display_name: "Location", retry_after_seconds: null }));
+    const out2 = await resolveSessionAddresses([at(54.68, 25.28)], resolved, failed, client(noHint));
+    expect(out2).toEqual({ changed: false, retryMs: 0 });
+    expect(failed.has(key(54.68, 25.28))).toBe(true);   // no usable name and no hint: failed, not retried
+  });
+
+  it("stops when the list unmounts", async () => {
+    const lookup = vi.fn(async () => ({ display_name: "x" }));
+    const out = await resolveSessionAddresses([at(1, 1), at(2, 2)], new Map(), new Set(), client(lookup), () => false);
+    expect(out).toEqual({ changed: false, retryMs: 0 });
+    expect(lookup).not.toHaveBeenCalled();
+  });
+});

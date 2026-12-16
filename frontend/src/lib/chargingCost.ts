@@ -33,11 +33,6 @@ export function sessionCostDisplay(s: CostSource): CostDisplay {
   return { amountEur: null, label: "" };
 }
 
-/** A session whose position should be reverse-geocoded: no charging place, not a manual "Unknown", has a position. */
-export function needsAddress(s: { place_name?: string | null; place_manual?: boolean; latitude?: number | null; longitude?: number | null }): boolean {
-  return !s.place_name && !s.place_manual && s.latitude != null && s.longitude != null;
-}
-
 /**
  * Human label for the place of a session: the charging place, else the reverse-geocoded address of
  * the session's position (as the Trips page shows for trip ends), else "Unknown place".
