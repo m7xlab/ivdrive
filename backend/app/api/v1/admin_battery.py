@@ -377,7 +377,19 @@ async def usage_summary(
         GROUP BY event_type
         ORDER BY n DESC
     """), {"cutoff": cutoff})).mappings().all()
-    return {"days": days, "smtp_configured": smtp_is_configured(), "soh_source": SOH_SOURCE, "events": [dict(r) for r in rows]}
+    # Exact fleet figures for the summary cards: the users and reports lists are capped (200 / 100 rows),
+    # so counting them in the browser would understate a larger installation (review of PR #256).
+    totals = (await db.execute(text("""
+        SELECT
+          (SELECT COUNT(*)::int FROM user_vehicles) AS vehicles_total,
+          (SELECT COUNT(*)::int FROM battery_soh_usage_log
+            WHERE event_type = 'pdf_sent'
+              AND COALESCE(metadata_json->>'test', 'false') <> 'true'
+              AND event_at >= date_trunc('month', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS sent_this_month,
+          (SELECT COUNT(*)::int FROM battery_soh_usage_log WHERE event_type = 'pdf_sent') AS reports_total
+    """))).mappings().one()
+    return {"days": days, "smtp_configured": smtp_is_configured(), "soh_source": SOH_SOURCE,
+            "events": [dict(r) for r in rows], **dict(totals)}
 
 
 # ─── Fleet health (ops monitoring) ──────────────────────────────────────────

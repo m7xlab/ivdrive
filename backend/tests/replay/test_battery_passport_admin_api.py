@@ -345,3 +345,12 @@ async def test_fresh_install_seed_creates_the_tiers_once_and_keeps_admin_edits(r
         rows = dict((await s.execute(text("SELECT tier, pdf_enabled FROM battery_tier_configs"))).all())
         await s.commit()
     assert rows == {"free": True, "plus": True, "pro": True}
+
+
+async def test_usage_summary_carries_exact_fleet_counts(api):
+    """Review of PR #256: the users/reports lists are capped, so the cards read server-side counts."""
+    su, _plain, ctx = api
+    r = await su.get(f"{ADMIN}/usage/summary")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["vehicles_total"] == 1 and body["sent_this_month"] == 0 and body["reports_total"] == 0

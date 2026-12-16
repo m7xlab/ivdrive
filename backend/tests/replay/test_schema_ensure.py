@@ -130,7 +130,11 @@ async def test_a_fresh_install_gets_the_migration_only_tables(replay_sessionmake
         before = (await conn.execute(text(
             "SELECT count(*) FROM information_schema.tables WHERE table_schema = current_schema() "
             "AND table_name = ANY(:names)"), {"names": list(MIGRATION_ONLY_TABLE_NAMES)})).scalar_one()
-    assert before == 0                                       # create_all alone does not make them
+    # Tables that have an ORM model by now (the Battery Passport ones since #256) are created by
+    # create_all; the rest exist only as repair DDL and must be absent before the repair runs.
+    from app.models.base import Base
+    orm_made = sum(1 for t in MIGRATION_ONLY_TABLE_NAMES if t in Base.metadata.tables)
+    assert before == orm_made and orm_made < len(MIGRATION_ONLY_TABLE_NAMES)
     assert await ensure_trip_edit_schema(engine) is True
     async with engine.connect() as conn:
         after = (await conn.execute(text(

@@ -73,6 +73,9 @@ type Summary = {
   smtp_configured: boolean;
   soh_source: string;
   events: { event_type: string; n: number; unique_users: number; unique_vehicles: number }[];
+  vehicles_total?: number;
+  sent_this_month?: number;
+  reports_total?: number;
 };
 
 type OverrideDraft = {
@@ -241,10 +244,13 @@ export function BatteryPassportPanel() {
   const vehicles = users.filter((u) => u.user_vehicle_id);
   const eligibleCount = vehicles.filter((u) => u.eligibility?.eligible).length;
   const now = new Date();
-  const sentThisMonth = reports.filter((r) => {
+  // The lists are capped (200 vehicles / 100 reports); the server counts are exact.
+  const sentThisMonth = summary?.sent_this_month ?? reports.filter((r) => {
     const d = new Date(r.event_at);
     return !r.is_test && d.getUTCFullYear() === now.getUTCFullYear() && d.getUTCMonth() === now.getUTCMonth();
   }).length;
+  const vehiclesTotal = summary?.vehicles_total ?? vehicles.length;
+  const eligibilityIsPartial = vehiclesTotal > vehicles.length;
   const visibleReports = showTests ? reports : reports.filter((r) => !r.is_test);
 
   if (loading && !loaded) {
@@ -281,9 +287,10 @@ export function BatteryPassportPanel() {
           sub={summary?.smtp_configured ? "reports can be emailed" : "no report can be sent"}
           icon={summary?.smtp_configured ? <Mail className="w-4 h-4" /> : <MailX className="w-4 h-4" />}
           color={summary?.smtp_configured ? "green" : "amber"} />
-        <SummaryCard label="Eligible now" value={`${eligibleCount} / ${vehicles.length}`} sub="vehicles the job would email today"
+        <SummaryCard label="Eligible now" value={`${eligibleCount} / ${vehicles.length}`}
+          sub={eligibilityIsPartial ? `of the first ${vehicles.length} of ${vehiclesTotal} vehicles` : "vehicles the job would email today"}
           icon={<Check className="w-4 h-4" />} color="blue" />
-        <SummaryCard label="Sent this month" value={sentThisMonth} sub={`${reports.length} in history (last 100)`}
+        <SummaryCard label="Sent this month" value={sentThisMonth} sub={`${summary?.reports_total ?? reports.length} in history`}
           icon={<FileText className="w-4 h-4" />} color="purple" />
         <SummaryCard label="SoH source" value="v2 combined" sub="battery_health_analytics, same as the Battery SoH page"
           icon={<Info className="w-4 h-4" />} color="green" />
