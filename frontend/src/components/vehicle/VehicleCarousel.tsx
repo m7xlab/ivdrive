@@ -13,7 +13,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { carouselStep, clampIndex, viewTypeLabel } from "./carouselNav";
+import { usePrefersReducedMotion } from "@/lib/hooks/use-reduced-motion";
+import { carouselStep, clampIndex, thumbScrollBehavior, viewTypeLabel } from "./carouselNav";
 
 interface Render {
   url: string;
@@ -36,14 +37,16 @@ export function VehicleCarousel({ renders }: VehicleCarouselProps) {
 
   const go = useCallback((delta: number) => setIndex((i) => carouselStep(clampIndex(i, count), delta, count)), [count]);
 
-  // Keep the selected thumbnail in view, without moving the page.
+  const reducedMotion = usePrefersReducedMotion();
+
+  // Keep the selected thumbnail in view, without moving the page; no animated scroll under reduced motion.
   useEffect(() => {
     const strip = stripRef.current;
     const thumb = strip?.children[index] as HTMLElement | undefined;
     if (!strip || !thumb) return;
     const left = thumb.offsetLeft - strip.clientWidth / 2 + thumb.clientWidth / 2;
-    strip.scrollTo({ left, behavior: "smooth" });
-  }, [index]);
+    strip.scrollTo({ left, behavior: thumbScrollBehavior(reducedMotion) });
+  }, [index, reducedMotion]);
 
   if (count === 0) return null;
   const current = renders[index];

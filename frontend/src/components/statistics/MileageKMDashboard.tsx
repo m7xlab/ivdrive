@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useCallback } from "react";
 import { format, addDays } from "date-fns";
-import { Gauge, Loader2, TrendingUp } from "lucide-react";
+import { Gauge, TrendingUp } from "lucide-react";
 import {
   LineChart,
   Line,
@@ -16,6 +16,9 @@ import { api } from "@/lib/api";
 import { calculateStatisticsLimit } from "@/lib/periodLimit";
 import type { TimelineRange } from "./StatisticsShell";
 import { useLocale } from "@/lib/locale";
+import { Panel, PanelEmpty, PanelLoading } from "@/components/ui/Panel";
+import { CHART_COLORS, chartAxis, chartGrid, chartTooltip, chartValueAxis, lineSeries, seriesMotion } from "@/lib/chartTheme";
+import { usePrefersReducedMotion } from "@/lib/hooks/use-reduced-motion";
 
 export interface MileageKMDashboardProps {
   vehicleId: string;
@@ -69,6 +72,7 @@ const FORECAST_DAYS = 90;
 
 export function MileageKMDashboard({ vehicleId, dateRange }: MileageKMDashboardProps) {
   const { formatDistance, distanceLabel, kmToDisplay } = useLocale();
+  const reducedMotion = usePrefersReducedMotion();
   const [odometer, setOdometer] = useState<OdometerItem[]>([]);
   const [statsDaily, setStatsDaily] = useState<StatisticsRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -114,21 +118,11 @@ export function MileageKMDashboard({ vehicleId, dateRange }: MileageKMDashboardP
   }, [fetchData, toISOVal]);
 
   if (loading) {
-    return (
-      <div className="glass rounded-xl p-12 flex flex-col items-center justify-center gap-3">
-        <Loader2 className="h-10 w-10 animate-spin text-iv-muted" />
-        <p className="text-sm text-iv-muted">Loading mileage data...</p>
-      </div>
-    );
+    return <PanelLoading label="Loading mileage data..." />;
   }
 
   if (odometer.length === 0) {
-    return (
-      <div className="glass rounded-xl p-12 text-center">
-        <Gauge size={32} className="mx-auto mb-3 text-iv-muted" />
-        <p className="text-sm text-iv-muted">No odometer data for this period.</p>
-      </div>
-    );
+    return <PanelEmpty icon={Gauge}>No odometer data for this period.</PanelEmpty>;
   }
 
   const sorted = odometer.toSorted(
@@ -214,44 +208,36 @@ export function MileageKMDashboard({ vehicleId, dateRange }: MileageKMDashboardP
 
   return (
     <div className="space-y-6">
-      <div className="glass rounded-xl p-5">
-        <h3 className="text-sm font-medium text-iv-muted mb-4 flex items-center gap-2">
-          <Gauge size={14} /> Mileage ({distanceLabel})
-        </h3>
+      <Panel title={`Mileage (${distanceLabel})`} icon={Gauge}>
         <div className="h-[320px]">
           <ResponsiveContainer width="100%" height="100%">
             <LineChart
               data={combinedData}
-              margin={{ top: 8, right: 8, left: 8, bottom: 8 }}
+              margin={{ top: 8, right: 8, left: 8, bottom: 0 }}
             >
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--iv-border)" opacity={0.5} />
+              <CartesianGrid {...chartGrid} />
               <XAxis
                 dataKey="time"
                 tickFormatter={(v) => format(new Date(v), "d MMM")}
-                stroke="#8b8fa3"
-                fontSize={11}
-                tickLine={false}
-                axisLine={false}
+                {...chartAxis}
               />
               <YAxis
-                stroke="#8b8fa3"
-                fontSize={11}
-                tickLine={false}
-                axisLine={false}
+                {...chartValueAxis}
                 tickFormatter={(v) => {
                   const display = kmToDisplay(v);
                   return display >= 1000 ? `${(display / 1000).toFixed(0)}k` : `${Math.round(display)}`;
                 }}
                 domain={["auto", "auto"]}
               />
-              <Tooltip itemStyle={{ color: "var(--iv-text)" }}
+              <Tooltip
+                cursor={chartTooltip.cursor}
                 content={({ active, payload }) => {
                   if (!active || !payload?.length) return null;
                   const p = payload[0].payload;
                   const value = p.mileage ?? p.forecast;
                   const isForecast = p.mileage == null && p.forecast != null;
                   return (
-                    <div className="rounded-lg bg-iv-charcoal border border-iv-border px-3 py-2 shadow-xl">
+                    <div className="rounded-xl bg-iv-charcoal border border-iv-border px-3 py-2 shadow-xl tabular-nums">
                       <p className="text-xs text-iv-muted">{p.label}</p>
                       <p className="text-sm font-semibold text-iv-text">
                         {value != null ? formatDistance(value) : "—"}
@@ -267,31 +253,33 @@ export function MileageKMDashboard({ vehicleId, dateRange }: MileageKMDashboardP
                 type="monotone"
                 dataKey="mileage"
                 name="Mileage"
-                stroke="#4BA82E"
-                strokeWidth={2}
-                dot={{ r: 3 }}
+                stroke="var(--iv-green)"
+                {...lineSeries}
+                dot={{ r: 2.5, strokeWidth: 0, fill: "var(--iv-green)" }}
                 connectNulls
+                {...seriesMotion(reducedMotion)}
               />
               <Line
                 type="monotone"
                 dataKey="forecast"
                 name="Forecast"
-                stroke="#00D4FF"
-                strokeWidth={2}
+                stroke={CHART_COLORS.driving}
+                {...lineSeries}
                 strokeDasharray="5 5"
-                dot={{ r: 2 }}
+                dot={false}
                 connectNulls
+                {...seriesMotion(reducedMotion)}
               />
             </LineChart>
           </ResponsiveContainer>
         </div>
         {forecastCaption && (
-          <p className="text-xs text-iv-muted mt-3 flex items-center gap-1">
-            <TrendingUp size={12} />
+          <p className="text-xs text-iv-muted mt-3 flex items-center gap-1.5 tabular-nums">
+            <TrendingUp size={12} aria-hidden="true" />
             {forecastCaption}
           </p>
         )}
-      </div>
+      </Panel>
     </div>
   );
 }

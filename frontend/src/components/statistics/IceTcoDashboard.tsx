@@ -2,7 +2,24 @@
 
 import { useState, useEffect } from "react";
 import { api } from "@/lib/api";
-import { Loader2, Car } from "lucide-react";
+import { BarChart3, Car, Fuel, MapPin, PiggyBank, Route, TrendingUp, Zap } from "lucide-react";
+import { Panel, PanelLoading } from "@/components/ui/Panel";
+import { StatCard, StatGrid } from "@/components/ui/StatCard";
+import {
+  axisLabel,
+  BAR_RADIUS,
+  CHART_COLORS,
+  chartAxis,
+  chartBarTooltip,
+  chartGrid,
+  chartLegend,
+  chartMargin,
+  chartTooltip,
+  chartValueAxis,
+  lineSeries,
+  seriesMotion,
+} from "@/lib/chartTheme";
+import { usePrefersReducedMotion } from "@/lib/hooks/use-reduced-motion";
 import {
   LineChart,
   Line,
@@ -49,6 +66,7 @@ export function IceTcoDashboard({ vehicleId, dateRange }: { vehicleId: string; d
   const { fromEur, formatMoneyFromEur, formatDistance, currency } = useLocale();
   const [data, setData] = useState<IceTcoResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const motion = seriesMotion(usePrefersReducedMotion());
 
   useEffect(() => {
     const fetchData = async () => {
@@ -68,22 +86,14 @@ export function IceTcoDashboard({ vehicleId, dateRange }: { vehicleId: string; d
   }, [vehicleId, dateRange]);
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center py-12 glass rounded-2xl border border-iv-border p-6 mt-6">
-        <Loader2 className="h-8 w-8 animate-spin text-iv-muted" />
-      </div>
-    );
+    return <PanelLoading className="mt-6" />;
   }
 
   if (!data || data.trips.length === 0) {
     return (
-      <div className="glass rounded-2xl border border-iv-border p-6 mt-6">
-        <div className="flex items-center gap-2 mb-2">
-          <Car className="h-5 w-5 text-iv-muted" />
-          <h3 className="text-lg font-bold text-iv-text">ICE vs EV TCO Comparison</h3>
-        </div>
-        <p className="text-sm text-iv-text-muted">Not enough trip data for TCO comparison.</p>
-      </div>
+      <Panel title="ICE vs EV TCO Comparison" icon={Car} iconClassName="text-iv-muted" className="mt-6">
+        <p className="text-sm text-iv-muted">Not enough trip data for TCO comparison.</p>
+      </Panel>
     );
   }
 
@@ -107,71 +117,61 @@ export function IceTcoDashboard({ vehicleId, dateRange }: { vehicleId: string; d
   return (
     <div className="space-y-6 mt-6">
       {/* Summary cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        {[
-          { label: "Trips Analyzed", value: summary.total_trips, color: "text-iv-text" },
-          { label: "Total Distance", value: formatDistance(summary.total_distance_km, 1), color: "text-iv-text" },
-          { label: "EV Cost", value: formatMoneyFromEur(summary.total_ev_cost_eur), color: "text-iv-cyan" },
-          { label: "ICE Cost", value: formatMoneyFromEur(summary.total_ice_cost_eur), color: "text-iv-red" },
-        ].map((item) => (
-          <div key={item.label} className="glass rounded-xl border border-iv-border p-4 text-center">
-            <p className="text-xs text-iv-text-muted uppercase tracking-wider">{item.label}</p>
-            <p className={`text-xl font-bold mt-1 ${item.color}`}>{item.value}</p>
-          </div>
-        ))}
-      </div>
+      <StatGrid cols={4}>
+        <StatCard label="Trips Analyzed" icon={Route} value={summary.total_trips} />
+        <StatCard label="Total Distance" icon={MapPin} value={formatDistance(summary.total_distance_km, 1)} />
+        <StatCard label="EV Cost" icon={Zap} tone="driving" value={formatMoneyFromEur(summary.total_ev_cost_eur)} />
+        <StatCard label="ICE Cost" icon={Fuel} tone="danger" accent="text-iv-red" value={formatMoneyFromEur(summary.total_ice_cost_eur)} />
+      </StatGrid>
 
       {/* Savings highlight */}
-      <div className="glass rounded-xl border border-iv-green/30 bg-iv-green/5 p-4 text-center">
-        <p className="text-sm text-iv-text">
-          <span className="font-bold text-iv-green text-2xl">{formatMoneyFromEur(summary.total_savings_eur)}</span>
-          <span className="text-iv-text-muted ml-2">saved vs ICE ({formatMoneyFromEur(summary.electricity_price_eur_kwh)}/kWh vs {formatMoneyFromEur(summary.petrol_price_eur_l)}/L)</span>
+      <Panel padding="compact" className="text-center">
+        <p className="flex flex-wrap items-baseline justify-center gap-x-2 gap-y-1">
+          <PiggyBank size={18} className="self-center text-iv-green" aria-hidden="true" />
+          <span className="iv-stat-value text-3xl font-semibold text-iv-green">{formatMoneyFromEur(summary.total_savings_eur)}</span>
+          <span className="text-sm text-iv-muted tabular-nums">saved vs ICE ({formatMoneyFromEur(summary.electricity_price_eur_kwh)}/kWh vs {formatMoneyFromEur(summary.petrol_price_eur_l)}/L)</span>
         </p>
-      </div>
+      </Panel>
 
       {/* Cumulative TCO comparison */}
-      <div className="glass rounded-2xl border border-iv-border p-6">
-        <h3 className="text-lg font-bold text-iv-text mb-4">Cumulative TCO: EV vs ICE over Time</h3>
+      <Panel title="Cumulative TCO: EV vs ICE over Time" icon={TrendingUp}>
         <div className="h-72 w-full">
           <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={cumulativeData} margin={{ top: 10, right: 30, left: 0, bottom: 5 }}>
-              <CartesianGrid strokeDasharray="3 3" className="stroke-iv-border" />
-              <XAxis dataKey="date" className="text-iv-muted text-xs" />
-              <YAxis className="text-iv-muted text-xs" label={{ value: currency, angle: -90, position: 'insideLeft', style: { fill: 'var(--iv-muted)' } }} />
+            <LineChart data={cumulativeData} margin={chartMargin({ yLabel: true })}>
+              <CartesianGrid {...chartGrid} />
+              <XAxis dataKey="date" {...chartAxis} />
+              <YAxis {...chartValueAxis} label={axisLabel(currency, "y")} />
               <Tooltip
-                contentStyle={{ backgroundColor: "var(--iv-charcoal)", border: "1px solid var(--iv-border)", borderRadius: "8px" }}
-                itemStyle={{ color: "var(--iv-text)" }}
+                {...chartTooltip}
                 formatter={(value: number, name: string) => [formatMoney(value, currency), name]}
               />
-              <Legend wrapperStyle={{ paddingTop: "16px" }} />
-              <Line type="monotone" dataKey="ICE Cumulative" stroke="var(--iv-red)" strokeWidth={2} strokeDasharray="5 5" name="ICE (fuel)" />
-              <Line type="monotone" dataKey="EV Cumulative" stroke="var(--iv-cyan)" strokeWidth={2} name="EV (electric)" />
+              <Legend {...chartLegend} />
+              <Line type="monotone" dataKey="ICE Cumulative" stroke={CHART_COLORS.danger} {...lineSeries} strokeDasharray="5 5" name="ICE (fuel)" {...motion} />
+              <Line type="monotone" dataKey="EV Cumulative" stroke={CHART_COLORS.driving} {...lineSeries} name="EV (electric)" {...motion} />
             </LineChart>
           </ResponsiveContainer>
         </div>
-      </div>
+      </Panel>
 
       {/* Per-trip comparison */}
-      <div className="glass rounded-2xl border border-iv-border p-6">
-        <h3 className="text-lg font-bold text-iv-text mb-4">Per-Trip Cost Comparison (Recent 30)</h3>
+      <Panel title="Per-Trip Cost Comparison (Recent 30)" icon={BarChart3}>
         <div className="h-72 w-full">
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={savingsData} margin={{ top: 10, right: 30, left: 0, bottom: 30 }}>
-              <CartesianGrid strokeDasharray="3 3" className="stroke-iv-border" />
-              <XAxis dataKey="date" className="text-iv-muted text-xs" angle={-45} textAnchor="end" interval={0} />
-              <YAxis className="text-iv-muted text-xs" label={{ value: currency, angle: -90, position: 'insideLeft', style: { fill: 'var(--iv-muted)' } }} />
+            <BarChart data={savingsData} margin={chartMargin({ yLabel: true })}>
+              <CartesianGrid {...chartGrid} />
+              <XAxis dataKey="date" {...chartAxis} angle={-40} textAnchor="end" interval={0} height={64} minTickGap={0} />
+              <YAxis {...chartValueAxis} label={axisLabel(currency, "y")} />
               <Tooltip
-                contentStyle={{ backgroundColor: "var(--iv-charcoal)", border: "1px solid var(--iv-border)", borderRadius: "8px" }}
-                itemStyle={{ color: "var(--iv-text)" }}
+                {...chartBarTooltip}
                 formatter={(value: number, name: string) => [formatMoney(value, currency), name]}
               />
-              <Legend wrapperStyle={{ paddingTop: "16px" }} />
-              <Bar dataKey="ice" fill="var(--iv-red)" name="ICE Cost" opacity={0.6} radius={[2, 2, 0, 0]} />
-              <Bar dataKey="ev" fill="var(--iv-cyan)" name="EV Cost" radius={[2, 2, 0, 0]} />
+              <Legend {...chartLegend} />
+              <Bar dataKey="ice" fill={CHART_COLORS.danger} name="ICE Cost" fillOpacity={0.6} radius={BAR_RADIUS} {...motion} />
+              <Bar dataKey="ev" fill={CHART_COLORS.driving} name="EV Cost" radius={BAR_RADIUS} {...motion} />
             </BarChart>
           </ResponsiveContainer>
         </div>
-      </div>
+      </Panel>
     </div>
   );
 }

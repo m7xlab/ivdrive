@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { carouselStep, clampIndex, viewTypeLabel } from "../carouselNav";
+import { carouselStep, clampIndex, thumbScrollBehavior, viewTypeLabel } from "../carouselNav";
 
 describe("carouselStep", () => {
   it("wraps at both ends and survives an empty gallery", () => {
@@ -27,5 +27,12 @@ describe("clampIndex", () => {
     expect(clampIndex(2, 5)).toBe(2);
     expect(clampIndex(3, 0)).toBe(0);
     expect(clampIndex(-1, 3)).toBe(0);
+  });
+});
+
+describe("thumbScrollBehavior", () => {
+  it("jumps instead of animating the thumbnail strip under reduced motion (review of #272)", () => {
+    expect(thumbScrollBehavior(true)).toBe("auto");
+    expect(thumbScrollBehavior(false)).toBe("smooth");
   });
 });

@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { statisticsApi } from "@/lib/api/statistics";
-import { Loader2, Flame, Snowflake, Thermometer } from "lucide-react";
+import { Flame, Snowflake, Thermometer, LineChart as LineChartIcon } from "lucide-react";
 import {
   LineChart,
   Line,
@@ -14,9 +14,22 @@ import {
   ResponsiveContainer,
 } from "recharts";
 
-/** Heating is warm (orange), cooling is cold (cyan): the colour says what the climate system does. */
-const HEATING_COLOR = "#f97316";
-const COOLING_COLOR = "#00D4FF";
+import { Panel, PanelEmpty, PanelLoading } from "@/components/ui/Panel";
+import { StatCard, StatGrid } from "@/components/ui/StatCard";
+import {
+  axisLabel,
+  CHART_COLORS,
+  chartAxis,
+  chartGrid,
+  chartLegend,
+  chartMargin,
+  chartTooltip,
+  chartValueAxis,
+  seriesMotion,
+} from "@/lib/chartTheme";
+import { usePrefersReducedMotion } from "@/lib/hooks/use-reduced-motion";
+
+/* Heating is warm (orange), cooling is cold (cyan): CHART_COLORS.heating / .cooling, fixed on every page. */
 
 interface ByTempState {
   avg_kwh_100km: number | null;
@@ -54,6 +67,7 @@ export function ClimatePenaltyDashboard({
   const { formatConsumption, consumptionLabel, kwhPer100ToDisplay, usesFahrenheit } = useLocale();
   const [data, setData] = useState<ClimatePenaltyResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const motion = seriesMotion(usePrefersReducedMotion());
   const fromISO = dateRange?.from?.toISOString();
   const toISO = dateRange?.to?.toISOString();
 
@@ -74,18 +88,14 @@ export function ClimatePenaltyDashboard({
   }, [vehicleId, fromISO, toISO]);
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center py-12 glass rounded-2xl border border-iv-border p-6 mt-6">
-        <Loader2 className="h-8 w-8 animate-spin text-iv-muted" />
-      </div>
-    );
+    return <PanelLoading className="mt-6" />;
   }
 
   if (!data) {
     return (
-      <div className="glass rounded-2xl border border-iv-border p-6 mt-6">
-        <p className="text-sm text-iv-text-muted">No climate penalty data available.</p>
-      </div>
+      <PanelEmpty icon={Thermometer} className="mt-6">
+        No climate penalty data available.
+      </PanelEmpty>
     );
   }
 
@@ -106,155 +116,107 @@ export function ClimatePenaltyDashboard({
   return (
     <div className="space-y-6 mt-6">
       {/* Summary */}
-      <div className="glass rounded-2xl border border-iv-border p-6">
-        <div className="flex items-center gap-2 mb-2">
-          <Thermometer className="h-5 w-5 text-iv-cyan" />
-          <h3 className="text-lg font-bold text-iv-text">Climate Penalty Breakdown</h3>
-        </div>
-        <p className="text-sm text-iv-text-muted mb-1">{data.summary}</p>
-        <p className="text-xs text-iv-text-muted/70">
+      <Panel title="Climate Penalty Breakdown" icon={Thermometer}>
+        <p className="text-sm text-iv-text leading-relaxed">{data.summary}</p>
+        <p className="mt-1 text-xs text-iv-muted tabular-nums">
           {totalTrips} trips analyzed: {data.trips_heating} heating, {data.trips_cooling} cooling, {data.trips_off} climate off.{" "}
           Min {data.min_trips_threshold} HVAC-active trips required for a reliable penalty number.
         </p>
-      </div>
+      </Panel>
 
       {/* KPI cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <KPICard
-          icon={<Flame className="h-5 w-5 text-orange-400" />}
+      <StatGrid cols={3}>
+        <StatCard
+          icon={Flame}
           label="Heating Penalty"
           value={fmt(data.heating_penalty_kwh_100km)}
-          sublabel={
+          context={
             data.heating_penalty_kwh_100km === null
               ? `${data.trips_heating} heating trip${data.trips_heating === 1 ? "" : "s"} (need ≥${data.min_trips_threshold})`
               : `vs ${fmt(data.baseline_kwh_100km)} baseline`
           }
-          tone={data.heating_penalty_kwh_100km && data.heating_penalty_kwh_100km > 0 ? "penalty" : "neutral"}
+          tone="heating"
+          accent={data.heating_penalty_kwh_100km && data.heating_penalty_kwh_100km > 0 ? "text-[#f97316]" : "text-iv-text"}
         />
-        <KPICard
-          icon={<Snowflake className="h-5 w-5 text-iv-cyan" />}
+        <StatCard
+          icon={Snowflake}
           label="Cooling Penalty"
           value={fmt(data.cooling_penalty_kwh_100km)}
-          sublabel={
+          context={
             data.cooling_penalty_kwh_100km === null
               ? `${data.trips_cooling} cooling trip${data.trips_cooling === 1 ? "" : "s"} (need ≥${data.min_trips_threshold})`
               : `vs ${fmt(data.baseline_kwh_100km)} baseline`
           }
-          tone={data.cooling_penalty_kwh_100km && data.cooling_penalty_kwh_100km > 0 ? "penalty" : "neutral"}
+          tone="cooling"
+          accent={data.cooling_penalty_kwh_100km && data.cooling_penalty_kwh_100km > 0 ? "text-[#00D4FF]" : "text-iv-text"}
         />
-        <KPICard
-          icon={<Thermometer className="h-5 w-5 text-iv-text-muted" />}
+        <StatCard
+          icon={Thermometer}
           label="Baseline (Climate Off)"
           value={fmt(data.baseline_kwh_100km)}
-          sublabel={`${data.trips_off} trips — no HVAC active`}
+          context={`${data.trips_off} trips — no HVAC active`}
           tone="neutral"
         />
-      </div>
+      </StatGrid>
 
       {/* Chart */}
       {chartData.length > 0 ? (
-        <div className="glass rounded-2xl border border-iv-border p-6">
-          <h4 className="text-sm font-semibold text-iv-text mb-4">
-            Consumption by Outside Temperature & HVAC State
-          </h4>
+        <Panel title="Consumption by Outside Temperature & HVAC State" icon={LineChartIcon}>
           <div className="h-80 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={chartData} margin={{ top: 10, right: 20, left: 0, bottom: 5 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--iv-border)" />
+              <LineChart data={chartData} margin={chartMargin({ yLabel: true, xLabel: true })}>
+                <CartesianGrid {...chartGrid} />
                 <XAxis
                   dataKey="temperature"
-                  tick={{ fontSize: 12, fill: "var(--iv-text-muted)" }}
-                  label={{ value: usesFahrenheit ? "Outside °F" : "Outside °C", position: "insideBottom", offset: -2, style: { fill: "var(--iv-text-muted)", fontSize: 12 } }}
+                  {...chartAxis}
+                  label={axisLabel(usesFahrenheit ? "Outside °F" : "Outside °C", "x")}
                 />
-                <YAxis
-                  tick={{ fontSize: 12, fill: "var(--iv-text-muted)" }}
-                  label={{ value: consumptionLabel, angle: -90, position: "insideLeft", style: { fill: "var(--iv-text-muted)", fontSize: 12 } }}
-                />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: "var(--iv-surface)",
-                    border: "1px solid var(--iv-border)",
-                    borderRadius: "8px",
-                  }}
-                  labelStyle={{ color: "var(--iv-text)" }}
-                  itemStyle={{ color: "var(--iv-text)" }}
-                />
-                <Legend wrapperStyle={{ fontSize: 12, color: "var(--iv-text-muted)" }} />
+                <YAxis {...chartValueAxis} label={axisLabel(consumptionLabel, "y")} />
+                <Tooltip {...chartTooltip} />
+                <Legend {...chartLegend} />
                 <Line
                   type="monotone"
                   dataKey="HEATING"
-                  stroke={HEATING_COLOR}
+                  stroke={CHART_COLORS.heating}
                   strokeWidth={2.5}
                   dot={{ r: 3 }}
                   connectNulls
                   name="Heating active"
+                  {...motion}
                 />
                 <Line
                   type="monotone"
                   dataKey="COOLING"
-                  stroke={COOLING_COLOR}
+                  stroke={CHART_COLORS.cooling}
                   strokeWidth={2.5}
                   dot={{ r: 3 }}
                   connectNulls
                   name="Cooling active"
+                  {...motion}
                 />
                 <Line
                   type="monotone"
                   dataKey="OFF"
-                  stroke="var(--iv-green)"
+                  stroke={CHART_COLORS.charging}
                   strokeWidth={2}
                   dot={{ r: 2 }}
                   strokeDasharray="4 4"
                   connectNulls
                   name="Climate off (baseline)"
+                  {...motion}
                 />
               </LineChart>
             </ResponsiveContainer>
           </div>
           {!dataSufficient && (
-            <p className="text-xs text-iv-text-muted italic mt-3">
+            <p className="text-xs text-iv-muted italic mt-3">
               Penalty numbers suppressed when sample size is small — more trips with active climate will give a reliable number.
             </p>
           )}
-        </div>
+        </Panel>
       ) : (
-        <div className="glass rounded-2xl border border-iv-border p-6 text-center">
-          <p className="text-sm text-iv-text-muted">
-            No trips with matching climate state data in the selected period.
-          </p>
-        </div>
+        <PanelEmpty>No trips with matching climate state data in the selected period.</PanelEmpty>
       )}
-    </div>
-  );
-}
-
-function KPICard({
-  icon,
-  label,
-  value,
-  sublabel,
-  tone,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  value: string;
-  sublabel: string;
-  tone: "penalty" | "neutral";
-}) {
-  const accent =
-    tone === "penalty"
-      ? "border-iv-danger/30 bg-iv-danger/5"
-      : "border-iv-border";
-  return (
-    <div className={`rounded-2xl border p-5 ${accent}`}>
-      <div className="flex items-center gap-2 mb-3">
-        {icon}
-        <h4 className="text-xs uppercase tracking-wider text-iv-text-muted font-semibold">
-          {label}
-        </h4>
-      </div>
-      <p className="text-3xl font-bold text-iv-text mb-1">{value}</p>
-      <p className="text-xs text-iv-text-muted">{sublabel}</p>
     </div>
   );
 }
