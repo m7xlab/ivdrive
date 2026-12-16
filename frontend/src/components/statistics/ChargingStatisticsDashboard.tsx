@@ -48,7 +48,7 @@ interface TypeTotals {
 interface Economics {
   total_paid_eur: number;
   subscription_fees_eur: number;
-  subscription_savings_eur: number;
+  subscription_savings_eur: number | null;
   total_cost_with_fees_eur: number;
   by_type: Record<string, TypeTotals>;
   by_plan?: Array<{
@@ -213,7 +213,7 @@ export function ChargingStatisticsDashboard({
           icon={PiggyBank}
           tone="charging"
           accent="text-iv-text"
-          value={formatMoneyFromEur(economics?.subscription_savings_eur ?? 0)}
+          value={economics?.subscription_savings_eur != null ? formatMoneyFromEur(economics.subscription_savings_eur) : null}
           context="vs public walk-up rate"
         />
       </StatGrid>
