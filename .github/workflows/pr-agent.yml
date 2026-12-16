@@ -25,15 +25,28 @@ jobs:
       pull-requests: write
       contents: write
     steps:
-      # The action builds from pragent/pr-agent on Docker Hub; pull it authenticated (16 Dec outage
-      # of anonymous pulls on the runners).
+      # Pull PR-Agent's image authenticated. The published action (the-pr-agent/pr-agent v0.51.0) is a
+      # Docker action whose image is pulled during job setup, before any step can log in; on 16 Dec the
+      # runners' anonymous Docker Hub pulls failed for hours. So: log in, then run the same image the
+      # action's Dockerfile.github_action_dockerhub uses (FROM pragent/pr-agent:github_action) with the
+      # same inputs: every GITHUB_*/RUNNER_* variable, the event file and the config variables below.
       - name: Log in to Docker Hub
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: m7xlab
           password: ${{ secrets.DOCKERHUB_ACCESS_KEY }}
       - name: PR Agent
-        uses: the-pr-agent/pr-agent@e34269a5faca6de7c5ef29b0a8eee417ee3019d0 # v0.51.0
+        run: |
+          set -euo pipefail
+          env_file="$RUNNER_TEMP/pr-agent.env"
+          trap 'rm -f "$env_file"' EXIT   # it holds the API key and the token
+          # GitHub context plus every dotted PR-Agent setting (OPENAI.*, config.*, pr_reviewer.*, ...).
+          env | grep -E '^(GITHUB_|RUNNER_|CI=|[A-Za-z_]+\.[A-Za-z_.]+=)' > "$env_file"
+          docker run --rm \
+            --env-file "$env_file" \
+            -v "$GITHUB_EVENT_PATH:$GITHUB_EVENT_PATH:ro" \
+            -v "$GITHUB_WORKSPACE:/github/workspace" -w /github/workspace \
+            pragent/pr-agent:github_action
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OPENAI.KEY: ${{ secrets.PR_AGENT_API_KEY }}
