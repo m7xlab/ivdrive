@@ -302,3 +302,35 @@ async def test_a_hand_entered_charge_is_matched_like_a_collected_one(replay_sess
     rows = await _api_rows(replay_sessionmaker, vehicle_id)
     added = next(r for r in rows if r.energy_kwh == 15.4)
     assert added.geofence_id == home.id and added.cost_basis == "place_tariff" and added.place_manual is False
+
+
+@pytest.mark.asyncio
+async def test_a_duplicate_hand_entered_start_is_a_400_not_a_500(replay_sessionmaker, vehicle_id):
+    """Review of #257: the flush before matching must stay inside the IntegrityError handler."""
+    from app.api.v1.analytics import create_charging_session
+    from app.schemas.telemetry import ChargingSessionCreate
+    user = await _owner(replay_sessionmaker, vehicle_id)
+    body = ChargingSessionCreate(session_start=t("12:00"), session_end=t("13:00"), energy_kwh=10.0)
+    async with replay_sessionmaker() as s:
+        await create_charging_session(vehicle_id, body, s, user)
+    async with replay_sessionmaker() as s:
+        with pytest.raises(HTTPException) as e:
+            await create_charging_session(vehicle_id, body, s, user)
+    assert e.value.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_a_place_that_stopped_being_a_charging_place_adds_no_loss_to_billing_kwh(replay_sessionmaker, vehicle_id):
+    """Review of #257: the loss follows the flag, like the tariff."""
+    from app.api.v1.analytics import get_charging_economics
+    user = await _owner(replay_sessionmaker, vehicle_id)
+    home = await _add_place(replay_sessionmaker, user.id)                  # 10 % loss, 0.20 tariff
+    await replay(replay_sessionmaker, vehicle_id, _charge_32_to_80())
+    async with replay_sessionmaker() as s:
+        g = await s.get(Geofence, home.id)
+        g.is_charging_place = False                                         # tariff and loss fields kept
+        await s.commit()
+    async with replay_sessionmaker() as s:
+        econ = await get_charging_economics(vehicle_id, s, user, None, None)
+    places = {p.place_name: p for p in econ.by_place}
+    assert (places["Home"].total_kwh, places["Home"].billing_kwh, places["Home"].priced_sessions) == (36.96, 36.96, 0)

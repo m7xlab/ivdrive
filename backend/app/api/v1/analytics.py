@@ -185,9 +185,9 @@ async def create_charging_session(
         charging_type=payload.charging_type,
     )
     db.add(row)
-    await db.flush()
-    await assign_place_on_close(db, row, user.id)   # a hand-entered charge is matched like a collected one
     try:
+        await db.flush()
+        await assign_place_on_close(db, row, user.id)   # a hand-entered charge is matched like a collected one
         await db.commit()
     except IntegrityError:
         await db.rollback()
@@ -2209,7 +2209,9 @@ async def get_charging_economics(
         })
         pbucket["sessions_count"] += 1
         pbucket["total_kwh"] += energy
-        pbucket["billing_kwh"] += energy * (1.0 + float(place.charging_loss_pct or 0) / 100.0) if place else energy
+        # The loss applies only while the geofence is a charging place, like the tariff (review of #257).
+        pbucket["billing_kwh"] += (energy * (1.0 + float(place.charging_loss_pct or 0) / 100.0)
+                                   if place is not None and place.is_charging_place else energy)
         pbucket["total_cost"] += paid
         if cost_basis != COST_BASIS_NONE:
             pbucket["priced_sessions"] += 1
