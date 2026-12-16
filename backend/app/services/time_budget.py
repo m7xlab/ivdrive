@@ -25,7 +25,7 @@ import math
 import uuid
 from bisect import bisect_right
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Sequence
 
 from sqlalchemy import func, select
@@ -288,6 +288,13 @@ def build_stays(
         assert current is not None and current.last_poll_ts is not None
         return (ts - current.last_poll_ts).total_seconds() <= cap_seconds
 
+    def presumed_end(bound: datetime) -> datetime:
+        """End of a stay whose next poll is beyond the cap (or missing): the car was there at its last
+        poll and is presumed to have stayed up to half a cap longer, never past `bound`. Closing at the
+        last poll itself erased every single-poll stay (a 30-60 min stop is typically one poll)."""
+        assert current is not None and current.last_poll_ts is not None
+        return min(current.last_poll_ts + timedelta(seconds=cap_seconds / 2), bound)
+
     for p in polls:
         while pos_i < len(positions) and positions[pos_i].ts <= p.ts:
             pos = positions[pos_i]
@@ -297,7 +304,7 @@ def build_stays(
                 # The car left between its last parked poll and this moving poll (the first poll after
                 # a departure is often already a moving one); the midpoint is the same split as for a
                 # poll at another place, so a parked interval of driving is not credited to the place.
-                close(current.last_poll_ts + (p.ts - current.last_poll_ts) / 2 if within_cap(p.ts) else current.last_poll_ts)
+                close(current.last_poll_ts + (p.ts - current.last_poll_ts) / 2 if within_cap(p.ts) else presumed_end(p.ts))
             continue
         if pos is None:
             continue  # cannot place this poll
@@ -315,7 +322,7 @@ def build_stays(
             # poll; the midpoint is the honest split (extending to this poll credited the whole drive to
             # the old place; cutting at the last poll erased every single-poll stay). Over the cap: the
             # last poll there is all we know.
-            close(current.last_poll_ts + (p.ts - current.last_poll_ts) / 2 if within_cap(p.ts) else current.last_poll_ts)
+            close(current.last_poll_ts + (p.ts - current.last_poll_ts) / 2 if within_cap(p.ts) else presumed_end(p.ts))
         current = Stay(  # a geofence stay sits at the geofence centre, an unknown one at the poll position
             start=p.ts, end=p.ts, poll_count=1, key=key,
             latitude=gf.latitude if gf else pos.lat, longitude=gf.longitude if gf else pos.lon,
@@ -323,7 +330,7 @@ def build_stays(
             geofence_address=gf.address if gf else None, last_poll_ts=p.ts,
         )
     if current is not None:
-        close(window_to if within_cap(window_to) else current.last_poll_ts)
+        close(window_to if within_cap(window_to) else presumed_end(window_to))
     return stays
 
 
