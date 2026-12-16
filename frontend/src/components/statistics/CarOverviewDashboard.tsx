@@ -43,7 +43,7 @@ import {
   seriesMotion,
 } from "@/lib/chartTheme";
 import { usePrefersReducedMotion } from "@/lib/hooks/use-reduced-motion";
-import { Battery, Clock, ThermometerSnowflake, Bolt, MapPin, Cloud } from "lucide-react";
+import { Clock, ThermometerSnowflake, Bolt, MapPin, Cloud } from "lucide-react";
 import { cn } from "@/lib/cn";
 import type { TimelineRange } from "./StatisticsShell";
 import { formatSmartDuration } from "@/lib/format";
@@ -1247,8 +1247,7 @@ export function CarOverviewDashboard({
       </Panel>
 
       {/* Period summary (existing stats table + bar charts when available) */}
-      {/* ── Climate Penalty ── */}
-      <SectionHeading icon={ThermometerSnowflake}>Climate Penalty</SectionHeading>
+      {/* ── Climate Penalty (the Panel title is the section label) ── */}
       <Panel
         title="Climate Penalty"
         icon={ThermometerSnowflake}
@@ -1296,9 +1295,8 @@ export function CarOverviewDashboard({
         )}
       </Panel>
 
-      {/* ── Vampire Drain ── */}
-      <SectionHeading icon={BatteryLow}>Vampire Drain</SectionHeading>
-      <Panel title="Vampire Drain (Parked Standby)" icon={Battery}>
+      {/* ── Vampire Drain (the Panel title is the section label) ── */}
+      <Panel title="Vampire Drain (Parked Standby)" icon={BatteryLow}>
         {vampireDrain == null ? (
           <p className="text-sm text-iv-muted">Vampire drain will appear once parked samples are loaded.</p>
         ) : vampireDrain.has_data ? (
