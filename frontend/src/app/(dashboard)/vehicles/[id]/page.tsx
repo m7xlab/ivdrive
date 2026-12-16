@@ -137,6 +137,8 @@ import { VehicleChargingPanel } from "@/components/statistics/VehicleChargingPan
 import { TripsDashboard } from "@/components/statistics/TripsDashboard";
 
 import { HVACCostCard } from "@/components/statistics/HVACCostCard";
+import { KpiCard } from "@/components/statistics/KpiCard";
+import { describeCostBasis, formatHours, kpiText, type CostBasis } from "@/lib/kpi";
 
 import { VehicleCarousel } from "@/components/vehicle/VehicleCarousel";
 
@@ -314,50 +316,43 @@ interface MaintenanceItem {
 interface OdometerItem { captured_at: string; mileage_in_km: number }
 
 
+/** GET /vehicles/{id}/analytics/advanced-overview: every figure is for `period` only and null when
+ *  it cannot be computed (`notes` says why). The legacy keys stay, now nullable. */
 interface AdvancedAnalytics {
-
+  period: { from: string; to: string; days: number };
+  notes: string[];
+  kpis: {
+    distance_km: { value: number | null; trips: number };
+    trips: { value: number };
+    driving_hours: { value: number | null; trips: number };
+    energy_used_kwh: { value: number | null; trips: number };
+    consumption_kwh_100km: { value: number | null; trips: number; distance_km: number | null };
+    charging_sessions: { value: number };
+    energy_charged_kwh: { value: number | null; sessions: number };
+    charging_cost_eur: { value: number | null; cost_basis: CostBasis };
+    cost_per_100km_eur: { value: number | null; distance_km: number | null };
+    phantom_drain_pct_per_day: { value: number | null; samples: number; parked_hours: number | null };
+    ice_equivalent_cost_eur: { value: number | null; ice_l_per_100km: number | null; petrol_eur_l: number | null; distance_km: number | null };
+    soc_range_pct: { min: number | null; max: number | null; samples: number };
+    data_coverage_pct: { value: number | null; polls: number; max_gap_hours: number };
+  };
   efficiency: {
-
-    avg_kwh_100km: number;
-
-    cold_penalty_pct: number;
-
-    cold_eff_kwh_100km: number;
-
-    warm_eff_kwh_100km: number;
-
+    avg_kwh_100km: number | null;
+    cold_penalty_pct: number | null;
+    cold_eff_kwh_100km: number | null;
+    warm_eff_kwh_100km: number | null;
+    cold_trips: number;
+    warm_trips: number;
   };
-
-  trip_types: {
-
-    short_pct: number;
-
-    medium_pct: number;
-
-    long_pct: number;
-
-  };
-
-  phantom_drain: {
-
-    pct_per_day: number;
-    sample_count: number;
-    has_data: boolean;
-
-  };
-
-  energy_prices?: {
-
+  trip_types: { short_pct: number | null; medium_pct: number | null; long_pct: number | null; trips: number };
+  phantom_drain: { pct_per_day: number | null; sample_count: number; has_data: boolean };
+  energy_prices: {
     country_code: string;
-
-    electricity_eur_kwh: number;
-
-    petrol_eur_l: number;
-
-    user_avg_electricity_eur_kwh?: number | null;
-
+    electricity_eur_kwh: number | null;
+    petrol_eur_l: number | null;
+    user_avg_electricity_eur_kwh: number | null;
+    user_priced_sessions: number;
   };
-
 }
 
 
@@ -1822,17 +1817,9 @@ export default function VehicleDetailPage() {
 
         
 
-        const recentTrips = trips.filter(t => new Date(t.start_date) >= thirtyDaysAgo);
-
         const recentSessions = sessions.filter(s => new Date(s.session_start) >= thirtyDaysAgo);
 
 
-
-        const totalKm = recentTrips.reduce((acc, t) => acc + ((t as { distance_km?: number | null }).distance_km ?? (t.end_odometer && t.start_odometer ? t.end_odometer - t.start_odometer : 0)), 0);
-
-        const totalChargedKwh = recentSessions.reduce((acc, s) => acc + (s.energy_kwh || 0), 0);
-
-        
         // Charging Mix: AC vs DC split of the last 30 days' charging sessions (by count, not energy).
         // acPercent = sessions explicitly tagged "AC"; dcPercent is the remainder, so any session
         // with a null/unknown charging_type is counted as DC.
@@ -1846,496 +1833,251 @@ export default function VehicleDetailPage() {
 
 
 
-        const analytics = advancedAnalytics || {
-
-          efficiency: { avg_kwh_100km: 18.5, cold_penalty_pct: 15, cold_eff_kwh_100km: 22.5, warm_eff_kwh_100km: 16.2 },
-
-          trip_types: { short_pct: 0, medium_pct: 0, long_pct: 0 },
-
-          phantom_drain: { pct_per_day: 0, sample_count: 0, has_data: false },
-
-          energy_prices: { country_code: "LT", electricity_eur_kwh: 0.25, petrol_eur_l: 1.65 }
-
-        };
-
-
-
-        const activeElecPrice = analytics.energy_prices?.electricity_eur_kwh || 0.25;
-
-        const activePetrolPrice = analytics.energy_prices?.petrol_eur_l || 1.65;
-
-        const activeCountry = analytics.energy_prices?.country_code || "LT";
-
-        const userAvgElecPrice = analytics.energy_prices?.user_avg_electricity_eur_kwh;
-
-        
-
-        // Cost is calculated using real energy prices from our backend
-
-        const estTotalCost = (totalKm / 100) * analytics.efficiency.avg_kwh_100km * activeElecPrice;
-
-        const costPer100km = analytics.efficiency.avg_kwh_100km * activeElecPrice;
-
-        
-
-        const realTotalCost = userAvgElecPrice ? (totalKm / 100) * analytics.efficiency.avg_kwh_100km * userAvgElecPrice : null;
-
-
+        // Everything below comes from the period-filtered backend panel. A null figure is shown
+        // as "—  no data"; nothing is defaulted or invented on this side either.
+        const a = advancedAnalytics;
+        const k = a?.kpis;
+        const days = a?.period?.days ?? 30;
+        const periodLabel = `Last ${Number.isInteger(days) ? days : days.toFixed(1)} days`;
+        const country = a?.energy_prices?.country_code || null;
+        const nTrips = (n: number) => `based on ${n} trip${n === 1 ? "" : "s"}`;
+        const costBasisText = describeCostBasis(k?.charging_cost_eur.cost_basis, formatMoneyFromEur, country);
+        const drain = k?.phantom_drain_pct_per_day;
+        const ice = k?.ice_equivalent_cost_eur;
+        const iceContext = !ice
+          ? null
+          : ice.ice_l_per_100km == null
+            ? "set a comparison car's L/100 km in calibration"
+            : ice.petrol_eur_l == null
+              ? `no petrol price on file for ${country ?? "your country"}`
+              : `${per100ToDisplay(ice.ice_l_per_100km).toFixed(1)} L/${per100Label} at ${formatMoneyFromEur(ice.petrol_eur_l, 2)}/L`;
 
         return (
-
           <div className="space-y-6">
+            <div className="flex items-baseline gap-3 flex-wrap">
+              <h2 className="text-xl font-bold text-iv-text flex items-center gap-2">
+                <BarChart3 className="w-6 h-6 text-iv-cyan" />
+                Advanced Analytics
+              </h2>
+              <span className="text-xs font-medium text-iv-muted">{periodLabel}</span>
+              {!a && !loading && (
+                <span className="text-xs text-iv-warning">analytics could not be loaded</span>
+              )}
+            </div>
 
-            <h2 className="text-xl font-bold text-iv-text flex items-center gap-2">
+            <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4">
+              <KpiCard
+                title="Distance"
+                icon={<Car size={14} className="text-iv-cyan" />}
+                value={kpiText(k?.distance_km.value, (v) => kmToDisplay(v).toFixed(0))}
+                unit={distanceLabel}
+                context={k ? nTrips(k.distance_km.trips) : null}
+                how="Sum of the distance of trips that started in the period. Trips without a distance are left out and listed in the notes."
+              />
+              <KpiCard
+                title="Trips"
+                icon={<MapPin size={14} className="text-iv-cyan" />}
+                value={k ? String(k.trips.value) : null}
+                context={k && k.trips.value > k.distance_km.trips ? `${k.trips.value - k.distance_km.trips} without a distance` : null}
+                how="Trips that started in the period, including ones the collector could not measure."
+              />
+              <KpiCard
+                title="Driving time"
+                icon={<Clock size={14} className="text-iv-cyan" />}
+                value={kpiText(k?.driving_hours.value, formatHours)}
+                context={k ? nTrips(k.driving_hours.trips) : null}
+                how="Sum of (end − start) over the period's trips that have an end time."
+              />
+              <KpiCard
+                title="Energy used"
+                icon={<Zap size={14} className="text-iv-warning" />}
+                value={kpiText(k?.energy_used_kwh.value, (v) => v.toFixed(1))}
+                unit="kWh"
+                context={k ? nTrips(k.energy_used_kwh.trips) : null}
+                how="Sum of kWh consumed over trips with both a distance and an energy figure (SoC drop × usable battery capacity)."
+              />
+              <KpiCard
+                title="Avg consumption"
+                icon={<Gauge size={14} className="text-iv-cyan" />}
+                accent="text-iv-cyan"
+                value={kpiText(k?.consumption_kwh_100km.value, (v) => per100ToDisplay(v).toFixed(1))}
+                unit={consumptionLabel}
+                context={k && k.consumption_kwh_100km.value != null ? `${nTrips(k.consumption_kwh_100km.trips)}, ${formatDistance(k.consumption_kwh_100km.distance_km, 0)}` : null}
+                how="Total kWh ÷ total km × 100 over trips with both figures: distance-weighted, not an average of per-trip ratios (short trips would inflate that)."
+              />
+              <KpiCard
+                title="Charging sessions"
+                icon={<Plug size={14} className="text-iv-green" />}
+                value={k ? String(k.charging_sessions.value) : null}
+                how="Charging sessions that started in the period."
+              />
+              <KpiCard
+                title="Energy charged"
+                icon={<BatteryChargingIcon size={14} className="text-iv-green" />}
+                value={kpiText(k?.energy_charged_kwh.value, (v) => v.toFixed(1))}
+                unit="kWh"
+                context={k ? `${k.energy_charged_kwh.sessions} session${k.energy_charged_kwh.sessions === 1 ? "" : "s"} with an energy figure` : null}
+                how="Sum of energy over the period's charging sessions that have an energy figure."
+              />
+              <KpiCard
+                title="Charging cost"
+                icon={<WalletIcon size={14} className="text-iv-text" />}
+                value={kpiText(k?.charging_cost_eur.value, (v) => formatMoneyFromEur(v, 2))}
+                context={costBasisText}
+                how="Per session: the cost you entered; otherwise kWh × your own average €/kWh from priced sessions; otherwise kWh × the country reference price. Unknown when any session's energy cannot be priced."
+              />
+              <KpiCard
+                title={`Cost / ${per100Label}`}
+                icon={<EuroIcon size={14} className="text-iv-text" />}
+                value={kpiText(k?.cost_per_100km_eur.value, (v) => formatMoneyFromEur(per100ToDisplay(v), 2))}
+                context={k && k.cost_per_100km_eur.value != null ? `over ${formatDistance(k.cost_per_100km_eur.distance_km, 0)}` : null}
+                how="Charging cost ÷ distance driven × 100. Needs both figures for the period."
+              />
+              <KpiCard
+                title="Phantom drain"
+                icon={<ZapOff size={14} className="text-iv-text" />}
+                value={kpiText(drain?.value, (v) => v.toFixed(1))}
+                unit="% / day"
+                context={drain && drain.value != null ? `${drain.samples} parked interval${drain.samples === 1 ? "" : "s"}, ${drain.parked_hours ?? 0} h parked` : "needs still parks of 1–72 h with SoC at both trip ends"}
+                how="SoC lost between a trip's end and the next trip's start while the car stayed still and did not charge, hour-weighted, × 24."
+              />
+              <KpiCard
+                title="ICE equivalent"
+                icon={<LeafyGreenIcon size={14} className="text-iv-green" />}
+                value={kpiText(ice?.value, (v) => formatMoneyFromEur(v, 0))}
+                context={iceContext}
+                how="Distance driven × the L/100 km you set for a comparable petrol car × the latest Euro95 price on file for your country."
+              />
+              <KpiCard
+                title="Battery SoC range"
+                icon={<Battery size={14} className="text-iv-green" />}
+                value={k && k.soc_range_pct.min != null && k.soc_range_pct.max != null ? `${k.soc_range_pct.min.toFixed(0)}–${k.soc_range_pct.max.toFixed(0)}` : null}
+                unit="%"
+                context={k && k.soc_range_pct.samples > 0 ? `${k.soc_range_pct.samples} readings` : null}
+                how="Lowest and highest state of charge seen in the period: trip and session start/end levels and charging polls."
+              />
+              <KpiCard
+                title="Data coverage"
+                icon={<Activity size={14} className="text-iv-cyan" />}
+                value={kpiText(k?.data_coverage_pct.value, (v) => v.toFixed(0))}
+                unit="%"
+                context={k ? `${k.data_coverage_pct.polls} polls` : null}
+                how="Share of the period with a poll at most 1 h after the previous one. A gap longer than 1 h is not covered."
+              />
+              <KpiCard
+                title="Cold-weather penalty"
+                icon={<ThermometerSnowflake size={14} className="text-iv-warning" />}
+                accent="text-iv-warning"
+                value={kpiText(a?.efficiency.cold_penalty_pct, (v) => `${v >= 0 ? "+" : ""}${v.toFixed(0)}`)}
+                unit="%"
+                context={a ? `${a.efficiency.cold_trips} cold (<${formatTemp(7)}), ${a.efficiency.warm_trips} warm (>${formatTemp(12)}) trips` : null}
+                how="Consumption below 7 °C vs above 12 °C, each distance-weighted over its own trips. Needs trips on both sides."
+              />
+            </div>
 
-              <BarChart3 className="w-6 h-6 text-iv-cyan" />
-
-              Advanced Analytics (30 Days)
-
-            </h2>
-
-            
+            {a && a.notes.length > 0 && (
+              <ul className="text-[11px] text-iv-muted list-disc pl-5 space-y-0.5">
+                {a.notes.map((n) => <li key={n}>{n}</li>)}
+              </ul>
+            )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-
-              
-
               <div className="glass p-5 rounded-2xl border border-iv-border relative overflow-hidden group">
-
                 <div className="absolute top-0 right-0 p-4 opacity-10 group-hover:opacity-20 transition-opacity">
-
-                  <TrendingUp size={80} className="text-iv-green" />
-
-                </div>
-
-                <h3 className="text-sm font-medium text-iv-muted flex items-center gap-2 mb-1">
-
-                  <LeafyGreenIcon className="text-iv-green" size={16} /> Efficiency
-
-                </h3>
-
-                <div className="flex items-baseline gap-2 mt-2">
-
-                  <span className="text-3xl font-bold text-iv-text">{per100ToDisplay(analytics.efficiency.avg_kwh_100km).toFixed(1)}</span>
-
-                  <span className="text-sm text-iv-muted">{consumptionLabel}</span>
-
-                </div>
-
-                <div className="mt-3 flex items-center gap-2 text-xs font-medium text-iv-muted">
-
-                   <span>Real-world average</span>
-
-                </div>
-
-              </div>
-
-
-
-              <div className="glass p-5 rounded-2xl border border-iv-border relative overflow-hidden group">
-
-                <div className="absolute top-0 right-0 p-4 opacity-10 group-hover:opacity-20 transition-opacity">
-
                   <BatteryChargingIcon size={80} className="text-iv-cyan" />
-
                 </div>
-
                 <h3 className="text-sm font-medium text-iv-muted flex items-center gap-2 mb-1">
-
                   <Zap size={16} className="text-iv-cyan" /> Charging Mix
-
                 </h3>
-
-                <div className="flex items-center gap-4 mt-3">
-
-                  <div className="relative h-12 w-12 rounded-full border-4 border-iv-cyan" 
-
-                       style={{ borderColor: `conic-gradient(var(--iv-cyan) ${acPercent}%, var(--iv-warning) 0)` }}>
-
-                    <svg viewBox="0 0 36 36" className="h-full w-full -rotate-90">
-
-                      <path d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" fill="none" stroke="var(--iv-warning)" strokeWidth="4" />
-
-                      <path d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" fill="none" stroke="var(--iv-cyan)" strokeWidth="4" strokeDasharray={`${acPercent}, 100`} />
-
-                    </svg>
-
-                    <div className="absolute inset-0 flex items-center justify-center text-[10px] font-bold text-iv-text">{totalSessionsCount}</div>
-
+                {totalSessionsCount > 0 ? (
+                  <div className="flex items-center gap-4 mt-3">
+                    <div className="relative h-12 w-12 rounded-full">
+                      <svg viewBox="0 0 36 36" className="h-full w-full -rotate-90">
+                        <path d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" fill="none" stroke="var(--iv-warning)" strokeWidth="4" />
+                        <path d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" fill="none" stroke="var(--iv-cyan)" strokeWidth="4" strokeDasharray={`${acPercent}, 100`} />
+                      </svg>
+                      <div className="absolute inset-0 flex items-center justify-center text-[10px] font-bold text-iv-text">{totalSessionsCount}</div>
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2 text-sm">
+                        <span className="w-2 h-2 rounded-full bg-iv-cyan"></span>
+                        <span className="font-semibold text-iv-text">{acPercent}% AC</span>
+                      </div>
+                      <div className="flex items-center gap-2 text-sm mt-1">
+                        <span className="w-2 h-2 rounded-full bg-iv-warning"></span>
+                        <span className="font-semibold text-iv-text">{dcPercent}% DC</span>
+                      </div>
+                    </div>
                   </div>
-
-                  <div>
-
-                    <div className="flex items-center gap-2 text-sm">
-
-                      <span className="w-2 h-2 rounded-full bg-iv-cyan"></span>
-
-                      <span className="font-semibold text-iv-text">{acPercent}% AC</span>
-
-                    </div>
-
-                    <div className="flex items-center gap-2 text-sm mt-1">
-
-                      <span className="w-2 h-2 rounded-full bg-iv-warning"></span>
-
-                      <span className="font-semibold text-iv-text">{dcPercent}% DC</span>
-
-                    </div>
-
-                  </div>
-
-                </div>
-                <div className="mt-3 flex items-center gap-2 text-xs font-medium text-iv-muted">
-                  <span>AC vs DC · last 30 days ({totalSessionsCount} sessions)</span>
-                </div>
-              </div>
-
-
-
-              <div className="glass p-5 rounded-2xl border border-iv-border relative overflow-hidden group">
-
-                 <div className="absolute top-0 right-0 p-4 opacity-10 group-hover:opacity-20 transition-opacity">
-
-                  <EuroIcon size={80} className="text-iv-text" />
-
-                </div>
-
-                <h3 className="text-sm font-medium text-iv-muted flex items-center gap-2 mb-1">
-
-                  <WalletIcon size={16} className="text-iv-text" /> Running Cost
-
-                </h3>
-
-                {realTotalCost !== null ? (
-
-                  <>
-
-                    <div className="flex items-baseline gap-2 mt-2">
-
-                      <span className="text-2xl font-bold text-iv-muted line-through opacity-70">{formatMoneyFromEur(estTotalCost, 0)}</span>
-
-                      <span className="text-3xl font-bold text-iv-text">{formatMoneyFromEur(realTotalCost, 0)}</span>
-
-                      <span className="text-sm text-iv-muted">est. total</span>
-
-                    </div>
-
-                    <div className="mt-3 text-xs font-medium text-iv-muted">
-
-                      ~ <span className="text-iv-text font-semibold">{formatMoneyFromEur(per100ToDisplay(analytics.efficiency.avg_kwh_100km * userAvgElecPrice!))}</span> / {per100Label}
-
-                    </div>
-
-                    <div className="mt-1 text-[10px] text-iv-muted opacity-60">
-
-                      Based on your actual avg {formatMoneyFromEur(userAvgElecPrice!)}/kWh (vs {activeCountry} avg {formatMoneyFromEur(activeElecPrice)})
-
-                    </div>
-
-                  </>
-
                 ) : (
-
-                  <>
-
-                    <div className="flex items-baseline gap-2 mt-2">
-
-                      <span className="text-3xl font-bold text-iv-text">{formatMoneyFromEur(estTotalCost, 0)}</span>
-
-                      <span className="text-sm text-iv-muted">est. total</span>
-
-                    </div>
-
-                    <div className="mt-3 text-xs font-medium text-iv-muted">
-
-                      ~ <span className="text-iv-text font-semibold">{formatMoneyFromEur(per100ToDisplay(costPer100km))}</span> / {per100Label}
-
-                    </div>
-
-                    <div className="mt-1 text-[10px] text-iv-muted opacity-60">
-
-                      Based on {activeCountry} avg {formatMoneyFromEur(activeElecPrice)}/kWh
-
-                    </div>
-
-                  </>
-
+                  <div className="flex items-baseline gap-2 mt-3">
+                    <span className="text-3xl font-bold text-iv-muted">—</span>
+                    <span className="text-sm text-iv-muted">no data</span>
+                  </div>
                 )}
-
+                <div className="mt-3 flex items-center gap-2 text-xs font-medium text-iv-muted">
+                  <span>AC vs DC by session count · last 30 days ({totalSessionsCount} sessions)</span>
+                </div>
               </div>
 
-
-
               <div className="glass p-5 rounded-2xl border border-iv-border relative overflow-hidden group">
-
-                 <div className="absolute top-0 right-0 p-4 opacity-10 group-hover:opacity-20 transition-opacity">
-
+                <div className="absolute top-0 right-0 p-4 opacity-10 group-hover:opacity-20 transition-opacity">
                   <ThermometerSnowflake size={80} className="text-iv-cyan" />
-
                 </div>
-
                 <h3 className="text-sm font-medium text-iv-muted flex items-center gap-2 mb-1">
-
                   <Thermometer size={16} className="text-iv-cyan" /> Cold Weather Impact
-
                 </h3>
-
                 <div className="flex items-baseline gap-2 mt-2">
-
-                  <span className="text-3xl font-bold text-iv-warning">+{analytics.efficiency.cold_penalty_pct}%</span>
-
-                  <span className="text-sm text-iv-muted">consumption</span>
-
-                </div>
-
-                <div className="mt-3 flex flex-col gap-1 text-xs">
-
-                  <div className="flex justify-between">
-
-                    <span className="text-iv-muted">Cold (&lt;{formatTemp(7)})</span>
-
-                    <span className="font-mono text-iv-text">{formatConsumption(analytics.efficiency.cold_eff_kwh_100km)}</span>
-
-                  </div>
-
-                   <div className="flex justify-between">
-
-                    <span className="text-iv-muted">Warm (&gt;{formatTemp(12)})</span>
-
-                    <span className="font-mono text-iv-text">{formatConsumption(analytics.efficiency.warm_eff_kwh_100km)}</span>
-
-                  </div>
-
-                </div>
-
-              </div>
-
-
-
-              {/* HVAC Cost metric card */}
-
-              <HVACCostCard vehicleId={vehicleId} />
-
-
-
-               <div className="glass p-5 rounded-2xl border border-iv-border relative overflow-hidden group">
-
-                 <h3 className="text-sm font-medium text-iv-muted flex items-center gap-2 mb-3">
-
-                  <MapPin size={16} className="text-iv-text" /> Trip Types
-
-                </h3>
-
-                <div className="space-y-3">
-
-                   <div>
-
-                     <div className="flex justify-between text-xs mb-1">
-
-                       <span className="text-iv-muted">Short / City (&lt;{formatDistance(15)})</span>
-
-                       <span className="text-iv-text font-mono">{analytics.trip_types.short_pct}%</span>
-
-                     </div>
-
-                     <div className="h-1.5 w-full bg-iv-surface rounded-full overflow-hidden">
-
-                       <div className="h-full bg-iv-cyan" style={{ width: `${analytics.trip_types.short_pct}%` }} />
-
-                     </div>
-
-                   </div>
-
-                   <div>
-
-                     <div className="flex justify-between text-xs mb-1">
-
-                       <span className="text-iv-muted">Commute ({formatDistance(15)}-{formatDistance(80)})</span>
-
-                       <span className="text-iv-text font-mono">{analytics.trip_types.medium_pct}%</span>
-
-                     </div>
-
-                     <div className="h-1.5 w-full bg-iv-surface rounded-full overflow-hidden">
-
-                       <div className="h-full bg-iv-green" style={{ width: `${analytics.trip_types.medium_pct}%` }} />
-
-                     </div>
-
-                   </div>
-
-                   <div>
-
-                     <div className="flex justify-between text-xs mb-1">
-
-                       <span className="text-iv-muted">Long Haul (&gt;{formatDistance(80)})</span>
-
-                       <span className="text-iv-text font-mono">{analytics.trip_types.long_pct}%</span>
-
-                     </div>
-
-                     <div className="h-1.5 w-full bg-iv-surface rounded-full overflow-hidden">
-
-                       <div className="h-full bg-iv-warning" style={{ width: `${analytics.trip_types.long_pct}%` }} />
-
-                     </div>
-
-                   </div>
-
-                </div>
-
-              </div>
-
-
-
-              <div className="glass p-5 rounded-2xl border border-iv-border relative overflow-hidden group">
-
-                 <div className="absolute top-0 right-0 p-4 opacity-10 group-hover:opacity-20 transition-opacity">
-
-                  <ZapOff size={80} className="text-iv-text" />
-
-                </div>
-
-                <h3 className="text-sm font-medium text-iv-muted flex items-center gap-2 mb-1">
-
-                  <ZapOff size={16} className="text-iv-text" /> Phantom Drain
-
-                </h3>
-
-                <div className="flex items-baseline gap-2 mt-2">
-
-                  {analytics.phantom_drain?.has_data ? (
+                  {a?.efficiency.cold_penalty_pct != null ? (
                     <>
-                      <span className="text-3xl font-bold text-iv-text">{analytics.phantom_drain.pct_per_day.toFixed(1)}</span>
-                      <span className="text-sm text-iv-muted">% / 24 h parked</span>
+                      <span className="text-3xl font-bold text-iv-warning">{a.efficiency.cold_penalty_pct >= 0 ? "+" : ""}{a.efficiency.cold_penalty_pct.toFixed(0)}%</span>
+                      <span className="text-sm text-iv-muted">consumption</span>
                     </>
                   ) : (
                     <>
                       <span className="text-3xl font-bold text-iv-muted">—</span>
-                      <span className="text-sm text-iv-muted">not enough samples</span>
+                      <span className="text-sm text-iv-muted">no data</span>
                     </>
                   )}
-
                 </div>
-
-                <div className="mt-3 text-[10px] text-iv-muted">Real-world standby loss</div>
-
-                <div className="mt-1 text-[10px] text-iv-muted flex items-center gap-1">
-
-                   {analytics.phantom_drain?.has_data
-                     ? `${analytics.phantom_drain.sample_count ?? 0} parked intervals`
-                     : "Needs still parks with SoC at both trip ends"}
-
-                </div>
-
-              </div>
-
-
-
-              <div className="glass p-5 rounded-2xl border border-iv-border relative overflow-hidden group">
-
-                <div className="absolute top-0 right-0 p-4 opacity-10 group-hover:opacity-20 transition-opacity">
-
-                  <Plug size={80} className="text-iv-green" />
-
-                </div>
-
-                <h3 className="text-sm font-medium text-iv-muted flex items-center gap-2 mb-1">
-
-                  <Plug size={16} className="text-iv-green" /> Total Energy Added
-
-                </h3>
-
-                 <div className="flex items-baseline gap-2 mt-2">
-
-                  <span className="text-3xl font-bold text-iv-text">{totalChargedKwh.toFixed(1)}</span>
-
-                  <span className="text-sm text-iv-muted">kWh</span>
-
-                </div>
-
                 <div className="mt-3 flex flex-col gap-1 text-xs">
-
                   <div className="flex justify-between">
-
-                    <span className="text-iv-muted">Avg / Session</span>
-
-                    <span className="font-mono text-iv-text">{(totalChargedKwh / (totalSessionsCount || 1)).toFixed(1)} kWh</span>
-
+                    <span className="text-iv-muted">Cold (&lt;{formatTemp(7)}) · {a?.efficiency.cold_trips ?? 0} trips</span>
+                    <span className="font-mono text-iv-text">{a?.efficiency.cold_eff_kwh_100km != null ? formatConsumption(a.efficiency.cold_eff_kwh_100km) : "—"}</span>
                   </div>
-
                   <div className="flex justify-between">
-
-                    <span className="text-iv-muted">Equivalent</span>
-
-                    <span className="font-mono text-iv-text">~{(totalChargedKwh / 77).toFixed(1)} full charges</span>
-
+                    <span className="text-iv-muted">Warm (&gt;{formatTemp(12)}) · {a?.efficiency.warm_trips ?? 0} trips</span>
+                    <span className="font-mono text-iv-text">{a?.efficiency.warm_eff_kwh_100km != null ? formatConsumption(a.efficiency.warm_eff_kwh_100km) : "—"}</span>
                   </div>
-
                 </div>
-
               </div>
 
-
+              {/* HVAC Cost metric card */}
+              <HVACCostCard vehicleId={vehicleId} />
 
               <div className="glass p-5 rounded-2xl border border-iv-border relative overflow-hidden group">
-
-                 <div className="absolute top-0 right-0 p-4 opacity-10 group-hover:opacity-20 transition-opacity">
-
-                  <LeafyGreenIcon size={80} className="text-iv-green" />
-
-                </div>
-
-                <h3 className="text-sm font-medium text-iv-muted flex items-center gap-2 mb-1">
-
-                  <LeafyGreenIcon size={16} className="text-iv-green" /> Savings vs Gas
-
+                <h3 className="text-sm font-medium text-iv-muted flex items-center gap-2 mb-3">
+                  <MapPin size={16} className="text-iv-text" /> Trip Types
+                  <span className="ml-auto text-[10px] font-normal">{a ? `${a.trip_types.trips} trips with energy` : ""}</span>
                 </h3>
-
-                {(() => {
-
-                   const ICE_CONSUMPTION = 8.0; // 8 L/100km for comparable SUV
-
-                   const dieselCostPer100 = ICE_CONSUMPTION * activePetrolPrice;
-
-                   const effCostPer100km = userAvgElecPrice ? analytics.efficiency.avg_kwh_100km * userAvgElecPrice : costPer100km;
-
-                   const savingsPer100 = Math.max(0, dieselCostPer100 - effCostPer100km);
-
-                   const totalSavings = (totalKm / 100) * savingsPer100;
-
-                   
-
-                    return (
-
-                    <>
-
-                      <div className="flex items-baseline gap-2 mt-2">
-
-                        <span className="text-3xl font-bold text-iv-green">~{formatMoneyFromEur(totalSavings, 0)}</span>
-
-                        <span className="text-sm text-iv-muted">saved</span>
-
+                <div className="space-y-3">
+                  {([
+                    ["Short / City", `<${formatDistance(15)}`, a?.trip_types.short_pct, "bg-iv-cyan"],
+                    ["Commute", `${formatDistance(15)}-${formatDistance(80)}`, a?.trip_types.medium_pct, "bg-iv-green"],
+                    ["Long Haul", `>${formatDistance(80)}`, a?.trip_types.long_pct, "bg-iv-warning"],
+                  ] as const).map(([label, range, pct, bar]) => (
+                    <div key={label}>
+                      <div className="flex justify-between text-xs mb-1">
+                        <span className="text-iv-muted">{label} ({range})</span>
+                        <span className="text-iv-text font-mono">{pct != null ? `${pct.toFixed(0)}%` : "—"}</span>
                       </div>
-
-                      <div className="mt-3 text-xs font-medium text-iv-muted">vs {per100ToDisplay(ICE_CONSUMPTION).toFixed(1)}L/{per100Label} SUV</div>
-
-                      <div className="mt-1 text-[10px] text-iv-muted opacity-60">
-
-                        Gas: {formatMoneyFromEur(per100ToDisplay(dieselCostPer100))}/{per100Label} | EV: {formatMoneyFromEur(per100ToDisplay(effCostPer100km))}/{per100Label}
-
+                      <div className="h-1.5 w-full bg-iv-surface rounded-full overflow-hidden">
+                        <div className={`h-full ${bar}`} style={{ width: `${pct ?? 0}%` }} />
                       </div>
-
-                    </>
-
-                   );
-
-                })()}
-
+                    </div>
+                  ))}
+                </div>
               </div>
-
-
-
             </div>
 
           </div>

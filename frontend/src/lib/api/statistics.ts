@@ -242,8 +242,13 @@ export const statisticsApi = {
     return res.json();
   },
 
-  async getAdvancedAnalyticsOverview(id: string) {
-    const res = await apiFetch(`/api/v1/vehicles/${id}/analytics/advanced-overview`);
+  /** Period KPI panel. Without a range the backend uses the last 30 days ending now. */
+  async getAdvancedAnalyticsOverview(id: string, opts?: { fromDate?: string; toDate?: string }) {
+    const params = new URLSearchParams();
+    if (opts?.fromDate) params.set("from_date", opts.fromDate);
+    if (opts?.toDate) params.set("to_date", opts.toDate);
+    const qs = params.toString();
+    const res = await apiFetch(`/api/v1/vehicles/${id}/analytics/advanced-overview${qs ? `?${qs}` : ""}`);
     return res.json();
   },
 

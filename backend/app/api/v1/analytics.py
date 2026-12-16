@@ -20,6 +20,7 @@ from app.services.battery_health_v2 import cache_is_fresh, compute_full_analytic
 from app.services import time_budget
 from app.services.cache import invalidate_vehicle_cache
 from app.services.vampire_drain import vampire_drain_for_vehicle
+from app.services import kpi_overview
 
 from pydantic import BaseModel, Field
 
@@ -844,113 +845,285 @@ async def get_charging_curve_integrals(
 @router.get("/{vehicle_id}/analytics/advanced-overview")
 async def get_advanced_analytics_overview(
     vehicle_id: UUID,
+    from_date: datetime | None = Query(None, description="Window start (default: 30 days before to_date)"),
+    to_date: datetime | None = Query(None, description="Window end, exclusive (default: now)"),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_active_user),
 ):
     """
-    Returns a summarized overview of advanced analytics:
-    - Efficiency stats (Short/Med/Long)
-    - Weather impact (Cold vs Warm)
-    - Phantom Drain
-    - Energy/Cost summaries
+    Period KPI panel for the vehicle page ("Advanced Analytics, last 30 days").
+
+    Every figure is computed for [from_date, to_date) only. A figure that cannot be computed is
+    null and the `notes` list says why; there are no fallback constants (no default efficiency,
+    electricity or petrol price). Reference prices come from country_economics / fuel_prices only
+    when a row exists. The legacy keys (efficiency, trip_types, phantom_drain, energy_prices) are
+    kept, now nullable; the new `kpis` block carries the per-window figures with their sample
+    counts and the cost basis.
     """
-    await get_user_vehicle(user.id, vehicle_id, db)
+    vehicle = await get_user_vehicle(user.id, vehicle_id, db)
 
-    # 1. Trip Stats
-    # NOTE: the avg_eff_* columns are DISTANCE-WEIGHTED consumption, i.e.
-    # SUM(kwh_consumed) / SUM(distance_km) * 100 — NOT an average of per-trip
-    # ratios. This is the physically correct "average kWh/100km". The naive
-    # AVG(kwh/dist*100) over-weights short low-SoC-delta trips and inflates the
-    # figure (~29 vs the correct ~24 here). See migration 93b2a201b1a4
-    # (fix_advanced_trip_stats_math), which superseded the original AVG-of-ratios
-    # view from ba81d9f38011. Do not "simplify" this back to AVG().
+    now = datetime.now(timezone.utc)
+    to_dt = to_date or now
+    if to_dt.tzinfo is None:
+        to_dt = to_dt.replace(tzinfo=timezone.utc)
+    from_dt = from_date or (to_dt - timedelta(days=30))
+    if from_dt.tzinfo is None:
+        from_dt = from_dt.replace(tzinfo=timezone.utc)
+    if from_dt >= to_dt:
+        raise HTTPException(status_code=400, detail="from_date must be before to_date")
+    window = {"vid": str(vehicle_id), "from_dt": from_dt, "to_dt": to_dt}
+    notes: list[str] = []
+
+    # 1. Trips in the window.
+    # The consumption columns are DISTANCE-WEIGHTED, i.e. SUM(kwh_consumed) / SUM(distance_km) * 100
+    # over the window's trips — NOT an average of per-trip ratios. This is the physically correct
+    # "average kWh/100 km"; the naive AVG(kwh/dist*100) over-weights short low-SoC-delta trips and
+    # inflates the figure (~29 vs the correct ~24 on real data). Same maths and the same row filter
+    # (distance_km > 0 AND kwh_consumed > 0) as v_advanced_trip_stats from migration 93b2a201b1a4
+    # (fix_advanced_trip_stats_math), plus the date filter the view cannot take. Do not "simplify"
+    # this back to AVG().
     trip_sql = text("""
-        SELECT short_trips_count, medium_trips_count, long_trips_count, total_trips,
-               avg_eff_cold, avg_eff_warm, avg_eff_overall
-        FROM v_advanced_trip_stats
-        WHERE user_vehicle_id = :vid
+        SELECT
+            COUNT(*)                                                            AS trips,
+            COUNT(*)        FILTER (WHERE distance_km > 0)                      AS trips_with_distance,
+            SUM(distance_km) FILTER (WHERE distance_km > 0)                     AS distance_km,
+            COUNT(*)        FILTER (WHERE end_date IS NOT NULL)                 AS trips_with_time,
+            SUM(EXTRACT(EPOCH FROM (end_date - start_date)))
+                            FILTER (WHERE end_date IS NOT NULL)                 AS driving_seconds,
+            COUNT(*)         FILTER (WHERE distance_km > 0 AND kwh_consumed > 0) AS eff_trips,
+            SUM(distance_km) FILTER (WHERE distance_km > 0 AND kwh_consumed > 0) AS eff_km,
+            SUM(kwh_consumed) FILTER (WHERE distance_km > 0 AND kwh_consumed > 0) AS eff_kwh,
+            COUNT(*)         FILTER (WHERE distance_km > 0 AND kwh_consumed > 0 AND avg_temp_celsius < :cold_max) AS cold_trips,
+            SUM(distance_km) FILTER (WHERE distance_km > 0 AND kwh_consumed > 0 AND avg_temp_celsius < :cold_max) AS cold_km,
+            SUM(kwh_consumed) FILTER (WHERE distance_km > 0 AND kwh_consumed > 0 AND avg_temp_celsius < :cold_max) AS cold_kwh,
+            COUNT(*)         FILTER (WHERE distance_km > 0 AND kwh_consumed > 0 AND avg_temp_celsius > :warm_min) AS warm_trips,
+            SUM(distance_km) FILTER (WHERE distance_km > 0 AND kwh_consumed > 0 AND avg_temp_celsius > :warm_min) AS warm_km,
+            SUM(kwh_consumed) FILTER (WHERE distance_km > 0 AND kwh_consumed > 0 AND avg_temp_celsius > :warm_min) AS warm_kwh,
+            COUNT(*) FILTER (WHERE distance_km > 0 AND kwh_consumed > 0 AND distance_km < 15)                      AS short_trips,
+            COUNT(*) FILTER (WHERE distance_km > 0 AND kwh_consumed > 0 AND distance_km >= 15 AND distance_km < 80) AS medium_trips,
+            COUNT(*) FILTER (WHERE distance_km > 0 AND kwh_consumed > 0 AND distance_km >= 80)                     AS long_trips
+        FROM trips
+        WHERE user_vehicle_id = :vid AND start_date >= :from_dt AND start_date < :to_dt
     """)
-    trip_res = await db.execute(trip_sql, {"vid": str(vehicle_id)})
-    trip_row = trip_res.fetchone()
+    t = (await db.execute(trip_sql, {
+        **window,
+        "cold_max": kpi_overview.COLD_MAX_CELSIUS,
+        "warm_min": kpi_overview.WARM_MIN_CELSIUS,
+    })).mappings().one()
 
-    stats = await vampire_drain_for_vehicle(db, vehicle_id)
-    drain_samples = stats.sample_count
-    drain_has_data = stats.has_data
+    def _f(v) -> float | None:
+        return float(v) if v is not None else None
 
-    # 3. Energy Prices
-    energy_price = None
-    country_code = "LT"
-    v_res = await db.execute(select(UserVehicle).where(UserVehicle.id == vehicle_id))
-    veh = v_res.scalar_one_or_none()
-    if veh:
-        country_code = getattr(veh, "country_code", "LT")
-        from app.models.fuel_price import FuelPrice, CountryEconomics
-        
-        # Get latest electricity price for country
-        eco_res = await db.execute(
+    trips_n = int(t["trips"] or 0)
+    distance_km = _f(t["distance_km"])
+    driving_hours = _f(t["driving_seconds"])
+    driving_hours = driving_hours / 3600.0 if driving_hours is not None else None
+    eff_trips = int(t["eff_trips"] or 0)
+    energy_used_kwh = _f(t["eff_kwh"]) if eff_trips > 0 else None
+    avg_eff = kpi_overview.weighted_consumption(_f(t["eff_kwh"]), _f(t["eff_km"]))
+    cold_eff = kpi_overview.weighted_consumption(_f(t["cold_kwh"]), _f(t["cold_km"]))
+    warm_eff = kpi_overview.weighted_consumption(_f(t["warm_kwh"]), _f(t["warm_km"]))
+    cold_penalty = kpi_overview.cold_penalty_pct(cold_eff, warm_eff)
+
+    if trips_n == 0:
+        notes.append("no trips in the period")
+    else:
+        missing_dist = trips_n - int(t["trips_with_distance"] or 0)
+        if missing_dist:
+            notes.append(f"{missing_dist} of {trips_n} trips have no distance and are not in the distance total")
+        if eff_trips == 0:
+            notes.append("no trips with an energy figure: consumption and energy used are unknown")
+        elif eff_trips < trips_n:
+            notes.append(f"consumption is based on {eff_trips} of {trips_n} trips (energy unknown for the rest)")
+        if cold_eff is None:
+            notes.append(f"no trips with temperature below {kpi_overview.COLD_MAX_CELSIUS:g} °C")
+        if warm_eff is None:
+            notes.append(f"no trips with temperature above {kpi_overview.WARM_MIN_CELSIUS:g} °C")
+
+    # 2. Charging sessions in the window, and the user's own €/kWh from every session they priced.
+    sess_rows = (await db.execute(text("""
+        SELECT energy_kwh, actual_cost_eur
+        FROM charging_sessions
+        WHERE user_vehicle_id = :vid AND session_start >= :from_dt AND session_start < :to_dt
+    """), window)).all()
+    sessions = [kpi_overview.SessionCost(energy_kwh=_f(r[0]), actual_cost_eur=_f(r[1])) for r in sess_rows]
+    sessions_n = len(sessions)
+    sessions_with_energy = [s.energy_kwh for s in sessions if s.energy_kwh is not None and s.energy_kwh > 0]
+    energy_charged_kwh = sum(sessions_with_energy) if sessions_with_energy else None
+
+    priced = (await db.execute(text("""
+        SELECT SUM(actual_cost_eur), SUM(energy_kwh), COUNT(*)
+        FROM charging_sessions
+        WHERE user_vehicle_id = :vid AND actual_cost_eur IS NOT NULL AND energy_kwh > 0
+    """), {"vid": str(vehicle_id)})).one()
+    user_avg_price = kpi_overview.user_average_price(_f(priced[0]), _f(priced[1]))
+    user_priced_sessions = int(priced[2] or 0)
+
+    # 3. Reference prices: only when a row exists for the vehicle's country.
+    from app.models.fuel_price import CountryEconomics, FuelPrice
+
+    # No country on the vehicle means no reference prices: another country's rates would be an
+    # invented value (review of PR #259), so every figure derived from them stays null.
+    country_code = vehicle.country_code or None
+    elec_price = petrol_price = None
+    if country_code is None:
+        notes.append("no country set for the vehicle: no reference prices")
+    else:
+        eco = (await db.execute(
             select(CountryEconomics)
             .where(CountryEconomics.country_code == country_code)
             .order_by(CountryEconomics.date.desc())
             .limit(1)
-        )
-        eco = eco_res.scalar_one_or_none()
-        elec_price = float(eco.electricity_price_kwh_eur) if eco and eco.electricity_price_kwh_eur else 0.25
-        
-        # Get latest petrol price for country
-        fuel_res = await db.execute(
+        )).scalar_one_or_none()
+        elec_price = _f(eco.electricity_price_kwh_eur) if eco is not None else None
+        fuel = (await db.execute(
             select(FuelPrice)
             .where(FuelPrice.country_code == country_code)
             .where(FuelPrice.fuel_type == "Euro95")
             .order_by(FuelPrice.week_date.desc())
             .limit(1)
-        )
-        fuel = fuel_res.scalar_one_or_none()
-        petrol_price = float(fuel.price_eur_liter) if fuel and fuel.price_eur_liter else 1.65
+        )).scalar_one_or_none()
+        petrol_price = _f(fuel.price_eur_liter) if fuel is not None else None
+        if elec_price is None:
+            notes.append(f"no electricity reference price on file for {country_code}")
+        if petrol_price is None:
+            notes.append(f"no petrol (Euro95) reference price on file for {country_code}")
+
+    # 4. Charging cost for the window and cost per 100 km.
+    cost = kpi_overview.estimate_charging_cost(sessions, user_avg_price, elec_price)
+    if sessions_n == 0:
+        notes.append("no charging sessions in the period")
     else:
-        elec_price = 0.25
-        petrol_price = 1.65
+        if cost.sessions_without_energy:
+            notes.append(f"{cost.sessions_without_energy} of {sessions_n} charging sessions have no energy figure")
+        if cost.unpriced_sessions:
+            notes.append(
+                f"{cost.unpriced_sessions} charging session(s) ({cost.unpriced_kwh:.1f} kWh) cannot be priced: "
+                "no priced sessions and no electricity reference price"
+            )
+    cost_100 = kpi_overview.cost_per_100km(cost.total_eur, distance_km)
 
-    # 4. Actual Charging Prices
-    actual_price_sql = text("""
-        SELECT SUM(actual_cost_eur) / SUM(energy_kwh) as avg_price 
-        FROM charging_sessions 
-        WHERE user_vehicle_id = :vid AND actual_cost_eur IS NOT NULL AND energy_kwh > 0
-    """)
-    actual_price_res = await db.execute(actual_price_sql, {"vid": str(vehicle_id)})
-    actual_price_row = actual_price_res.fetchone()
-    actual_avg_price = float(actual_price_row[0]) if actual_price_row and actual_price_row[0] else None
+    # 5. Phantom drain from the window's parked gaps (has_data respected, never a number without it).
+    drain = await vampire_drain_for_vehicle(db, vehicle_id, from_date=from_dt, to_date=to_dt)
+    if not drain.has_data:
+        notes.append("phantom drain needs still parks of 1-72 h with SoC at both trip ends; none in the period")
 
-    # Safe math fallbacks
-    overall_eff = float(trip_row[6]) if trip_row and trip_row[6] else 18.5
-    cold_eff = float(trip_row[4]) if trip_row and trip_row[4] else overall_eff
-    warm_eff = float(trip_row[5]) if trip_row and trip_row[5] else overall_eff
-    cold_penalty = ((cold_eff - warm_eff) / warm_eff * 100) if warm_eff > 0 else 0
+    # 6. ICE equivalent: only with the user's configured comparison car and a petrol price.
+    ice_l = _f(vehicle.ice_l_per_100km)
+    ice_cost = kpi_overview.ice_equivalent_cost(distance_km, ice_l, petrol_price)
+    if ice_l is None:
+        notes.append("ICE comparison needs the vehicle's L/100 km set in calibration")
 
-    # Build response with dynamic data and safe fallbacks
+    # 7. Battery SoC range seen in the window (trip ends, session ends, charging polls).
+    soc = (await db.execute(text("""
+        SELECT MIN(v), MAX(v), COUNT(v) FROM (
+            SELECT start_soc AS v FROM trips WHERE user_vehicle_id = :vid AND start_date >= :from_dt AND start_date < :to_dt
+            UNION ALL
+            SELECT end_soc FROM trips WHERE user_vehicle_id = :vid AND start_date >= :from_dt AND start_date < :to_dt
+            UNION ALL
+            SELECT start_level FROM charging_sessions WHERE user_vehicle_id = :vid AND session_start >= :from_dt AND session_start < :to_dt
+            UNION ALL
+            SELECT end_level FROM charging_sessions WHERE user_vehicle_id = :vid AND session_start >= :from_dt AND session_start < :to_dt
+            UNION ALL
+            SELECT battery_pct FROM charging_states WHERE user_vehicle_id = :vid AND first_date >= :from_dt AND first_date < :to_dt
+        ) s WHERE v IS NOT NULL
+    """), window)).one()
+    soc_samples = int(soc[2] or 0)
+    if soc_samples == 0:
+        notes.append("no state-of-charge readings in the period")
+
+    # 8. Data coverage: share of the window with polls, a gap over 1 h is not covered.
+    polls = [r[0] for r in (await db.execute(text("""
+        SELECT captured_at FROM connection_states
+        WHERE user_vehicle_id = :vid AND captured_at >= :from_dt AND captured_at <= :to_dt
+        ORDER BY captured_at
+    """), window)).all()]
+    coverage = kpi_overview.data_coverage_pct(polls, from_dt, to_dt, max_gap_hours=1.0)
+    if coverage is None:
+        notes.append("no polls in the period: data coverage unknown")
+
+    def _r(v: float | None, places: int = 1) -> float | None:
+        return round(v, places) if v is not None else None
+
+    eff_total = eff_trips
     return {
+        "period": {
+            "from": from_dt.isoformat(),
+            "to": to_dt.isoformat(),
+            "days": round((to_dt - from_dt).total_seconds() / 86400.0, 1),
+        },
+        "notes": notes,
+        "kpis": {
+            "distance_km": {"value": _r(distance_km), "trips": int(t["trips_with_distance"] or 0)},
+            "trips": {"value": trips_n},
+            "driving_hours": {"value": _r(driving_hours), "trips": int(t["trips_with_time"] or 0)},
+            "energy_used_kwh": {"value": _r(energy_used_kwh), "trips": eff_trips},
+            "consumption_kwh_100km": {"value": _r(avg_eff), "trips": eff_trips, "distance_km": _r(_f(t["eff_km"]))},
+            "charging_sessions": {"value": sessions_n},
+            "energy_charged_kwh": {"value": _r(energy_charged_kwh), "sessions": len(sessions_with_energy)},
+            "charging_cost_eur": {
+                "value": _r(cost.total_eur, 2),
+                "cost_basis": {
+                    "priced_sessions": cost.priced_sessions,
+                    "priced_kwh": _r(cost.priced_kwh),
+                    "priced_eur": _r(cost.priced_eur, 2),
+                    "estimated_sessions": cost.estimated_sessions,
+                    "estimated_kwh": _r(cost.estimated_kwh),
+                    "estimated_eur": _r(cost.estimated_eur, 2),
+                    "estimate_basis": cost.estimate_basis,
+                    "estimate_rate_eur_kwh": _r(cost.estimate_rate_eur_kwh, 4),
+                    "unpriced_sessions": cost.unpriced_sessions,
+                    "unpriced_kwh": _r(cost.unpriced_kwh),
+                    "sessions_without_energy": cost.sessions_without_energy,
+                },
+            },
+            "cost_per_100km_eur": {"value": _r(cost_100, 2), "distance_km": _r(distance_km)},
+            "phantom_drain_pct_per_day": {
+                "value": _r(drain.avg_drain_pct_per_day, 2) if drain.has_data else None,
+                "samples": drain.sample_count,
+                "parked_hours": drain.parked_hours if drain.has_data else None,
+            },
+            "ice_equivalent_cost_eur": {
+                "value": _r(ice_cost, 2),
+                "ice_l_per_100km": ice_l,
+                "petrol_eur_l": _r(petrol_price, 3),
+                "distance_km": _r(distance_km),
+            },
+            "soc_range_pct": {
+                "min": _f(soc[0]) if soc_samples else None,
+                "max": _f(soc[1]) if soc_samples else None,
+                "samples": soc_samples,
+            },
+            "data_coverage_pct": {"value": _r(coverage), "polls": len(polls), "max_gap_hours": 1.0},
+        },
+        # Legacy keys (nullable now; nothing is invented).
         "efficiency": {
             # Distance-weighted consumption (total kWh / total km * 100); see trip_sql note above.
-            "avg_kwh_100km": round(overall_eff, 1),
-            "cold_penalty_pct": round(cold_penalty, 1),
-            "cold_eff_kwh_100km": round(cold_eff, 1),
-            "warm_eff_kwh_100km": round(warm_eff, 1),
+            "avg_kwh_100km": _r(avg_eff),
+            "cold_penalty_pct": _r(cold_penalty),
+            "cold_eff_kwh_100km": _r(cold_eff),
+            "warm_eff_kwh_100km": _r(warm_eff),
+            "cold_trips": int(t["cold_trips"] or 0),
+            "warm_trips": int(t["warm_trips"] or 0),
         },
         "trip_types": {
-            "short_pct": round(float(trip_row[0]) / float(trip_row[3]) * 100 if trip_row and trip_row[3] > 0 else 0, 1),
-            "medium_pct": round(float(trip_row[1]) / float(trip_row[3]) * 100 if trip_row and trip_row[3] > 0 else 0, 1),
-            "long_pct": round(float(trip_row[2]) / float(trip_row[3]) * 100 if trip_row and trip_row[3] > 0 else 0, 1),
+            "short_pct": _r(kpi_overview.share_pct(int(t["short_trips"] or 0), eff_total)),
+            "medium_pct": _r(kpi_overview.share_pct(int(t["medium_trips"] or 0), eff_total)),
+            "long_pct": _r(kpi_overview.share_pct(int(t["long_trips"] or 0), eff_total)),
+            "trips": eff_total,
         },
         "phantom_drain": {
-            "pct_per_day": round(stats.avg_drain_pct_per_day, 2) if drain_has_data else 0.0,
-            "sample_count": drain_samples,
-            "has_data": drain_has_data,
+            "pct_per_day": _r(drain.avg_drain_pct_per_day, 2) if drain.has_data else None,
+            "sample_count": drain.sample_count,
+            "has_data": drain.has_data,
         },
         "energy_prices": {
             "country_code": country_code,
             "electricity_eur_kwh": elec_price,
             "petrol_eur_l": petrol_price,
-            "user_avg_electricity_eur_kwh": actual_avg_price,
-        }
+            "user_avg_electricity_eur_kwh": _r(user_avg_price, 4),
+            "user_priced_sessions": user_priced_sessions,
+        },
     }
 
 
