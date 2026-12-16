@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- A trip anchored at a parked observation never starts below an earlier trip's end odometer, including an end the user edited by hand; a trip closed by the anchor poll itself no longer prevents anchoring the next one.
+
 ## [v1.5.0] - 2026-12-16
 **Statistics that tell the truth: the Movement page is computed from the polls, the 30-day panel never invents a value, trips no poll saw are accounted for, and the community requests #222, #224, #247 and #188 (phase 1) are implemented.** Based on the production audit of 15 December.
 
