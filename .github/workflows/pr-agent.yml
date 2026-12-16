@@ -20,13 +20,47 @@ jobs:
   pr_agent_job:
     if: ${{ github.event.sender.type != 'Bot' }}
     runs-on: ubuntu-24.04
+    env:
+      HAS_DOCKERHUB_KEY: ${{ secrets.DOCKERHUB_ACCESS_KEY != '' }}
     permissions:
       issues: write
       pull-requests: write
       contents: write
     steps:
+      # Pull PR-Agent's image authenticated. The published action (the-pr-agent/pr-agent v0.51.0) is a
+      # Docker action whose image is pulled during job setup, before any step can log in; on 16 Dec the
+      # runners' anonymous Docker Hub pulls failed for hours. So: log in, then run the same image the
+      # action's Dockerfile.github_action_dockerhub uses (FROM pragent/pr-agent:github_action) with the
+      # same inputs: every GITHUB_*/RUNNER_* variable, the event file and the config variables below.
+      - name: Log in to Docker Hub
+        if: env.HAS_DOCKERHUB_KEY == 'true'   # fork PRs: no secrets, pull anonymously
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: m7xlab
+          password: ${{ secrets.DOCKERHUB_ACCESS_KEY }}
       - name: PR Agent
-        uses: the-pr-agent/pr-agent@e34269a5faca6de7c5ef29b0a8eee417ee3019d0 # v0.51.0
+        run: |
+          set -euo pipefail
+          env_file="$RUNNER_TEMP/pr-agent.env"
+          umask 077                       # the file holds the API key and the token: owner-only
+          : > "$env_file"
+          trap 'rm -f "$env_file"' EXIT
+          # GitHub context plus every dotted PR-Agent setting (OPENAI.*, config.*, pr_reviewer.*, ...).
+          # All are single-line values; the checks below stop the run if a required one is missing.
+          env | grep -E '^(GITHUB_|RUNNER_|CI=|[A-Za-z_]+\.[A-Za-z_.]+=)' >> "$env_file" || true
+          for key in GITHUB_TOKEN GITHUB_EVENT_NAME GITHUB_EVENT_PATH GITHUB_REPOSITORY 'OPENAI\.KEY' 'config\.model'; do
+            grep -q "^${key}=" "$env_file" || { echo "::error::PR-Agent env is missing ${key}"; exit 1; }
+          done
+          # Same image and entrypoint as the action (Dockerfile.github_action_dockerhub:
+          # FROM pragent/pr-agent:github_action, ENTRYPOINT /entrypoint.sh), same event file and
+          # step output file, workspace at the path Docker actions use.
+          docker run --rm \
+            --entrypoint /entrypoint.sh \
+            --env-file "$env_file" \
+            -v "$GITHUB_EVENT_PATH:$GITHUB_EVENT_PATH:ro" \
+            -v "$GITHUB_OUTPUT:$GITHUB_OUTPUT" \
+            -v "$GITHUB_WORKSPACE:/github/workspace" -w /github/workspace \
+            pragent/pr-agent:github_action
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OPENAI.KEY: ${{ secrets.PR_AGENT_API_KEY }}
