@@ -50,6 +50,16 @@ export function settledPlaceLabel(name: string | null | undefined, failed: boole
   return failed ? fallback : null;
 }
 
+/**
+ * State copy of the failed-lookup ref, by contents: returns `prev` when it already holds every key
+ * (no re-render), else a fresh Set. A size delta is not enough: a run cancelled by a period change
+ * can write into the ref and return before mirroring, and the next run then sees no size change.
+ */
+export function syncFailedSet(prev: Set<string>, current: Set<string>): Set<string> {
+  if (prev.size === current.size && [...current].every((k) => prev.has(k))) return prev;
+  return new Set(current);
+}
+
 function usable(name: string | null | undefined): name is string {
   return typeof name === "string" && name !== "" && name !== "Location" && name !== "Unknown Location";
 }

@@ -5,7 +5,7 @@
 
 
 import { useEffect, useState, useMemo, useRef } from "react";
-import { resolveSessionAddresses, settledPlaceLabel } from "@/lib/sessionAddresses";
+import { resolveSessionAddresses, settledPlaceLabel, syncFailedSet } from "@/lib/sessionAddresses";
 
 import { format, parseISO, getYear, getMonth } from "date-fns";
 
@@ -447,13 +447,12 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
     ]);
     const geo = { coordKey: api.coordKey, peek: api.peekReverseGeocode, lookup: api.reverseGeocode };
     const resolve = async () => {
-      const failedBefore = failedPlacesRef.current.size;
       const { changed, retryMs } = await resolveSessionAddresses(
         points, resolved, failedPlacesRef.current, geo, () => isMounted, nextPlaceAttemptRef.current,
       );
       if (!isMounted) return;
       if (changed) setLocations(new Map(resolved));
-      if (failedPlacesRef.current.size !== failedBefore) setFailedPlaces(new Set(failedPlacesRef.current));
+      setFailedPlaces((prev) => syncFailedSet(prev, failedPlacesRef.current));
       if (retryMs > 0) timer = setTimeout(resolve, retryMs);
     };
     resolve();

@@ -60,7 +60,13 @@ export function VehicleCarousel({ renders }: VehicleCarouselProps) {
           if (e.key === "ArrowLeft") { e.preventDefault(); go(-1); }
           if (e.key === "ArrowRight") { e.preventDefault(); go(1); }
         }}
-        onPointerDown={(e) => { pointerStart.current = e.clientX; }}
+        onPointerDown={(e) => {
+          // A press on an arrow button is a click, not the start of a swipe (else a drag off the
+          // button advanced twice). Capture the pointer so a release outside still ends the gesture.
+          if ((e.target as HTMLElement).closest("button")) { pointerStart.current = null; return; }
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+          pointerStart.current = e.clientX;
+        }}
         onPointerUp={(e) => {
           if (pointerStart.current === null) return;
           const dx = e.clientX - pointerStart.current;

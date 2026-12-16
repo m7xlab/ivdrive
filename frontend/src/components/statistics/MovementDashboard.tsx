@@ -11,7 +11,7 @@ import { buildTimeBudgetCards, type BudgetCardKey, type TimeBudget } from "@/lib
 import type { TimelineRange } from "./StatisticsShell";
 import { useMounted } from "@/lib/hooks/use-mounted";
 import { groupByDayNewestFirst } from "@/lib/timelineDays";
-import { resolveSessionAddresses, settledPlaceLabel } from "@/lib/sessionAddresses";
+import { resolveSessionAddresses, settledPlaceLabel, syncFailedSet } from "@/lib/sessionAddresses";
 import { boundsKey, pointsBounds } from "@/lib/mapBounds";
 
 export interface MovementDashboardProps {
@@ -237,11 +237,10 @@ export function MovementDashboard({ vehicleId, dateRange }: MovementDashboardPro
     const points = unnamedStops.map((st) => ({ place_name: null, place_manual: false, latitude: st.latitude, longitude: st.longitude }));
     const geo = { coordKey: api.coordKey, peek: api.peekReverseGeocode, lookup: api.reverseGeocode };
     const run = async () => {
-      const failedBefore = failedStopsRef.current.size;
       const { changed, retryMs } = await resolveSessionAddresses(points, resolved, failedStopsRef.current, geo, () => alive, nextStopAttemptRef.current);
       if (!alive) return;
       if (changed) setStopNames(new Map(resolved));
-      if (failedStopsRef.current.size !== failedBefore) setFailedStops(new Set(failedStopsRef.current));
+      setFailedStops((prev) => syncFailedSet(prev, failedStopsRef.current));
       if (retryMs > 0) timer = setTimeout(run, retryMs);
     };
     run();

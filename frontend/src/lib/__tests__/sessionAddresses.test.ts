@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { needsAddress, resolveSessionAddresses, settledPlaceLabel, type GeocodeClient } from "../sessionAddresses";
+import { needsAddress, resolveSessionAddresses, settledPlaceLabel, syncFailedSet, type GeocodeClient } from "../sessionAddresses";
 
 const key = (lat: number, lon: number) => `${lat.toFixed(4)},${lon.toFixed(4)}`;
 const at = (lat: number, lon: number) => ({ place_name: null, place_manual: false, latitude: lat, longitude: lon });
@@ -145,5 +145,20 @@ describe("settledPlaceLabel (review of #271)", () => {
   it("is null while pending and the name once resolved", () => {
     expect(settledPlaceLabel(undefined, false)).toBeNull();
     expect(settledPlaceLabel("Gedimino pr. 9", true)).toBe("Gedimino pr. 9");
+  });
+});
+
+describe("syncFailedSet (review of #271)", () => {
+  it("learns a failure written by a cancelled run even when the next run adds none", () => {
+    const ref = new Set<string>(["a"]);          // the cancelled run wrote "a" and never mirrored it
+    const state = new Set<string>();
+    const next = syncFailedSet(state, ref);       // the next run finds nothing new: size unchanged since it started
+    expect(next.has("a")).toBe(true);
+    expect(next).not.toBe(state);
+  });
+
+  it("keeps the same object when nothing changed (no re-render)", () => {
+    const state = new Set(["a", "b"]);
+    expect(syncFailedSet(state, new Set(["b", "a"]))).toBe(state);
   });
 });
