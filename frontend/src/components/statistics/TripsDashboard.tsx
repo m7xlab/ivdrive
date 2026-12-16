@@ -374,11 +374,15 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
   const displayTrips = useMemo(() => {
 
-    if (dateRange) return allTrips;
+    // A row without distance (ignition on, never moved) is not a trip here; the API already leaves
+    // them out, this keeps an older backend honest too.
+    const moved = allTrips.filter(t => t.distance_km != null && t.distance_km > 0);
+
+    if (dateRange) return moved;
 
     if (selectedMonth === null || selectedYear === null) return [];
 
-    return allTrips.filter(t => {
+    return moved.filter(t => {
 
       const d = parseISO(t.start_time);
 
