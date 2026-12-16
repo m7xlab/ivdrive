@@ -367,6 +367,9 @@ async def process_completed_trips_and_charges(
                             if anchor_soc is not None:
                                 start_soc = anchor_soc
                             if anchor_km is not None and (latest_odom is None or 0 <= latest_odom.mileage_in_km - anchor_km <= MAX_BACKFILL_KM):
+                                # Cannot undercut an earlier trip: the anchor is the last non-moving poll
+                                # before the first moving one, its reading is the newest at that moment
+                                # and the previous trip's end comes from no newer reading.
                                 start_odo = anchor_km
                     new_trip = Trip(
                         user_vehicle_id=user_vehicle_id,
