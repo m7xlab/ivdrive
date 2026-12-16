@@ -1,7 +1,14 @@
 # Changelog
 
-## [Unreleased]
-**Admin → Battery Passport: tiers, per-user overrides, the eligibility verdict with its reasons, report history and a test report; the monthly report now uses the v2 combined SoH.** Fixes #222.
+## [v1.5.0] - 2026-12-16
+**Statistics that tell the truth: the Movement page is computed from the polls, the 30-day panel never invents a value, trips no poll saw are accounted for, and the community requests #222, #224, #247 and #188 (phase 1) are implemented.** Based on the production audit of 15 December.
+
+### Added
+- **30-day KPI panel on the vehicle page.** `GET /analytics/advanced-overview` takes a window (default the last 30 days), computes everything for it, and returns `null` with a reason instead of the old defaults (18.5 kWh/100 km, 0.25 €/kWh, 1.65 €/l). Fourteen KPIs: distance, trips, driving time, energy used, consumption, charging sessions and energy, charging cost with its basis (receipts, then the user's own average, then the country price; never a partial sum), cost per 100 km, phantom drain, ICE-equivalent cost, battery range, data coverage.
+- **Movement time budget from polls** (`services/time_budget.py`): each poll interval goes to charging / driving / ignition / offline / parked, an interval longer than the gap cap is "no data", the total is the period and `coverage_pct` says how much was observed. The Parked card is removed; stays and Top Places are built from consecutive parked polls (midpoint split when the car leaves, half a cap of presumed presence after the last poll).
+- **Charging places and per-place tariffs (#188 phase 1).** Geofence flags `is_charging_place`, `tariff_eur_per_kwh`, `charging_loss_pct`; sessions are matched on close, by `POST …/charging-sessions`, by hand (`PUT/DELETE …/charging/sessions/{id}/place`) or per vehicle with `app.scripts.match_charging_places`; cost basis receipt > place tariff > none; Charging Costs shows totals per place and the priced / estimated / unpriced kWh split. Migration `b7c1d9e3f5a2`.
+- **Immutable state-of-charge history and reconstructed trips (#247).** New table `battery_levels` (one row per poll, never updated; migration `a7b9c1d3e5f7`); a trip's start is anchored at the last parked observation when the first moving poll already shows a SoC drop or an odometer rise (`estimated_start`); odometer movement no poll saw becomes a `reconstructed` trip after three hours (per vehicle, idempotent, never over a deleted or edited trip, never while a trip is open); energy for such rows only from levels at their own readings and never across a charge; inferred energy is shown with "~".
+- **Range-drift SoH by daily medians (#224).** One observation per UTC day; confidence counts days, not samples.
 
 ### Added
 - **Admin → Battery Passport** (superusers). Edit the `free` / `plus` / `pro` tiers (PDF, alerts, minimum confidence, frequency, price), see every user with the effective tier and where it comes from, set or clear a per-user override, read why a vehicle would be skipped by the monthly job, browse the report history, and send a test report to your own address. The eligibility shown is computed by the same function the 1st-of-month job uses; the test report never bypasses it. See [docs/battery-passport.md](docs/battery-passport.md).
@@ -16,9 +23,14 @@
 - CI now mirrors that install path and runs the backend tests against it, so a table the migrations create but the install does not is caught on the pull request.
 - The monthly PDF failed for any vehicle without a WLTP range (an em dash the core PDF font cannot encode).
 - A fresh install made with `init_db` had none of the Battery Passport tables and no tier rows, so the admin battery endpoints failed; the tables are now part of the ORM schema and the tiers are seeded at install and API start (never overwriting edits).
+- A reverse-geocode failure no longer writes the car's coordinates to the log.
+- The energy aggregates treat a 0 kWh trip with distance as unknown energy; a charging session without energy or a receipt makes the period's cost unknown; reference prices are looked up only for the vehicle's own country.
+- A trip anchored at a parked observation never overlaps or double-counts an earlier trip's kilometres.
 
 ### Notes
-- Rebuild **api** and **web**. No migration: the tables already exist on installs that ran `alembic upgrade head`; others get them from the ORM schema at `init_db`.
+- Rebuild **api**, **collector** and **web**. **Two migrations** (`b7c1d9e3f5a2`, `a7b9c1d3e5f7`, one head): run `alembic upgrade head` before starting the new containers; the API and collector also create these objects at startup if the migration is late.
+- Existing geofences are not charging places until the flag is set; then run `python -m app.scripts.match_charging_places --vehicle UUID --apply` for that car's history.
+- CI now runs the backend suite against a real Postgres and the documented install path on every pull request.
 
 ## [v1.4.4] - 2026-12-15
 **Fixes from the production audit of 15 December: a vehicle whose MyŠkoda account no longer exists was asked for again every 10 minutes for a week, the collector wrote an empty battery-health row on every poll, a charging car could open a "trip", 0 km flicker trips were never removed, and the battery page stored percentages and millivolts in its kWh column.** Refs #246, #247.

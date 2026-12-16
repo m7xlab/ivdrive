@@ -1,7 +1,7 @@
 """v1.5.0: immutable state-of-charge history (#247)
 
 Revision ID: a7b9c1d3e5f7
-Revises: f4a7c2d9e1b3
+Revises: b7c1d9e3f5a2
 Create Date: 2026-12-15
 
 battery_levels: one row per poll with the SoC the car reported at that instant. The collector only
