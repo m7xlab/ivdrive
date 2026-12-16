@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [v1.5.3] - 2026-12-16
 
 ### Changed
 - **Admin → Battery Passport:** a refused test send now says why in the toast itself ("PDF off — Turn PDF reports on for the tier, or set a PDF override for this user.") instead of pointing at the Eligibility section.
