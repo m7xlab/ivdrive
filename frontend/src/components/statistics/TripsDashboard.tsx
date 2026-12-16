@@ -376,7 +376,7 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
     // A row without distance (ignition on, never moved) is not a trip here; the API already leaves
     // them out, this keeps an older backend honest too.
-    const moved = allTrips.filter(t => (t.distance_km ?? 0) > 0);
+    const moved = allTrips.filter(t => t.distance_km != null && t.distance_km > 0);
 
     if (dateRange) return moved;
 
