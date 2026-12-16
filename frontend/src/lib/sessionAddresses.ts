@@ -34,6 +34,11 @@ export function needsAddress(s: AddressSession): boolean {
 
 const MAX_WAIT_MS = 2 ** 31 - 1;
 
+/** The next run goes at the earliest pending deadline, not the latest. */
+function earliest(retryMs: number, waitMs: number): number {
+  return retryMs > 0 ? Math.min(retryMs, waitMs) : waitMs;
+}
+
 function usable(name: string | null | undefined): name is string {
   return typeof name === "string" && name !== "" && name !== "Location" && name !== "Unknown Location";
 }
@@ -57,7 +62,7 @@ export async function resolveSessionAddresses(
     const due = nextAttemptAt.get(key);
     if (due != null) {
       if (now() < due) {   // the server's rate limit has not elapsed: wait, do not ask
-        retryMs = Math.max(retryMs, due - now());
+        retryMs = earliest(retryMs, due - now());
         continue;
       }
       nextAttemptAt.delete(key);
@@ -84,7 +89,7 @@ export async function resolveSessionAddresses(
       // 2^31-1 ms to ~0, which would fire at once and loop; a hint that large is capped instead.
       const waitMs = Math.min(answer.retry_after_seconds * 1000, MAX_WAIT_MS);
       nextAttemptAt.set(key, now() + waitMs);
-      retryMs = Math.max(retryMs, waitMs);
+      retryMs = earliest(retryMs, waitMs);
     } else {
       failed.add(key);
     }

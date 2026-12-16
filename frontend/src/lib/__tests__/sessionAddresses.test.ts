@@ -107,6 +107,23 @@ describe("resolveSessionAddresses", () => {
     expect(deadlines.get(key(1, 1))).toBe(2 ** 31 - 1);
   });
 
+  it("schedules the next run at the earliest pending deadline, not the latest (review of #268)", async () => {
+    let clock = 0;
+    const now = () => clock;
+    const hints: Record<string, number> = { [key(1, 1)]: 8, [key(2, 2)]: 20 };
+    const lookup = vi.fn(async (lat: number, lon: number) => ({ display_name: "Location", retry_after_seconds: hints[key(lat, lon)] }));
+    const deadlines = new Map<string, number>();
+    const first = await resolveSessionAddresses([at(2, 2), at(1, 1)], new Map(), new Set(), client(lookup), () => true, deadlines, now);
+    expect(first.retryMs).toBe(8000);   // the 8 s coordinate is not held back by the 20 s one
+    clock = 8000;
+    const ok = vi.fn(async () => ({ display_name: "Gedimino pr. 9, Vilnius" }));
+    const resolved = new Map<string, string>();
+    const second = await resolveSessionAddresses([at(2, 2), at(1, 1)], resolved, new Set(), client(ok), () => true, deadlines, now);
+    expect(resolved.has(key(1, 1))).toBe(true);
+    expect(resolved.has(key(2, 2))).toBe(false);
+    expect(second.retryMs).toBe(12000);   // the 20 s coordinate still has 12 s to wait
+  });
+
   it("stops when the list unmounts", async () => {
     const lookup = vi.fn(async () => ({ display_name: "x" }));
     const out = await resolveSessionAddresses([at(1, 1), at(2, 2)], new Map(), new Set(), client(lookup), () => false);
