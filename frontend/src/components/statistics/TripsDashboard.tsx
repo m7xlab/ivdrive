@@ -251,6 +251,11 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
       return { display_name: "Location", retry_after_seconds: 8 };
 
+/** Energy taken from an estimated boundary (anchored start or a rebuilt row) is shown as "~" (#247). */
+function isEstimatedEnergy(t: { data_quality?: string | null }): boolean {
+  return t.data_quality === "estimated_start" || t.data_quality === "reconstructed";
+}
+
     }
 
   }, []);
@@ -807,7 +812,7 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
                         <p className="text-xs font-bold text-iv-text">{formatDistance(trip.distance_km, 1)}</p>
 
-                        <p className="text-[9px] text-iv-cyan font-medium">{trip.efficiency_kwh_100km != null ? formatConsumption(trip.efficiency_kwh_100km) : "—"}</p>
+                        <p className="text-[9px] text-iv-cyan font-medium" title={isEstimatedEnergy(trip) ? "Energy inferred from the battery level at an estimated boundary" : undefined}>{trip.efficiency_kwh_100km != null ? `${isEstimatedEnergy(trip) ? "~" : ""}${formatConsumption(trip.efficiency_kwh_100km)}` : "—"}</p>
 
                         {expandedTripId === trip.trip_id && (
 

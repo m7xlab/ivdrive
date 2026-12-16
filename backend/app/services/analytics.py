@@ -330,7 +330,9 @@ async def process_completed_trips_and_charges(
                             ConnectionState.user_vehicle_id == user_vehicle_id,
                             ConnectionState.captured_at < latest_conn.captured_at,
                             ConnectionState.captured_at >= latest_conn.captured_at - floor_age,
-                            ConnectionState.in_motion.is_(False),
+                            # NULL = motion not reported (the Public API path since v1.4.3): still a
+                            # parked observation; the SoC/odometer evidence below decides, not this flag.
+                            ConnectionState.in_motion.is_not(True),
                             ConnectionState.ignition_on.is_not(True),
                         ).order_by(ConnectionState.captured_at.desc()).limit(1)
                     )).scalar_one_or_none()

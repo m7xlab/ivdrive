@@ -184,7 +184,9 @@ async def find_uncovered_gaps(
     protected = [(s, e) for s, e, _, _ in tombstones] + [(s, e) for s, e in edited]
 
     def _user_decided(t0: datetime, t1: datetime) -> bool:
-        return any(s <= t1 and (e is None or e >= t0) for s, e in protected)
+        # A tombstone or edit without an end (an open trip the user deleted or edited) covers its own
+        # moment only; open-ended would silence reconstruction for the vehicle forever (review of #258).
+        return any(s <= t1 and (e if e is not None else s) >= t0 for s, e in protected)
 
     gaps: list[Gap] = []
     for (t0, o0), (t1, o1) in zip(readings, readings[1:]):

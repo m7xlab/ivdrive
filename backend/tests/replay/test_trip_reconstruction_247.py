@@ -257,3 +257,29 @@ async def test_a_stale_odometer_without_a_soc_drop_keeps_the_v143_behaviour(repl
     await replay(replay_sessionmaker, vehicle_id, polls)
     (row,) = await trips(replay_sessionmaker, vehicle_id)
     assert row.start_date == t("08:05", DAY) and row.distance_km == 10.0 and row.data_quality == "estimated_end"
+
+
+@pytest.mark.asyncio
+async def test_public_api_polls_without_a_motion_flag_still_anchor_the_start(replay_sessionmaker, vehicle_id):
+    """Review of #258: the Public API path stores in_motion as NULL when Škoda omits the block (v1.4.3).
+    A NULL-flag parked poll is still a parked observation; the SoC drop is the evidence."""
+    polls = reporters_day()
+    for p in polls:
+        if not p.moving:
+            p.moving = None            # parked polls as the Public API path writes them
+    await replay(replay_sessionmaker, vehicle_id, polls)
+    leg = next(x for x in await trips(replay_sessionmaker, vehicle_id) if x.distance_km == 20.0)
+    assert leg.start_soc == 79 and leg.data_quality == "estimated_start" and leg.start_date == t("16:37", DAY)
+    assert _km(await trips(replay_sessionmaker, vehicle_id)) == 61.0
+
+
+@pytest.mark.asyncio
+async def test_a_deleted_open_trip_does_not_silence_reconstruction_forever(replay_sessionmaker, vehicle_id):
+    """Review of #258: a tombstone without an end date (an open trip the user deleted) must cover
+    its own moment only, not every later odometer movement."""
+    async with replay_sessionmaker() as s:
+        s.add(DeletedTrip(user_vehicle_id=vehicle_id, start_date=t("05:00", DAY), end_date=None,
+                          start_odometer=None, end_odometer=None))
+        await s.commit()
+    await replay(replay_sessionmaker, vehicle_id, reporters_day())
+    assert _km(await trips(replay_sessionmaker, vehicle_id)) == 61.0
