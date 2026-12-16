@@ -3,12 +3,11 @@ import { describe, expect, it } from "vitest";
 import { hasStatValue, STAT_VALUE_SIZE, toneStyle } from "@/lib/statStyle";
 
 describe("hasStatValue", () => {
-  it("treats null, undefined, empty and the dash placeholder as no data", () => {
+  it("treats null, undefined, empty and NaN as no data", () => {
     expect(hasStatValue(null)).toBe(false);
     expect(hasStatValue(undefined)).toBe(false);
     expect(hasStatValue("")).toBe(false);
     expect(hasStatValue("  ")).toBe(false);
-    expect(hasStatValue("—")).toBe(false);
     expect(hasStatValue(Number.NaN)).toBe(false);
   });
 
@@ -17,6 +16,10 @@ describe("hasStatValue", () => {
     expect(hasStatValue("0")).toBe(true);
     expect(hasStatValue("17.0")).toBe(true);
     expect(hasStatValue("€0.74")).toBe(true);
+  });
+
+  it("shows a caller's own dash placeholder as given instead of adding 'no data'", () => {
+    expect(hasStatValue("—")).toBe(true);
   });
 });
 

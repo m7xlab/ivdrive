@@ -43,15 +43,13 @@ export const STAT_UNIT_SIZE: Record<StatSize, string> = {
 };
 
 /**
- * True when a stat has something to show. null/undefined, an empty string and the "—"
- * placeholder all mean "no data"; 0 is a value.
+ * True when a stat has something to show. null/undefined, an empty string and NaN mean
+ * "no data" and the card says so; 0 is a value. A caller's own placeholder ("—" for a zero
+ * duration) is shown exactly as given, so restyling never changes the text on a page.
  */
 export function hasStatValue(value: unknown): boolean {
   if (value === null || value === undefined) return false;
-  if (typeof value === "string") {
-    const t = value.trim();
-    return t !== "" && t !== "—";
-  }
+  if (typeof value === "string") return value.trim() !== "";
   if (typeof value === "number") return Number.isFinite(value);
   return true;
 }
