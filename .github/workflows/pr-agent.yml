@@ -51,6 +51,9 @@ jobs:
           for key in GITHUB_TOKEN GITHUB_EVENT_NAME GITHUB_EVENT_PATH GITHUB_REPOSITORY 'OPENAI\.KEY' 'config\.model'; do
             grep -q "^${key}=" "$env_file" || { echo "::error::PR-Agent env is missing ${key}"; exit 1; }
           done
+          # Image pinned by digest like every action here is pinned by SHA; it is the digest the
+          # rolling github_action tag had on 16 Dec (the one the first working run reviewed with).
+          # To update: read the tag's docker-content-digest and replace it in a reviewed PR.
           # Same image and entrypoint as the action (Dockerfile.github_action_dockerhub:
           # FROM pragent/pr-agent:github_action, ENTRYPOINT /entrypoint.sh), same event file and
           # step output file, workspace at the path Docker actions use.
@@ -60,7 +63,7 @@ jobs:
             -v "$GITHUB_EVENT_PATH:$GITHUB_EVENT_PATH:ro" \
             -v "$GITHUB_OUTPUT:$GITHUB_OUTPUT" \
             -v "$GITHUB_WORKSPACE:/github/workspace" -w /github/workspace \
-            pragent/pr-agent:github_action
+            "pragent/pr-agent:github_action@sha256:94c7134dc1d6addde4e3d62738d6076996e3cf0ef561fc5e15eb72d46667e2dd"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OPENAI.KEY: ${{ secrets.PR_AGENT_API_KEY }}
