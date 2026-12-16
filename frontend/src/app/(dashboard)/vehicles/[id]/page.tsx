@@ -1917,7 +1917,7 @@ export default function VehicleDetailPage() {
                 bgIcon={<Plug size={72} className="text-iv-green" />}
                 value={k ? String(k.charging_sessions.value) : null}
                 context={sessionsInProgress > 0 ? `${sessionsInProgress} in progress, not included` : null}
-                how="Charging sessions that started and ended in the period. A session still in progress is not counted until it ends."
+                how="Charging sessions that started in the period and have an end time. A session still in progress is not counted until it ends."
               />
               <KpiCard
                 title="Energy charged"
