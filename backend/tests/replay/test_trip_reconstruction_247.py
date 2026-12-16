@@ -302,3 +302,16 @@ async def test_a_long_open_drive_is_not_rebuilt_a_second_time(replay_sessionmake
                                                         charge_state="CONNECT_CABLE", power_kw=0)])
     rows = await trips(replay_sessionmaker, vehicle_id)
     assert [x.data_quality for x in rows].count("reconstructed") == 0 and sum(x.distance_km for x in rows) == 390.0
+
+
+@pytest.mark.asyncio
+async def test_a_rebuilt_row_has_no_energy_when_the_gap_hides_a_charge_or_the_levels_are_stale(replay_sessionmaker, vehicle_id):
+    """Review of #258: 80 % -> drive -> 60 % -> DC top-up -> 75 % between two parked polls must not
+    become a 3.9 kWh drive; and a level observed long before the gap is not the departure level."""
+    polls = [P("06:00", 43000, 80), P("06:30", 43000, 80),
+             P("07:00", 43020, 75, state="CHARGING", kw=50),            # the next poll finds it charging
+             P("07:30", 43020, 90, state="CHARGING", kw=50), P("10:30", 43020, 100)]
+    await replay(replay_sessionmaker, vehicle_id, polls)
+    rows = [x for x in await trips(replay_sessionmaker, vehicle_id) if x.data_quality == "reconstructed"]
+    assert len(rows) == 1 and rows[0].distance_km == 20.0 and rows[0].kwh_consumed is None
+    assert rows[0].start_soc == 80 and rows[0].end_soc == 75                 # the levels stay, the energy does not

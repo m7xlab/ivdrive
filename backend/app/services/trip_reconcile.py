@@ -16,7 +16,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.telemetry import BatteryLevel, ConnectionState, DeletedTrip, OdometerReading, Trip
+from app.models.telemetry import BatteryLevel, ChargingState, ConnectionState, DeletedTrip, OdometerReading, Trip
 from app.models.vehicle import UserVehicle
 
 # How long after a trip closes a late odometer update may still belong to it.
@@ -30,6 +30,7 @@ RECONSTRUCT_MIN_AGE = timedelta(hours=3)
 RECONSTRUCT_MAX_AGE = timedelta(days=2)
 # A SoC observation older than this says nothing about the instant asked for.
 SOC_LOOKUP_WINDOW = timedelta(hours=2)
+SOC_BOUND_TOLERANCE = timedelta(minutes=5)   # a level counts as "at" a reading only from the same poll cycle
 DEFAULT_CAPACITY_KWH = 77.0
 
 
@@ -218,9 +219,21 @@ async def create_reconstructed_trips(
             continue
         start_soc = await soc_at(session, vehicle_id, g.start)
         end_soc = await soc_at(session, vehicle_id, g.end)
+        # Energy only from levels observed with the bounding readings themselves (same poll, so within
+        # a few minutes), and never when a charging band touches the gap: a hidden top-up would turn
+        # "80 -> 75 %" into 3.9 kWh for a drive that used 15 (review of #258). The row keeps its SoC
+        # values and its label either way.
         kwh = None
-        if start_soc is not None and end_soc is not None and start_soc > end_soc:
-            kwh = (start_soc - end_soc) / 100.0 * float(capacity_kwh)
+        exact_start = await soc_at(session, vehicle_id, g.start, window=SOC_BOUND_TOLERANCE)
+        exact_end = await soc_at(session, vehicle_id, g.end, window=SOC_BOUND_TOLERANCE)
+        charged_inside = (await session.execute(
+            select(ChargingState.id).where(
+                ChargingState.user_vehicle_id == vehicle_id, ChargingState.state == "CHARGING",
+                ChargingState.first_date <= g.end, ChargingState.last_date >= g.start,
+            ).limit(1)
+        )).first() is not None
+        if (exact_start is not None and exact_end is not None and exact_start > exact_end and not charged_inside):
+            kwh = (exact_start - exact_end) / 100.0 * float(capacity_kwh)
         session.add(Trip(
             user_vehicle_id=vehicle_id, start_date=g.start, end_date=g.end,
             start_odometer=g.start_odometer, end_odometer=g.end_odometer,
