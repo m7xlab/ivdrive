@@ -80,7 +80,9 @@ describe("shared props", () => {
   });
 
   it("uses tabular figures on ticks and in the tooltip", () => {
-    expect(chartAxis.tick.fontVariantNumeric).toBe("tabular-nums");
+    // In `style`, not as a bare prop: Recharts spreads tick props onto <text> as attributes.
+    expect(chartAxis.tick.style.fontVariantNumeric).toBe("tabular-nums");
+    expect("fontVariantNumeric" in chartAxis.tick).toBe(false);
     expect(chartTooltip.contentStyle.fontVariantNumeric).toBe("tabular-nums");
   });
 

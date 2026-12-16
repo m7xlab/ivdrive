@@ -53,7 +53,9 @@ export const CHART_FONT_SIZE = 11;
 const TICK = {
   fontSize: CHART_FONT_SIZE,
   fill: "var(--iv-text-muted)",
-  fontVariantNumeric: "tabular-nums",
+  // Recharts spreads tick props onto <text>; a CSS property must travel in `style`, an unknown
+  // camelCase attribute would be dropped with a React warning.
+  style: { fontVariantNumeric: "tabular-nums" },
 } as const;
 
 /** Horizontal hairlines only; vertical grid lines add noise without helping to read a value. */
