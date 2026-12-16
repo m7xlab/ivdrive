@@ -17,7 +17,7 @@ from typing import Sequence, Union
 from alembic import op
 
 revision: str = "a7b9c1d3e5f7"
-down_revision: Union[str, None] = "f4a7c2d9e1b3"
+down_revision: Union[str, None] = "b7c1d9e3f5a2"   # after #188 phase 1 (one Alembic head)
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
