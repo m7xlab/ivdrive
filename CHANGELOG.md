@@ -1,9 +1,24 @@
 # Changelog
 
 ## [Unreleased]
+**Admin → Battery Passport: tiers, per-user overrides, the eligibility verdict with its reasons, report history and a test report; the monthly report now uses the v2 combined SoH.** Fixes #222.
+
+### Added
+- **Admin → Battery Passport** (superusers). Edit the `free` / `plus` / `pro` tiers (PDF, alerts, minimum confidence, frequency, price), see every user with the effective tier and where it comes from, set or clear a per-user override, read why a vehicle would be skipped by the monthly job, browse the report history, and send a test report to your own address. The eligibility shown is computed by the same function the 1st-of-month job uses; the test report never bypasses it. See [docs/battery-passport.md](docs/battery-passport.md).
+- Admin API: `GET /admin/battery/vehicles/{id}/eligibility`, `GET /admin/battery/reports`, `POST /admin/battery/vehicles/{id}/test-report`, `DELETE /admin/battery/users/{id}/override`; `GET /admin/battery/users` now carries the effective tier, the v2 SoH and the verdict; `PUT /admin/battery/users/{id}` clears a field sent as `null`.
+
+### Changed
+- **The monthly Battery Passport reads the v2 combined SoH** (`battery_health_analytics`, method `combined`, what the Battery SoH page shows), not the older `battery_soh_estimates` aggregate. Its confidence is what the tier minimum is checked against.
+- The monthly job skips a vehicle with no SMTP configured (new reason `smtp_not_configured`) and one whose owner already got a report this month, and reports the skip counts per reason.
+
 ### Fixed
 - **Fresh installs were missing nine tables.** The documented install (`init_db`, then `alembic stamp head`) records the migrations without running them, and nine tables only ever existed as migration DDL: `ai_embeddings`, `ai_embeddings_queue`, `ai_missed_intents`, `battery_soh_estimates`, `battery_soh_alerts`, `battery_soh_usage_log`, `battery_tier_configs`, `battery_user_overrides`, `geocoded_locations`. On a fresh self-hosted install the assistant's embeddings, the Battery Passport and the geocoding cache failed with "relation does not exist". `init_db` and the startup repair now create them (with the queue's dedup index and the three battery tiers); installations that ran the migrations are untouched. Found when CI ran the queue tests for the first time: they had been skipped locally because they read `DATABASE_URL` from the environment, not from `.env`.
 - CI now mirrors that install path and runs the backend tests against it, so a table the migrations create but the install does not is caught on the pull request.
+- The monthly PDF failed for any vehicle without a WLTP range (an em dash the core PDF font cannot encode).
+- A fresh install made with `init_db` had none of the Battery Passport tables and no tier rows, so the admin battery endpoints failed; the tables are now part of the ORM schema and the tiers are seeded at install and API start (never overwriting edits).
+
+### Notes
+- Rebuild **api** and **web**. No migration: the tables already exist on installs that ran `alembic upgrade head`; others get them from the ORM schema at `init_db`.
 
 ## [v1.4.4] - 2026-12-15
 **Fixes from the production audit of 15 December: a vehicle whose MyŠkoda account no longer exists was asked for again every 10 minutes for a week, the collector wrote an empty battery-health row on every poll, a charging car could open a "trip", 0 km flicker trips were never removed, and the battery page stored percentages and millivolts in its kWh column.** Refs #246, #247.

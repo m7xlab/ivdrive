@@ -1,4 +1,4 @@
-import { apiFetch } from "./core";
+import { apiFetch, clearApiCache } from "./core";
 
 export const adminApi = {
   async adminListInvites() {
@@ -178,6 +178,68 @@ export const adminApi = {
       method: "POST",
       body: JSON.stringify({ mode }),
     });
+    return res.json();
+  },
+
+  // ── Battery Passport (#222) ───────────────────────────────────────────────
+  async adminListBatteryTiers() {
+    const res = await apiFetch("/api/v1/admin/battery/tier-configs");
+    return res.json();
+  },
+  async adminUpdateBatteryTier(tier: string, updates: {
+    pdf_enabled?: boolean;
+    alerts_enabled?: boolean;
+    resale_calc_enabled?: boolean;
+    estimate_frequency?: "daily" | "weekly" | "monthly";
+    min_confidence_required?: "low" | "medium" | "high";
+    monthly_price_eur?: number;
+    description?: string;
+  }) {
+    const res = await apiFetch(`/api/v1/admin/battery/tier-configs/${tier}`, {
+      method: "PUT",
+      body: JSON.stringify(updates),
+    });
+    return res.json();
+  },
+  async adminListBatteryUsers() {
+    const res = await apiFetch("/api/v1/admin/battery/users");
+    return res.json();
+  },
+  /** A field sent as null clears that field (back to the tier default); a field left out keeps its value. */
+  async adminUpdateBatteryUserOverride(userId: string, updates: {
+    tier_override?: "free" | "plus" | "pro" | null;
+    pdf_enabled_override?: boolean | null;
+    alerts_enabled_override?: boolean | null;
+    note?: string | null;
+  }) {
+    const res = await apiFetch(`/api/v1/admin/battery/users/${userId}`, {
+      method: "PUT",
+      body: JSON.stringify(updates),
+    });
+    return res.json();
+  },
+  async adminClearBatteryUserOverride(userId: string) {
+    const res = await apiFetch(`/api/v1/admin/battery/users/${userId}/override`, { method: "DELETE" });
+    return res.json();
+  },
+  async adminGetBatteryEligibility(vehicleId: string) {
+    const res = await apiFetch(`/api/v1/admin/battery/vehicles/${vehicleId}/eligibility`);
+    return res.json();
+  },
+  async adminListBatteryReports(filters: { user_id?: string; include_tests?: boolean; limit?: number } = {}) {
+    const qs = new URLSearchParams();
+    Object.entries(filters).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== "") qs.set(k, String(v)); });
+    const res = await apiFetch(`/api/v1/admin/battery/reports${qs.toString() ? `?${qs}` : ""}`);
+    return res.json();
+  },
+  async adminSendBatteryTestReport(vehicleId: string) {
+    const res = await apiFetch(`/api/v1/admin/battery/vehicles/${vehicleId}/test-report`, { method: "POST" });
+    // The mutation path names a vehicle, so apiFetch only drops that vehicle's cache; the admin lists must refetch too.
+    clearApiCache();
+    return res.json();
+  },
+  async adminGetBatteryUsageSummary() {
+    const res = await apiFetch("/api/v1/admin/battery/usage/summary");
     return res.json();
   },
 };

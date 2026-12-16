@@ -12,7 +12,6 @@ Uses AsyncIOScheduler, same pattern as services/collector.py.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from datetime import datetime, timezone
 from typing import Any, Callable
@@ -163,105 +162,46 @@ async def job_daily_recompute(session_factory: Callable[..., Any] | None = None)
 
 # ─── Job: monthly Passport ─────────────────────────────────────────────────
 
-async def job_monthly_passport() -> dict[str, Any]:
-    """Generate monthly Passport PDFs for all eligible vehicles.
+async def job_monthly_passport(session_factory: Callable[..., Any] | None = None) -> dict[str, Any]:
+    """Email the monthly Passport PDF to every eligible vehicle's owner.
 
-    Eligibility (from battery_tier_configs):
-      - tier_override IS NULL OR tier_override IN ('plus', 'pro')
-      - pdf_enabled_override is not FALSE (when set)
-      - latest aggregate estimate confidence meets min_confidence_required
+    #222: eligibility is decided by battery_passport.load_passport_eligibility, the same function the
+    admin "Battery Passport" page shows, so an admin can see in advance who gets a report and why
+    someone does not. The SoH in the report is the v2 combined result (battery_health_analytics).
+    Vehicles that are skipped are counted per reason in the result.
     """
-    pdfs_queued = 0
-    eligible_vehicles: list[tuple[str, str]] = []  # (vehicle_id, tier)
+    from app.services.battery_passport import deliver_passport, load_passport_eligibility
 
-    async with async_session() as db:
-        rows = (await db.execute(text("""
-            WITH latest AS (
-              SELECT DISTINCT ON (user_vehicle_id)
-                user_vehicle_id, soh_pct, confidence
-              FROM battery_soh_estimates
-              WHERE method = 'aggregate'
-              ORDER BY user_vehicle_id, estimated_at DESC
-            )
-            SELECT
-              uv.id::text AS vehicle_id,
-              uv.user_id::text AS user_id,
-              uv.display_name,
-              COALESCE(o.tier_override, 'free') AS tier,
-              COALESCE(o.pdf_enabled_override, t.pdf_enabled) AS pdf_enabled,
-              t.min_confidence_required,
-              latest.soh_pct,
-              latest.confidence
-            FROM user_vehicles uv
-            LEFT JOIN battery_user_overrides o ON o.user_id = uv.user_id
-            CROSS JOIN battery_tier_configs t
-            LEFT JOIN latest ON latest.user_vehicle_id = uv.id
-            WHERE t.tier = COALESCE(o.tier_override, 'free')
-              AND COALESCE(o.pdf_enabled_override, t.pdf_enabled) = true
-              AND latest.soh_pct IS NOT NULL
-        """))).fetchall()
+    session_factory = session_factory or async_session
+    eligible: list[tuple[str, str]] = []           # (vehicle_id, tier)
+    skipped: dict[str, int] = {}
 
-        confidence_rank = {"low": 0, "medium": 1, "high": 2}
-        for r in rows:
-            required = r.min_confidence_required or "medium"
-            actual = r.confidence or "low"
-            if confidence_rank.get(actual, 0) >= confidence_rank.get(required, 1):
-                eligible_vehicles.append((r.vehicle_id, r.tier))
-
-    # Generate PDF + upload to object storage + email with link + attachment
-    from app.services.battery_passport import (
-        generate_passport_html,
-        generate_passport_pdf,
-        upload_passport_pdf,
-        generate_passport_download_url,
-        send_passport_email,
-    )
-
-    for vehicle_id, tier in eligible_vehicles:
-        try:
-            subject, html_body = await generate_passport_html(vehicle_id)
-
-            # Generate real PDF in parallel with the HTML (independent work)
-            pdf_bytes = await generate_passport_pdf(vehicle_id)
-
-            # Upload PDF to S3/GCS (async, non-blocking) and get download URL
-            storage_key = await upload_passport_pdf(vehicle_id, pdf_bytes)
-            download_url = None
-            if storage_key:
-                download_url = await generate_passport_download_url(storage_key, expiration_days=7)
-
-            sent_ok = await send_passport_email(
-                vehicle_id, subject, html_body,
-                pdf_bytes=pdf_bytes,
-                download_url=download_url,
-            )
-            if not sent_ok:
-                log.warning(f"passport email send failed for {vehicle_id}")
+    async with session_factory() as db:
+        ids = [r[0] for r in (await db.execute(text("SELECT id::text FROM user_vehicles ORDER BY created_at"))).all()]
+        for vid in ids:
+            e = await load_passport_eligibility(db, vid)
+            if e is None:
                 continue
+            if e.eligible:
+                eligible.append((vid, e.tier))
+            else:
+                for reason in e.reasons:
+                    skipped[reason] = skipped.get(reason, 0) + 1
 
-            async with async_session() as db:
-                await db.execute(text("""
-                    INSERT INTO battery_soh_usage_log (user_id, user_vehicle_id, event_type, soh_pct, confidence, metadata_json)
-                    SELECT user_id, :vid, 'pdf_sent', :soh, :conf, CAST(:meta AS JSONB)
-                    FROM user_vehicles WHERE id = :vid
-                """), {
-                    "vid": vehicle_id,
-                    "soh": None,
-                    "conf": None,
-                    "meta": json.dumps({
-                        "tier": tier,
-                        "html_size_chars": len(html_body),
-                        "pdf_size_bytes": len(pdf_bytes),
-                        "storage_key": storage_key or "none",
-                        "download_url_provided": bool(download_url),
-                    }),
-                })
-                await db.commit()
-            pdfs_queued += 1
-        except Exception as e:
-            log.exception(f"passport generation failed for {vehicle_id}: {e}")
+    sent = 0
+    for vehicle_id, tier in eligible:
+        try:
+            async with session_factory() as db:
+                out = await deliver_passport(db, vehicle_id, tier=tier)
+            if out.get("sent"):
+                sent += 1
+            else:
+                log.warning("passport email send failed for %s: %s", vehicle_id, out.get("error", "smtp"))
+        except Exception:  # noqa: BLE001
+            log.exception("passport generation failed for %s", vehicle_id)
 
-    return {"eligible": len(eligible_vehicles), "pdfs_sent": pdfs_queued}
+    log.info("monthly passport: %d eligible, %d sent, skipped %s", len(eligible), sent, skipped)
+    return {"eligible": len(eligible), "pdfs_sent": sent, "skipped": skipped}
 
 
 # ─── Scheduler lifecycle ────────────────────────────────────────────────────

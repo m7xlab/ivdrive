@@ -134,6 +134,14 @@ async def lifespan(app: FastAPI):
         await ensure_trip_edit_schema(engine)
     except Exception:
         logging.getLogger("app").warning("startup ensure_trip_edit_schema failed", exc_info=True)
+    # #222: an install made with init_db + `alembic stamp head` has empty battery tier rows; seed them (never overwrites).
+    try:
+        from app.database import engine
+        from app.services.battery_seed import ensure_battery_defaults
+        async with engine.begin() as conn:
+            await ensure_battery_defaults(conn)
+    except Exception:
+        logging.getLogger("app").warning("startup ensure_battery_defaults failed", exc_info=True)
     # Start battery SoH scheduler (anomaly detection + monthly Passport)
     try:
         from app.services.battery_scheduler import scheduler as battery_scheduler

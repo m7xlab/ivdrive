@@ -8,7 +8,15 @@ PDF delivery uses the existing async StorageProvider (S3 by default, GCS
 available). The email contains a download link (7-day presigned URL) and
 the PDF is attached inline.
 
+SoH source (#222): the report and its eligibility read the v2 combined result
+(battery_health_analytics, method 'combined', written by battery_health_v2 /
+the daily recompute), the same figure the Battery SoH page shows. The older
+battery_soh_estimates 'aggregate' row is the ops model and is not used here.
+
 API:
+  evaluate_passport_eligibility(...)        -> PassportEligibility (pure; the scheduler and admin use it)
+  load_passport_eligibility(db, vehicle_id) -> PassportEligibility | None
+  deliver_passport(db, vehicle_id, ...)     -> dict           (generate, upload, email, log)
   generate_passport_html(vehicle_id)        -> (subject, html_body)
   generate_passport_pdf(vehicle_id)         -> bytes          (PDF binary)
   upload_passport_pdf(vehicle_id, pdf_bytes) -> str            (storage key)
@@ -19,17 +27,20 @@ from __future__ import annotations
 
 import html
 import io
+import json
 import logging
 import os
 import smtplib
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.mime.application import MIMEApplication
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
-from typing import Any
+from typing import Any, Mapping
 
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.database import async_session
@@ -37,6 +48,220 @@ from app.services.storage import StorageProvider
 
 
 log = logging.getLogger("app.battery_passport")
+
+
+# ─── Eligibility (single source of truth for the scheduler and the admin page) ──
+
+REASON_PDF_DISABLED = "pdf_disabled"
+REASON_CONFIDENCE_BELOW_MINIMUM = "confidence_below_minimum"
+REASON_NO_ESTIMATE = "no_estimate"
+REASON_SMTP_NOT_CONFIGURED = "smtp_not_configured"
+REASON_ALREADY_SENT_THIS_MONTH = "already_sent_this_month"
+
+REASON_MESSAGES: dict[str, str] = {
+    REASON_PDF_DISABLED: "PDF reports are off for this user: {detail}.",
+    REASON_CONFIDENCE_BELOW_MINIMUM: "The SoH confidence is {actual}; the {tier} tier requires at least {required}.",
+    REASON_NO_ESTIMATE: "{detail}",
+    REASON_SMTP_NOT_CONFIGURED: "No SMTP server is configured (SMTP_HOST, SMTP_USER and SMTP_PASS must all be set), so no email can be sent.",
+    REASON_ALREADY_SENT_THIS_MONTH: "A report was already sent this month ({sent_at}); the next one goes out on the 1st of next month.",
+}
+
+CONFIDENCE_RANK = {"low": 0, "medium": 1, "high": 2}
+SOH_SOURCE = "battery_health_analytics (method 'combined', computed by battery_health_v2)"
+
+
+@dataclass(frozen=True)
+class PassportEligibility:
+    eligible: bool
+    reasons: tuple[str, ...]
+    messages: tuple[str, ...]
+    tier: str
+    tier_source: str              # 'override' | 'default'
+    pdf_enabled: bool
+    pdf_enabled_source: str       # 'override' | 'tier'
+    min_confidence_required: str
+    soh_pct: float | None
+    confidence: str | None
+    estimated_at: datetime | None
+    smtp_configured: bool
+    last_sent_at: datetime | None
+    soh_source: str = SOH_SOURCE
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "eligible": self.eligible,
+            "reasons": list(self.reasons),
+            "messages": list(self.messages),
+            "tier": self.tier,
+            "tier_source": self.tier_source,
+            "pdf_enabled": self.pdf_enabled,
+            "pdf_enabled_source": self.pdf_enabled_source,
+            "min_confidence_required": self.min_confidence_required,
+            "soh_pct": self.soh_pct,
+            "confidence": self.confidence,
+            "estimated_at": self.estimated_at.isoformat() if self.estimated_at else None,
+            "smtp_configured": self.smtp_configured,
+            "last_sent_at": self.last_sent_at.isoformat() if self.last_sent_at else None,
+            "soh_source": self.soh_source,
+        }
+
+
+def smtp_is_configured() -> bool:
+    return all([settings.smtp_host, settings.smtp_user, settings.smtp_pass])
+
+
+def _utc(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def evaluate_passport_eligibility(
+    *,
+    tier: str,
+    tier_pdf_enabled: bool,
+    pdf_enabled_override: bool | None,
+    min_confidence_required: str,
+    soh_pct: float | None,
+    confidence: str | None,
+    estimated_at: datetime | None,
+    smtp_configured: bool,
+    last_sent_at: datetime | None,
+    now: datetime,
+    tier_is_override: bool = False,
+) -> PassportEligibility:
+    """Decide whether one vehicle gets the monthly Passport, and collect every reason it does not.
+
+    Pure: no I/O. The 1st-of-month job and the admin "Battery Passport" page both call this, so
+    what the admin sees is exactly what the job will do. Reasons, in order:
+      pdf_disabled              the effective tier (or a user override) has PDF reports off
+      no_estimate               no v2 combined SoH result, or the latest one has no value
+      confidence_below_minimum  the combined result's confidence is under the tier minimum
+      smtp_not_configured       SMTP_HOST/USER/PASS not all set, so nothing can be sent
+      already_sent_this_month   a non-test 'pdf_sent' event exists in this UTC calendar month
+    """
+    reasons: list[str] = []
+    messages: list[str] = []
+
+    if pdf_enabled_override is not None:
+        pdf_enabled, pdf_source = pdf_enabled_override, "override"
+    else:
+        pdf_enabled, pdf_source = bool(tier_pdf_enabled), "tier"
+    if not pdf_enabled:
+        detail = ("the user override turns them off" if pdf_source == "override"
+                  else f"the {tier} tier has pdf_enabled = false")
+        reasons.append(REASON_PDF_DISABLED)
+        messages.append(REASON_MESSAGES[REASON_PDF_DISABLED].format(detail=detail))
+
+    estimated_at_utc = _utc(estimated_at)
+    if soh_pct is None:
+        if estimated_at_utc is None:
+            detail = ("No combined SoH result is stored yet (battery_health_analytics, method 'combined'); "
+                      "open the vehicle's Battery SoH page or run a recompute.")
+        else:
+            detail = (f"The latest combined SoH result ({estimated_at_utc.date().isoformat()}) has no value: "
+                      "no method produced a measurement; check the Battery SoH page for each method's reason, then recompute.")
+        reasons.append(REASON_NO_ESTIMATE)
+        messages.append(REASON_MESSAGES[REASON_NO_ESTIMATE].format(detail=detail))
+    else:
+        actual = confidence or "low"
+        required = min_confidence_required or "medium"
+        if CONFIDENCE_RANK.get(actual, 0) < CONFIDENCE_RANK.get(required, 1):
+            reasons.append(REASON_CONFIDENCE_BELOW_MINIMUM)
+            messages.append(REASON_MESSAGES[REASON_CONFIDENCE_BELOW_MINIMUM].format(actual=actual, tier=tier, required=required))
+
+    if not smtp_configured:
+        reasons.append(REASON_SMTP_NOT_CONFIGURED)
+        messages.append(REASON_MESSAGES[REASON_SMTP_NOT_CONFIGURED])
+
+    last_sent_utc = _utc(last_sent_at)
+    now_utc = _utc(now)
+    if last_sent_utc is not None and (last_sent_utc.year, last_sent_utc.month) == (now_utc.year, now_utc.month):
+        reasons.append(REASON_ALREADY_SENT_THIS_MONTH)
+        messages.append(REASON_MESSAGES[REASON_ALREADY_SENT_THIS_MONTH].format(sent_at=last_sent_utc.strftime("%Y-%m-%d %H:%M UTC")))
+
+    return PassportEligibility(
+        eligible=not reasons,
+        reasons=tuple(reasons),
+        messages=tuple(messages),
+        tier=tier,
+        tier_source="override" if tier_is_override else "default",
+        pdf_enabled=pdf_enabled,
+        pdf_enabled_source=pdf_source,
+        min_confidence_required=min_confidence_required or "medium",
+        soh_pct=float(soh_pct) if soh_pct is not None else None,
+        confidence=confidence,
+        estimated_at=estimated_at_utc,
+        smtp_configured=smtp_configured,
+        last_sent_at=last_sent_utc,
+    )
+
+
+# One SQL fragment shared by the per-vehicle loader and the admin users list, so both feed the same
+# columns into evaluate_passport_eligibility. The 'latest' row is the v2 combined result; 'sent' ignores
+# test sends (an admin's test report must not use up the owner's monthly report).
+ELIGIBILITY_COLUMNS_SQL = """
+      o.tier_override,
+      o.pdf_enabled_override,
+      COALESCE(o.tier_override, 'free') AS effective_tier,
+      COALESCE(t.pdf_enabled, false) AS tier_pdf_enabled,
+      COALESCE(t.min_confidence_required, 'medium') AS min_confidence_required,
+      latest.soh_pct AS latest_soh_pct,
+      latest.confidence AS latest_confidence,
+      latest.computed_at AS latest_computed_at,
+      sent.last_sent_at
+"""
+
+ELIGIBILITY_JOINS_SQL = """
+    LEFT JOIN battery_user_overrides o ON o.user_id = uv.user_id
+    LEFT JOIN battery_tier_configs t ON t.tier = COALESCE(o.tier_override, 'free')
+    LEFT JOIN LATERAL (
+      SELECT soh_pct, confidence, computed_at
+      FROM battery_health_analytics
+      WHERE user_vehicle_id = uv.id AND method = 'combined'
+      ORDER BY computed_at DESC LIMIT 1
+    ) latest ON true
+    LEFT JOIN LATERAL (
+      SELECT MAX(event_at) AS last_sent_at
+      FROM battery_soh_usage_log
+      WHERE user_vehicle_id = uv.id AND event_type = 'pdf_sent'
+        AND COALESCE(metadata_json->>'test', 'false') <> 'true'
+    ) sent ON true
+"""
+
+
+def eligibility_from_row(row: Mapping[str, Any], *, now: datetime | None = None, smtp_configured: bool | None = None) -> PassportEligibility:
+    """Map a row selected with ELIGIBILITY_COLUMNS_SQL onto the pure function."""
+    return evaluate_passport_eligibility(
+        tier=row["effective_tier"],
+        tier_is_override=row["tier_override"] is not None,
+        tier_pdf_enabled=bool(row["tier_pdf_enabled"]),
+        pdf_enabled_override=row["pdf_enabled_override"],
+        min_confidence_required=row["min_confidence_required"],
+        soh_pct=row["latest_soh_pct"],
+        confidence=row["latest_confidence"],
+        estimated_at=row["latest_computed_at"],
+        smtp_configured=smtp_is_configured() if smtp_configured is None else smtp_configured,
+        last_sent_at=row["last_sent_at"],
+        now=now or datetime.now(timezone.utc),
+    )
+
+
+async def load_passport_eligibility(
+    db: AsyncSession, vehicle_id: str, *, now: datetime | None = None, smtp_configured: bool | None = None,
+) -> PassportEligibility | None:
+    """Eligibility for one vehicle from the database. None when the vehicle does not exist."""
+    row = (await db.execute(text(f"""
+        SELECT uv.id::text AS vehicle_id, {ELIGIBILITY_COLUMNS_SQL}
+        FROM user_vehicles uv
+        {ELIGIBILITY_JOINS_SQL}
+        WHERE uv.id = CAST(:vid AS uuid)
+    """), {"vid": str(vehicle_id)})).mappings().first()
+    if row is None:
+        return None
+    return eligibility_from_row(row, now=now, smtp_configured=smtp_configured)
 
 
 # ─── HTML builder ──────────────────────────────────────────────────────────
@@ -160,87 +385,101 @@ def _bar(percent: float, label: str, score: float | None = None) -> str:
     '''
 
 
-async def _load_passport_data(vehicle_id: str) -> dict | None:
+async def _load_passport_data(vehicle_id: str, db: AsyncSession | None = None) -> dict | None:
     """Single source of truth for Passport data. Shared by HTML and PDF generators
-    so we don't run duplicate queries. Returns None if vehicle not found."""
-    async with async_session() as db:
-        meta = (await db.execute(text("""
-            SELECT
-              uv.id::text AS vehicle_id,
-              uv.display_name AS vehicle_name,
-              uv.manufacturer,
-              uv.model,
-              uv.model_year,
-              uv.battery_capacity_kwh,
-              uv.wltp_range_km,
-              u.id::text AS user_id,
-              u.email,
-              u.display_name AS user_name
-            FROM user_vehicles uv
-            JOIN users u ON u.id = uv.user_id
-            WHERE uv.id = :vid
-        """), {"vid": vehicle_id})).mappings().first()
+    so we don't run duplicate queries. Returns None if vehicle not found.
 
-        if not meta:
-            return None
+    `db`: use this session (the admin test report and the tests pass theirs); otherwise open one.
+    """
+    if db is not None:
+        return await _load_passport_data_with(db, vehicle_id)
+    async with async_session() as session:
+        return await _load_passport_data_with(session, vehicle_id)
 
-        latest = (await db.execute(text("""
-            SELECT soh_pct, estimated_kwh, confidence, estimated_at, sample_count
-            FROM battery_soh_estimates
-            WHERE user_vehicle_id = :vid AND method = 'aggregate'
-            ORDER BY estimated_at DESC LIMIT 1
-        """), {"vid": vehicle_id})).mappings().first()
 
-        trend_rows = (await db.execute(text("""
-            SELECT
-              TO_CHAR(DATE_TRUNC('month', estimated_at), 'YYYY-MM') AS month,
-              ROUND(AVG(soh_pct)::numeric, 2) AS soh_pct,
-              COUNT(*)::int AS sample_count
-            FROM battery_soh_estimates
-            WHERE user_vehicle_id = :vid
-              AND method = 'aggregate'
-              AND estimated_at >= NOW() - INTERVAL '12 months'
-            GROUP BY 1
-            ORDER BY 1
-        """), {"vid": vehicle_id})).fetchall()
-        trend = [
-            {"month": r.month, "soh_pct": float(r.soh_pct), "sample_count": r.sample_count}
-            for r in trend_rows
-        ]
+async def _load_passport_data_with(db: AsyncSession, vehicle_id: str) -> dict | None:
+    meta = (await db.execute(text("""
+        SELECT
+          uv.id::text AS vehicle_id,
+          uv.display_name AS vehicle_name,
+          uv.manufacturer,
+          uv.model,
+          uv.model_year,
+          uv.battery_capacity_kwh,
+          uv.wltp_range_km,
+          u.id::text AS user_id,
+          u.email,
+          u.display_name AS user_name
+        FROM user_vehicles uv
+        JOIN users u ON u.id = uv.user_id
+        WHERE uv.id = :vid
+    """), {"vid": vehicle_id})).mappings().first()
 
-        habit = (await db.execute(text("""
-            SELECT
-              charging_type,
-              COUNT(*)::int AS n,
-              SUM(energy_kwh)::numeric(10,2) AS total_kwh
-            FROM charging_sessions
-            WHERE user_vehicle_id = :vid
-              AND session_start >= NOW() - INTERVAL '30 days'
-              AND charging_type IS NOT NULL
-            GROUP BY charging_type
-        """), {"vid": vehicle_id})).fetchall()
-        habit_rows = [
-            {"charging_type": r.charging_type, "n": r.n, "total_kwh": float(r.total_kwh or 0)}
-            for r in habit
-        ]
+    if not meta:
+        return None
 
-        odo = (await db.execute(text("""
-            SELECT mileage_in_km FROM odometer_readings
-            WHERE user_vehicle_id = :vid
-            ORDER BY captured_at DESC LIMIT 1
-        """), {"vid": vehicle_id})).fetchone()
-        odo_km = float(odo.mileage_in_km) if odo and odo.mileage_in_km else None
+    # #222: the v2 combined result (what the Battery SoH page shows), the same row the eligibility
+    # check reads. A NULL soh_pct means no method had a result; that is "no data", not 0 %.
+    latest = (await db.execute(text("""
+        SELECT soh_pct, estimated_kwh, confidence, computed_at AS estimated_at, sample_count
+        FROM battery_health_analytics
+        WHERE user_vehicle_id = :vid AND method = 'combined'
+        ORDER BY computed_at DESC LIMIT 1
+    """), {"vid": vehicle_id})).mappings().first()
+    if latest is not None and latest["soh_pct"] is None:
+        latest = None
 
-        alerts = (await db.execute(text("""
-            SELECT alert_type, severity, message
-            FROM battery_soh_alerts
-            WHERE user_vehicle_id = :vid AND acknowledged_at IS NULL
-            ORDER BY detected_at DESC
-        """), {"vid": vehicle_id})).fetchall()
-        alert_rows = [
-            {"alert_type": a.alert_type, "severity": a.severity, "message": a.message}
-            for a in alerts
-        ]
+    trend_rows = (await db.execute(text("""
+        SELECT
+          TO_CHAR(DATE_TRUNC('month', computed_at), 'YYYY-MM') AS month,
+          ROUND(AVG(soh_pct)::numeric, 2) AS soh_pct,
+          COUNT(*)::int AS sample_count
+        FROM battery_health_analytics
+        WHERE user_vehicle_id = :vid
+          AND method = 'combined'
+          AND soh_pct IS NOT NULL
+          AND computed_at >= NOW() - INTERVAL '12 months'
+        GROUP BY 1
+        ORDER BY 1
+    """), {"vid": vehicle_id})).fetchall()
+    trend = [
+        {"month": r.month, "soh_pct": float(r.soh_pct), "sample_count": r.sample_count}
+        for r in trend_rows
+    ]
+
+    habit = (await db.execute(text("""
+        SELECT
+          charging_type,
+          COUNT(*)::int AS n,
+          SUM(energy_kwh)::numeric(10,2) AS total_kwh
+        FROM charging_sessions
+        WHERE user_vehicle_id = :vid
+          AND session_start >= NOW() - INTERVAL '30 days'
+          AND charging_type IS NOT NULL
+        GROUP BY charging_type
+    """), {"vid": vehicle_id})).fetchall()
+    habit_rows = [
+        {"charging_type": r.charging_type, "n": r.n, "total_kwh": float(r.total_kwh or 0)}
+        for r in habit
+    ]
+
+    odo = (await db.execute(text("""
+        SELECT mileage_in_km FROM odometer_readings
+        WHERE user_vehicle_id = :vid
+        ORDER BY captured_at DESC LIMIT 1
+    """), {"vid": vehicle_id})).fetchone()
+    odo_km = float(odo.mileage_in_km) if odo and odo.mileage_in_km else None
+
+    alerts = (await db.execute(text("""
+        SELECT alert_type, severity, message
+        FROM battery_soh_alerts
+        WHERE user_vehicle_id = :vid AND acknowledged_at IS NULL
+        ORDER BY detected_at DESC
+    """), {"vid": vehicle_id})).fetchall()
+    alert_rows = [
+        {"alert_type": a.alert_type, "severity": a.severity, "message": a.message}
+        for a in alerts
+    ]
 
     return {
         "meta": dict(meta),
@@ -252,17 +491,17 @@ async def _load_passport_data(vehicle_id: str) -> dict | None:
     }
 
 
-async def generate_passport_html(vehicle_id: str, download_url: str | None = None) -> tuple[str, str]:
+async def generate_passport_html(vehicle_id: str, download_url: str | None = None, db: AsyncSession | None = None) -> tuple[str, str]:
     """Returns (subject, html_body) for the monthly Passport.
 
-    Pulls the latest aggregate estimate + 12-month trend from
-    battery_soh_estimates, then composes a branded newsletter-style HTML doc.
+    Pulls the latest v2 combined result + 12-month trend from
+    battery_health_analytics, then composes a branded newsletter-style HTML doc.
 
     download_url: optional presigned URL injected into the email as a
         Download PDF button. Use the {{DOWNLOAD_BLOCK}} placeholder in the
         template — no fragile string-replace on hardcoded HTML.
     """
-    data = await _load_passport_data(vehicle_id)
+    data = await _load_passport_data(vehicle_id, db)
     if data is None:
         raise ValueError(f"vehicle {vehicle_id} not found")
 
@@ -636,16 +875,13 @@ class _PassportPDF(FPDF):
         self.set_xy(x + 64, y)
 
 
-async def generate_passport_pdf(vehicle_id: str) -> bytes:
+async def generate_passport_pdf(vehicle_id: str, db: AsyncSession | None = None) -> bytes:
     """Generate the Passport as a real PDF (A4). Returns bytes.
 
     Uses the shared _load_passport_data() helper so we don't duplicate the
     six database queries that generate_passport_html() just ran.
     """
-    # Trigger HTML generation too so the caller can reuse its subject/body if
-    # they want — but we don't need its output here. The expensive part is
-    # the queries, and we only run them once now.
-    data = await _load_passport_data(vehicle_id)
+    data = await _load_passport_data(vehicle_id, db)
     if data is None:
         return _minimal_pdf("Vehicle not found.")
     meta = data["meta"]
@@ -718,7 +954,9 @@ async def generate_passport_pdf(vehicle_id: str) -> bytes:
     pdf.set_text_color(*_PassportPDF.MUTED)
     delta = (monthly_list[-1]["soh_pct"] - monthly_list[0]["soh_pct"]) if len(monthly_list) >= 2 else 0
     pdf.metric_card("12-month change", f"{delta:+.2f}%", _PassportPDF.GOOD if delta > -1 else _PassportPDF.WARN)
-    pdf.metric_card("Real-world range", f"{range_now} km" if range_now else "\u2014",
+    # "n/a", not an em dash: the core Helvetica font is Latin-1 only and the em dash made fpdf raise,
+    # so the monthly PDF failed for every vehicle without a WLTP range.
+    pdf.metric_card("Real-world range", f"{range_now} km" if range_now else "n/a",
                     _PassportPDF.TEXT)
     pdf.set_y(pdf.get_y() + 24)
 
@@ -858,24 +1096,33 @@ async def send_passport_email(
     html_body: str,
     pdf_bytes: bytes | None = None,
     download_url: str | None = None,
+    to_email: str | None = None,
+    db: AsyncSession | None = None,
 ) -> bool:
-    """Send the Passport HTML email. Optionally attach PDF and embed download URL."""
-    async with async_session() as db:
-        row = (await db.execute(text("""
-            SELECT u.email, uv.display_name AS vehicle_name
-            FROM user_vehicles uv
-            JOIN users u ON u.id = uv.user_id
-            WHERE uv.id = :vid
-        """), {"vid": vehicle_id})).first()
+    """Send the Passport HTML email. Optionally attach PDF and embed download URL.
+
+    `to_email` overrides the recipient (the admin's test report goes to the admin, not the owner).
+    """
+    lookup = text("""
+        SELECT u.email, uv.display_name AS vehicle_name
+        FROM user_vehicles uv
+        JOIN users u ON u.id = uv.user_id
+        WHERE uv.id = CAST(:vid AS uuid)
+    """)
+    if db is not None:
+        row = (await db.execute(lookup, {"vid": vehicle_id})).first()
+    else:
+        async with async_session() as session:
+            row = (await session.execute(lookup, {"vid": vehicle_id})).first()
 
     if not row:
         log.error(f"send_passport_email: vehicle {vehicle_id} not found")
         return False
 
-    to_email = row[0]
+    to_email = to_email or row[0]
     vehicle_name = row[1]
 
-    if not all([settings.smtp_host, settings.smtp_user, settings.smtp_pass]):
+    if not smtp_is_configured():
         log.warning(
             f"[DEV MODE] Would send Passport to {to_email} for {vehicle_name}: "
             f"subject={subject!r}, html={len(html_body)} chars, "
@@ -937,7 +1184,77 @@ async def send_passport_email(
         return False
 
 
+# ─── Delivery (generate + upload + email + audit row), shared by the job and the admin test report ──
+
+async def deliver_passport(
+    db: AsyncSession,
+    vehicle_id: str,
+    *,
+    tier: str | None = None,
+    to_email: str | None = None,
+    test: bool = False,
+    triggered_by: str | None = None,
+) -> dict[str, Any]:
+    """Generate the Passport for one vehicle, email it and record a 'pdf_sent' event.
+
+    Callers check `load_passport_eligibility` first; this function never re-decides eligibility, but it
+    does refuse to run without SMTP so a dev-mode "would send" is never logged as a sent report.
+    A test send (`test=True`) goes to `to_email` (the admin) and is marked in the event's metadata, so
+    it is listed in the report history but does not count as the owner's report for the month.
+    """
+    if not smtp_is_configured():
+        return {"sent": False, "error": REASON_SMTP_NOT_CONFIGURED}
+
+    subject, html_body = await generate_passport_html(vehicle_id, db=db)
+    if test:
+        subject = f"[TEST] {subject}"
+    pdf_bytes = await generate_passport_pdf(vehicle_id, db=db)
+    storage_key = await upload_passport_pdf(vehicle_id, pdf_bytes)
+    download_url = await generate_passport_download_url(storage_key, expiration_days=7) if storage_key else None
+
+    sent = await send_passport_email(
+        vehicle_id, subject, html_body, pdf_bytes=pdf_bytes, download_url=download_url, to_email=to_email, db=db,
+    )
+    out = {
+        "sent": sent,
+        "test": test,
+        "recipient_kind": "admin" if to_email else "owner",
+        "pdf_size_bytes": len(pdf_bytes),
+        "storage_key": storage_key,
+        "download_url_provided": bool(download_url),
+    }
+    if not sent:
+        return out
+
+    await db.execute(text("""
+        INSERT INTO battery_soh_usage_log (user_id, user_vehicle_id, event_type, soh_pct, confidence, metadata_json)
+        SELECT user_id, CAST(:vid AS uuid), 'pdf_sent', NULL, NULL, CAST(:meta AS JSONB)
+        FROM user_vehicles WHERE id = CAST(:vid AS uuid)
+    """), {
+        "vid": vehicle_id,
+        "meta": json.dumps({
+            "tier": tier,
+            "test": test,
+            "recipient_kind": out["recipient_kind"],
+            "triggered_by": triggered_by,
+            "soh_source": SOH_SOURCE,
+            "html_size_chars": len(html_body),
+            "pdf_size_bytes": len(pdf_bytes),
+            "storage_key": storage_key or "none",
+            "download_url_provided": bool(download_url),
+        }),
+    })
+    await db.commit()
+    return out
+
+
 __all__ = [
+    "PassportEligibility",
+    "evaluate_passport_eligibility",
+    "eligibility_from_row",
+    "load_passport_eligibility",
+    "deliver_passport",
+    "smtp_is_configured",
     "generate_passport_html",
     "generate_passport_pdf",
     "upload_passport_pdf",
