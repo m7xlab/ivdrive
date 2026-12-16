@@ -2,7 +2,24 @@
 
 import { useState, useEffect } from "react";
 import { api } from "@/lib/api";
-import { Loader2, Mountain } from "lucide-react";
+import { BarChart3, Mountain, Route, TrendingDown, TrendingUp } from "lucide-react";
+import { Panel, PanelLoading } from "@/components/ui/Panel";
+import { StatCard, StatGrid } from "@/components/ui/StatCard";
+import {
+  axisLabel,
+  BAR_RADIUS,
+  CHART_COLORS,
+  chartAxis,
+  chartBarTooltip,
+  chartGrid,
+  chartLegend,
+  chartMargin,
+  chartTooltip,
+  chartValueAxis,
+  lineSeries,
+  seriesMotion,
+} from "@/lib/chartTheme";
+import { usePrefersReducedMotion } from "@/lib/hooks/use-reduced-motion";
 import {
   BarChart,
   Bar,
@@ -45,6 +62,7 @@ export function ElevationPenaltyDashboard({ vehicleId, dateRange }: { vehicleId:
   const { consumptionLabel, kwhPer100ToDisplay } = useLocale();
   const [data, setData] = useState<ElevationPenaltyResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const motion = seriesMotion(usePrefersReducedMotion());
 
   useEffect(() => {
     const fetchData = async () => {
@@ -64,22 +82,14 @@ export function ElevationPenaltyDashboard({ vehicleId, dateRange }: { vehicleId:
   }, [vehicleId, dateRange]);
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center py-12 glass rounded-2xl border border-iv-border p-6 mt-6">
-        <Loader2 className="h-8 w-8 animate-spin text-iv-muted" />
-      </div>
-    );
+    return <PanelLoading className="mt-6" />;
   }
 
   if (!data || data.trips.length === 0) {
     return (
-      <div className="glass rounded-2xl border border-iv-border p-6 mt-6">
-        <div className="flex items-center gap-2 mb-2">
-          <Mountain className="h-5 w-5 text-iv-muted" />
-          <h3 className="text-lg font-bold text-iv-text">Elevation Penalty & Regen</h3>
-        </div>
-        <p className="text-sm text-iv-text-muted">Not enough trips with elevation data for analysis.</p>
-      </div>
+      <Panel title="Elevation Penalty & Regen" icon={Mountain} iconClassName="text-iv-muted" className="mt-6">
+        <p className="text-sm text-iv-muted">Not enough trips with elevation data for analysis.</p>
+      </Panel>
     );
   }
 
@@ -97,59 +107,50 @@ export function ElevationPenaltyDashboard({ vehicleId, dateRange }: { vehicleId:
   return (
     <div className="space-y-6 mt-6">
       {/* Summary cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        {[
-          { label: "Trips Analyzed", value: s.total_trips, color: "text-iv-text" },
-          { label: "Uphill Cost", value: `${s.total_uphill_kwh} kWh`, color: "text-iv-red" },
-          { label: "Regen Gained", value: `${s.total_downhill_kwh} kWh`, color: "text-iv-green" },
-          { label: "Net Cost", value: `${s.net_energy_kwh} kWh`, color: s.net_energy_kwh > 0 ? "text-iv-red" : "text-iv-green" },
-        ].map((item) => (
-          <div key={item.label} className="glass rounded-xl border border-iv-border p-4 text-center">
-            <p className="text-xs text-iv-text-muted uppercase tracking-wider">{item.label}</p>
-            <p className={`text-xl font-bold mt-1 ${item.color}`}>{item.value}</p>
-          </div>
-        ))}
-      </div>
+      <StatGrid cols={4}>
+        <StatCard label="Trips Analyzed" icon={Route} value={s.total_trips} />
+        <StatCard label="Uphill Cost" icon={TrendingUp} accent="text-iv-red" value={s.total_uphill_kwh} unit="kWh" />
+        <StatCard label="Regen Gained" icon={TrendingDown} tone="charging" value={s.total_downhill_kwh} unit="kWh" />
+        <StatCard
+          label="Net Cost"
+          icon={Mountain}
+          accent={s.net_energy_kwh > 0 ? "text-iv-red" : "text-iv-green"}
+          value={s.net_energy_kwh}
+          unit="kWh"
+        />
+      </StatGrid>
 
       {/* Energy breakdown chart */}
-      <div className="glass rounded-2xl border border-iv-border p-6">
-        <h3 className="text-lg font-bold text-iv-text mb-4">Uphill vs Downhill Energy per Trip</h3>
+      <Panel title="Uphill vs Downhill Energy per Trip" icon={BarChart3}>
         <div className="h-72 w-full">
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={chartData} margin={{ top: 20, right: 30, left: 0, bottom: 5 }}>
-              <CartesianGrid strokeDasharray="3 3" className="stroke-iv-border" />
-              <XAxis dataKey="date" className="text-iv-muted text-xs" />
-              <YAxis className="text-iv-muted text-xs" label={{ value: consumptionLabel, angle: -90, position: 'insideLeft', style: { fill: 'var(--iv-muted)' } }} />
-              <Tooltip
-                contentStyle={{ backgroundColor: "var(--iv-charcoal)", border: "1px solid var(--iv-border)", borderRadius: "8px" }}
-                itemStyle={{ color: "var(--iv-text)" }}
-              />
-              <Legend wrapperStyle={{ paddingTop: "16px" }} />
-              <Bar dataKey="uphill" stackId="a" fill="var(--iv-red)" name="Uphill Cost" radius={[0, 0, 4, 4]} />
-              <Bar dataKey="downhill" stackId="a" fill="var(--iv-green)" name="Regen Gained" radius={[4, 4, 0, 0]} />
+            <BarChart data={chartData} margin={chartMargin({ yLabel: true })}>
+              <CartesianGrid {...chartGrid} />
+              <XAxis dataKey="date" {...chartAxis} />
+              <YAxis {...chartValueAxis} label={axisLabel(consumptionLabel, "y")} />
+              <Tooltip {...chartBarTooltip} />
+              <Legend {...chartLegend} />
+              <Bar dataKey="uphill" stackId="a" fill={CHART_COLORS.danger} name="Uphill Cost" {...motion} />
+              <Bar dataKey="downhill" stackId="a" fill={CHART_COLORS.charging} name="Regen Gained" radius={BAR_RADIUS} {...motion} />
             </BarChart>
           </ResponsiveContainer>
         </div>
-      </div>
+      </Panel>
 
       {/* Elevation change chart */}
-      <div className="glass rounded-2xl border border-iv-border p-6">
-        <h3 className="text-lg font-bold text-iv-text mb-4">Net Elevation Change per Trip (m)</h3>
+      <Panel title="Net Elevation Change per Trip (m)" icon={Mountain}>
         <div className="h-48 w-full">
           <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={chartData} margin={{ top: 10, right: 30, left: 0, bottom: 5 }}>
-              <CartesianGrid strokeDasharray="3 3" className="stroke-iv-border" />
-              <XAxis dataKey="date" className="text-iv-muted text-xs" />
-              <YAxis className="text-iv-muted text-xs" />
-              <Tooltip
-                contentStyle={{ backgroundColor: "var(--iv-charcoal)", border: "1px solid var(--iv-border)", borderRadius: "8px" }}
-                itemStyle={{ color: "var(--iv-text)" }}
-              />
-              <Line type="monotone" dataKey="elev_change" stroke="var(--iv-cyan)" strokeWidth={2} dot={{ r: 4 }} />
+            <LineChart data={chartData} margin={chartMargin()}>
+              <CartesianGrid {...chartGrid} />
+              <XAxis dataKey="date" {...chartAxis} />
+              <YAxis {...chartValueAxis} />
+              <Tooltip {...chartTooltip} />
+              <Line type="monotone" dataKey="elev_change" stroke={CHART_COLORS.driving} {...lineSeries} dot={{ r: 3 }} {...motion} />
             </LineChart>
           </ResponsiveContainer>
         </div>
-      </div>
+      </Panel>
     </div>
   );
 }

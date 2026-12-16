@@ -2,7 +2,19 @@
 
 import { useState, useEffect, Component, ReactNode } from "react";
 import { api } from "@/lib/api";
-import { Loader2, Gauge, AlertTriangle } from "lucide-react";
+import { Gauge, AlertTriangle } from "lucide-react";
+import { Panel, PanelLoading } from "@/components/ui/Panel";
+import {
+  axisLabel,
+  BAR_RADIUS,
+  chartAxis,
+  chartBarTooltip,
+  chartGrid,
+  chartMargin,
+  chartValueAxis,
+  seriesMotion,
+} from "@/lib/chartTheme";
+import { usePrefersReducedMotion } from "@/lib/hooks/use-reduced-motion";
 import {
   BarChart,
   Bar,
@@ -42,7 +54,7 @@ class ChartErrorBoundary extends Component<{ children: ReactNode }, EBState> {
   render(): ReactNode {
     if (this.state.hasError) {
       return (
-        <div className="flex items-center gap-2 p-4 text-red-400 text-sm">
+        <div className="flex items-center gap-2 p-4 text-iv-danger text-sm">
           <AlertTriangle size={14} />
           <span>Chart error: {this.state.errorMessage}</span>
         </div>
@@ -59,6 +71,7 @@ export function SpeedTempMatrixDashboard({ vehicleId, dateRange }: { vehicleId: 
   const [data, setData] = useState<SpeedTempMatrixResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const { consumptionLabel, kwhPer100ToDisplay } = useLocale();
+  const motion = seriesMotion(usePrefersReducedMotion());
 
   useEffect(() => {
     if (!vehicleId) return;
@@ -80,22 +93,14 @@ export function SpeedTempMatrixDashboard({ vehicleId, dateRange }: { vehicleId: 
   }, [vehicleId, dateRange]);
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center py-12 glass rounded-2xl border border-iv-border p-6 mt-6">
-        <Loader2 className="h-8 w-8 animate-spin text-iv-muted" />
-      </div>
-    );
+    return <PanelLoading className="mt-6" />;
   }
 
   if (!data || data.grid.length === 0) {
     return (
-      <div className="glass rounded-2xl border border-iv-border p-6 mt-6">
-        <div className="flex items-center gap-2 mb-2">
-          <Gauge className="h-5 w-5 text-iv-muted" />
-          <h3 className="text-lg font-bold text-iv-text">Ideal Cruising Speed Matrix</h3>
-        </div>
-        <p className="text-sm text-iv-text-muted">Not enough trip data for speed/temperature matrix.</p>
-      </div>
+      <Panel title="Ideal Cruising Speed Matrix" icon={Gauge} iconClassName="text-iv-muted" className="mt-6">
+        <p className="text-sm text-iv-muted">Not enough trip data for speed/temperature matrix.</p>
+      </Panel>
     );
   }
 
@@ -113,13 +118,9 @@ export function SpeedTempMatrixDashboard({ vehicleId, dateRange }: { vehicleId: 
   // Guard against empty chartData (prevents NaN in getColor)
   if (chartData.length === 0) {
     return (
-      <div className="glass rounded-2xl border border-iv-border p-6 mt-6">
-        <div className="flex items-center gap-2 mb-2">
-          <Gauge className="h-5 w-5 text-iv-muted" />
-          <h3 className="text-lg font-bold text-iv-text">Ideal Cruising Speed Matrix</h3>
-        </div>
-        <p className="text-sm text-iv-text-muted">Not enough trip data for speed/temperature matrix.</p>
-      </div>
+      <Panel title="Ideal Cruising Speed Matrix" icon={Gauge} iconClassName="text-iv-muted" className="mt-6">
+        <p className="text-sm text-iv-muted">Not enough trip data for speed/temperature matrix.</p>
+      </Panel>
     );
   }
 
@@ -147,29 +148,24 @@ export function SpeedTempMatrixDashboard({ vehicleId, dateRange }: { vehicleId: 
 
   return (
     <div className="space-y-6 mt-6">
-      <div className="glass rounded-2xl border border-iv-border p-6">
-        <div className="flex items-center gap-2 mb-2">
-          <Gauge className="h-5 w-5 text-iv-cyan" />
-          <h3 className="text-lg font-bold text-iv-text">Ideal Cruising Speed Matrix</h3>
-        </div>
-        <p className="text-sm text-iv-text-muted mb-6">
-          Average consumption ({consumptionLabel}) by Speed Category × Temperature. Green = best efficiency.
-        </p>
-
+      <Panel
+        title="Ideal Cruising Speed Matrix"
+        icon={Gauge}
+        subtitle={<>Average consumption ({consumptionLabel}) by Speed Category × Temperature. Green = best efficiency.</>}
+      >
         {/* Heatmap-style grid as colored bars — wrapped in ErrorBoundary to prevent blank panels */}
         <ChartErrorBoundary>
           <div className="h-80 w-full mb-6">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={chartData} margin={{ top: 20, right: 30, left: 0, bottom: 80 }}>
-                <CartesianGrid strokeDasharray="3 3" className="stroke-iv-border" />
-                <XAxis dataKey="name" className="text-iv-muted text-xs" angle={-45} textAnchor="end" interval={0} height={70} />
-                <YAxis className="text-iv-muted text-xs" label={{ value: consumptionLabel, angle: -90, position: 'insideLeft', style: { fill: 'var(--iv-muted)' } }} />
+              <BarChart data={chartData} margin={{ ...chartMargin({ yLabel: true }), bottom: 8 }}>
+                <CartesianGrid {...chartGrid} />
+                <XAxis dataKey="name" {...chartAxis} angle={-40} textAnchor="end" interval={0} height={84} minTickGap={0} />
+                <YAxis {...chartValueAxis} label={axisLabel(consumptionLabel, "y")} />
                 <Tooltip
-                  contentStyle={{ backgroundColor: "var(--iv-charcoal)", border: "1px solid var(--iv-border)", borderRadius: "8px" }}
-                  itemStyle={{ color: "var(--iv-text)" }}
+                  {...chartBarTooltip}
                   formatter={(value: number, name: string, props: { payload?: { trip_count?: number } }) => [`${value} ${consumptionLabel} (${props.payload?.trip_count ?? 0} trips)`, "Efficiency"]}
                 />
-                <Bar dataKey="avg_kwh_100km" name={consumptionLabel} radius={[4, 4, 0, 0]}>
+                <Bar dataKey="avg_kwh_100km" name={consumptionLabel} radius={BAR_RADIUS} {...motion}>
                   {chartData.map((entry, index) => (
                     <Cell key={`cell-${index}`} fill={getColor(entry.avg_kwh_100km ?? 0)} />
                   ))}
@@ -180,41 +176,43 @@ export function SpeedTempMatrixDashboard({ vehicleId, dateRange }: { vehicleId: 
         </ChartErrorBoundary>
 
         {/* Color legend */}
-        <div className="flex items-center justify-between text-xs text-iv-text-muted mb-4">
+        <div className="flex items-center justify-center gap-3 text-xs text-iv-muted mb-5">
           <span>Best efficiency</span>
-          <div className="flex items-center gap-1">
-            <div className="w-24 h-3 rounded" style={{ background: "linear-gradient(to right, #22c55e, #eab308, #ef4444)" }} />
-          </div>
+          <div className="w-32 h-2 rounded-full" style={{ background: "linear-gradient(to right, #22c55e, #eab308, #ef4444)" }} />
           <span>Worst efficiency</span>
         </div>
 
         {/* Matrix as table */}
         <div className="overflow-x-auto">
-          <table className="w-full text-xs">
+          <table className="w-full text-xs tabular-nums">
             <thead>
               <tr>
-                <th className="text-left text-iv-text-muted p-2">Speed ↓ / Temp →</th>
+                <th className="iv-stat-label text-left text-iv-muted p-2">Speed ↓ / Temp →</th>
                 {data.temp_categories.map((tc) => (
-                  <th key={tc} className="text-center text-iv-text p-2">{tc}</th>
+                  <th key={tc} className="iv-stat-label text-center text-iv-text p-2">{tc}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
               {data.speed_categories.map((sc, si) => (
-                <tr key={sc} className="border-t border-iv-border">
-                  <td className="text-iv-text-muted p-2 font-medium">{sc}</td>
+                <tr key={sc} className="border-t border-iv-border/60">
+                  <td className="text-iv-muted p-2 font-medium">{sc}</td>
                   {(data.matrix_values[si] ?? []).map((val, ti) => {
                     const count = (data.trip_counts[si] ?? [])[ti] ?? 0;
                     const displayVal = val != null ? kwhPer100ToDisplay(val) : null;
+                    const c = displayVal != null ? getColor(displayVal) : null;
                     return (
                       <td key={ti} className="text-center p-2">
                         <span
-                          className="inline-block px-2 py-1 rounded text-xs font-bold"
-                          style={{ backgroundColor: displayVal != null ? getColor(displayVal) + "33" : "transparent", color: displayVal != null ? getColor(displayVal) : "var(--iv-muted)" }}
+                          className="inline-flex min-w-[3.25rem] justify-center px-2 py-1 rounded-md text-xs font-semibold"
+                          style={{
+                            backgroundColor: c ? `color-mix(in srgb, ${c} 20%, transparent)` : "transparent",
+                            color: c ?? "var(--iv-text-muted)",
+                          }}
                         >
                           {displayVal != null ? displayVal.toFixed(1) : "—"}
                         </span>
-                        {count > 0 && <span className="block text-[10px] text-iv-text-muted">{count} trips</span>}
+                        {count > 0 && <span className="block mt-0.5 text-[10px] text-iv-muted">{count} trips</span>}
                       </td>
                     );
                   })}
@@ -223,7 +221,7 @@ export function SpeedTempMatrixDashboard({ vehicleId, dateRange }: { vehicleId: 
             </tbody>
           </table>
         </div>
-      </div>
+      </Panel>
     </div>
   );
 }
