@@ -150,3 +150,18 @@ async def test_without_a_window_the_endpoint_matches_v_climate_penalty_breakdown
     }
     assert from_api == from_view
     assert len(from_view) == 5   # all five trips counted, the open one and the tied one included
+
+
+async def test_the_last_day_of_the_period_is_included(api):
+    """Review of #271: the shell sends endOfDay() for the last day; a trip late that evening counts,
+    one just after midnight does not."""
+    c, vid, sm = api
+    last_day_end = datetime(2026, 12, 16, 23, 59, 59, 999000, tzinfo=UTC)
+    async with sm() as s:
+        await _trip_with_hvac(s, vid, datetime(2026, 12, 16, 23, 30, tzinfo=UTC), "HEATING", -4.0, 20.0, 6.0)
+        await _trip_with_hvac(s, vid, datetime(2026, 12, 17, 0, 0, tzinfo=UTC), "OFF", -4.0, 20.0, 5.0)
+        await s.commit()
+    r = await c.get(f"/api/v1/vehicles/{vid}/analytics/climate-penalty",
+                    params={"from_date": datetime(2026, 12, 9, tzinfo=UTC).isoformat(), "to_date": last_day_end.isoformat()})
+    d = r.json()
+    assert d["trips_heating"] == 1 and d["trips_off"] == 0

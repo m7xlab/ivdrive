@@ -225,6 +225,7 @@ export function MovementDashboard({ vehicleId, dateRange }: MovementDashboardPro
   // Stops outside a geofence get the street address (same reverse-geocode client and cache as Trips),
   // instead of the bare word "Location".
   const [stopNames, setStopNames] = useState<Map<string, string>>(new Map());
+  const [failedStops, setFailedStops] = useState<Set<string>>(new Set());
   const failedStopsRef = useRef(new Set<string>());
   const nextStopAttemptRef = useRef(new Map<string, number>());
   const unnamedStops = stayEvents.filter((st) => !st.geofenceId);
@@ -236,16 +237,26 @@ export function MovementDashboard({ vehicleId, dateRange }: MovementDashboardPro
     const points = unnamedStops.map((st) => ({ place_name: null, place_manual: false, latitude: st.latitude, longitude: st.longitude }));
     const geo = { coordKey: api.coordKey, peek: api.peekReverseGeocode, lookup: api.reverseGeocode };
     const run = async () => {
+      const failedBefore = failedStopsRef.current.size;
       const { changed, retryMs } = await resolveSessionAddresses(points, resolved, failedStopsRef.current, geo, () => alive, nextStopAttemptRef.current);
       if (!alive) return;
       if (changed) setStopNames(new Map(resolved));
+      if (failedStopsRef.current.size !== failedBefore) setFailedStops(new Set(failedStopsRef.current));
       if (retryMs > 0) timer = setTimeout(run, retryMs);
     };
     run();
     return () => { alive = false; if (timer) clearTimeout(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the set of unnamed stops; stopNames is the cache this fills
   }, [unnamedKey]);
-  const stopLabel = (st: StayEvent) => (st.geofenceId ? st.label : stopNames.get(api.coordKey(st.latitude, st.longitude)) ?? st.label);
+  // Geofence name; else the address; "Unknown place" once the lookup failed; a placeholder bar while it runs.
+  const stopLabel = (st: StayEvent) => {
+    if (st.geofenceId) return st.label;
+    const key = api.coordKey(st.latitude, st.longitude);
+    const name = stopNames.get(key);
+    if (name) return name;
+    if (failedStops.has(key)) return st.isCharging ? "Charging stop" : "Unknown place";
+    return <span aria-label="Resolving place" className="inline-block align-middle h-3 w-28 rounded-full bg-iv-border/60 animate-pulse motion-reduce:animate-none" />;
+  };
 
   // Top Places from /overview/top-places: stays built poll by poll (geofence-matched, period-clamped)
   const topPlaceStats = topPlacesApi.map((p) => ({

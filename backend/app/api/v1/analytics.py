@@ -1425,14 +1425,15 @@ async def get_climate_penalty(
 
     # Same maths as v_climate_penalty_breakdown (migration b2c3d4e5f6a8), inlined so the period
     # filter applies: the view has no date column and the page passed from/to that were ignored
-    # (the Dec 9-16 page analysed all 590 trips). Trips are filtered by start_date.
+    # (the Dec 9-16 page analysed all 590 trips). Trips are filtered by start_date; the end is
+    # inclusive because the Statistics shell sends endOfDay() (23:59:59.999) for the last day.
     window_sql = ""
     params: dict = {"vid": str(vehicle_id)}
     if from_date is not None:
         window_sql += " AND t.start_date >= :from_dt"
         params["from_dt"] = from_date
     if to_date is not None:
-        window_sql += " AND t.start_date < :to_dt"
+        window_sql += " AND t.start_date <= :to_dt"
         params["to_dt"] = to_date
     breakdown_rows = (await db.execute(text(f"""
         WITH trip_state_count AS (
