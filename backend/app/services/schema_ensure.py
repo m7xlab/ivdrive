@@ -46,6 +46,17 @@ _STATEMENTS = (
     "ALTER TABLE charging_sessions ADD COLUMN IF NOT EXISTS geofence_id UUID REFERENCES geofences(id) ON DELETE SET NULL",
     "ALTER TABLE charging_sessions ADD COLUMN IF NOT EXISTS place_manual BOOLEAN NOT NULL DEFAULT FALSE",
     "CREATE INDEX IF NOT EXISTS ix_charging_sessions_geofence_id ON charging_sessions (geofence_id)",
+    # v1.5.0 (migration a7b9c1d3e5f7): immutable SoC history, written by the collector on every poll (#247)
+    """CREATE TABLE IF NOT EXISTS battery_levels (
+        id BIGSERIAL PRIMARY KEY,
+        user_vehicle_id UUID NOT NULL REFERENCES user_vehicles(id) ON DELETE CASCADE,
+        captured_at TIMESTAMPTZ NOT NULL,
+        soc_pct INTEGER NOT NULL,
+        source VARCHAR(20) NOT NULL,
+        CONSTRAINT uq_battery_levels_vehicle_captured UNIQUE (user_vehicle_id, captured_at)
+    )""",
+    "CREATE INDEX IF NOT EXISTS ix_battery_levels_user_vehicle_id ON battery_levels (user_vehicle_id)",
+    "CREATE INDEX IF NOT EXISTS ix_battery_levels_vehicle_captured_at ON battery_levels (user_vehicle_id, captured_at)",
 )
 
 # Tables that only ever existed as migration DDL (no ORM model). The documented fresh install is
@@ -219,7 +230,10 @@ _PRESENT = text("""
         WHERE table_schema = current_schema() AND table_name = 'trips'
           AND column_name IN ('data_quality', 'manually_edited', 'edit_history')) AS cols,
       (SELECT count(*) FROM information_schema.tables
-        WHERE table_schema = current_schema() AND table_name = 'deleted_trips') AS tbl,
+        WHERE table_schema = current_schema() AND table_name IN ('deleted_trips', 'battery_levels')) AS tbl,
+      (SELECT count(*) FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'battery_levels'
+          AND column_name IN ('user_vehicle_id', 'captured_at', 'soc_pct', 'source')) AS blcol,
       (SELECT count(*) FROM information_schema.columns
         WHERE table_schema = current_schema() AND table_name = 'users'
           AND column_name IN ('show_commands', 'token_version')) AS ucol,
@@ -268,8 +282,9 @@ async def ensure_trip_edit_schema(engine: AsyncEngine, attempts: int = 3) -> boo
         try:
             async with engine.connect() as conn:
                 row = (await conn.execute(_PRESENT)).one()
-            core_ok = (row.cols == 3 and row.tbl == 1 and row.ucol == 2 and row.soh_nullable == 1
-                       and row.gcol == 3 and row.cscol == 2)   # charging places (#188)
+            core_ok = (row.cols == 3 and row.tbl == 2 and row.ucol == 2 and row.soh_nullable == 1
+                       and row.gcol == 3 and row.cscol == 2    # charging places (#188)
+                       and row.blcol == 4)                     # deleted_trips + battery_levels with its four columns (#247)
             tables_ok = row.mtbl == len(MIGRATION_ONLY_TABLE_NAMES) and row.dedup_idx == 1
             if core_ok and tables_ok:
                 return True

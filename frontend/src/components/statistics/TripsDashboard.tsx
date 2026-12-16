@@ -202,6 +202,12 @@ function getPolylinePositions(trip: TripAnalyticsItem): [[number, number], [numb
 
 // --- Main Component ---
 
+
+/** Energy taken from an estimated boundary (anchored start or a rebuilt row) is shown as "~" (#247). */
+function isEstimatedEnergy(t: { data_quality?: string | null }): boolean {
+  return t.data_quality === "estimated_start" || t.data_quality === "estimated_end" || t.data_quality === "reconstructed";
+}
+
 export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsDashboardProps) {
 
   const [allTrips, setAllTrips] = useState<TripAnalyticsItem[]>([]);
@@ -416,6 +422,8 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
       avgEfficiency: calculatedEff,
       efficiencyKm: totalDist,
+      estimatedEnergyKm: validTrips.filter(isEstimatedEnergy).reduce((acc, t) => acc + (t.distance_km || 0), 0),
+      reconstructedDistance: displayTrips.filter(t => t.data_quality === "reconstructed").reduce((acc, t) => acc + (t.distance_km || 0), 0),
 
     };
 
@@ -581,6 +589,10 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
               <p className="text-2xl font-bold text-iv-text">{formatDistance(summary.totalDistance, 1)}</p>
 
+              {summary.reconstructedDistance > 0 && (
+                <p className="text-[10px] text-iv-muted mt-1">incl. {formatDistance(summary.reconstructedDistance, 1)} reconstructed from the odometer (no poll saw the car move)</p>
+              )}
+
             </div>
 
             <div className="bg-iv-surface/60 rounded-xl p-4 border border-iv-border/50">
@@ -595,9 +607,12 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
               <p className="text-[10px] font-bold text-iv-cyan uppercase mb-1 tracking-wider">Avg. Efficiency</p>
 
-              <p className="text-2xl font-bold text-iv-cyan">{summary.avgEfficiency > 0 ? kwhPer100ToDisplay(summary.avgEfficiency).toFixed(2) : '—'}</p>
+              <p className="text-2xl font-bold text-iv-cyan">{summary.avgEfficiency > 0 ? `${summary.estimatedEnergyKm > 0 ? "~" : ""}${kwhPer100ToDisplay(summary.avgEfficiency).toFixed(2)}` : '—'}</p>
 
               {summary.avgEfficiency > 0 && <p className="text-[10px] text-iv-muted mt-1">{consumptionLabel}</p>}
+              {summary.avgEfficiency > 0 && summary.estimatedEnergyKm > 0 && (
+                <p className="text-[10px] text-iv-muted mt-1">{formatDistance(summary.estimatedEnergyKm, 1)} of that with energy inferred at an estimated boundary</p>
+              )}
               {summary.avgEfficiency > 0 && summary.efficiencyKm < summary.totalDistance - 0.05 && (
                 <p className="text-[10px] text-iv-muted mt-1">based on {formatDistance(summary.efficiencyKm, 1)} of {formatDistance(summary.totalDistance, 1)} (energy unknown for the rest)</p>
               )}
@@ -788,7 +803,9 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
                         <p className="text-sm font-medium text-iv-text truncate">
 
-                          {getLocationName(trip.start_latitude, trip.start_longitude)} <span className="text-iv-muted">→</span> {getLocationName(trip.destination_latitude, trip.destination_longitude)}
+                          {trip.data_quality === "reconstructed"
+                            ? <span className="text-iv-muted">Unseen movement (reconstructed from the odometer, no route)</span>
+                            : <>{getLocationName(trip.start_latitude, trip.start_longitude)} <span className="text-iv-muted">→</span> {getLocationName(trip.destination_latitude, trip.destination_longitude)}</>}
 
                         </p>
 
@@ -800,7 +817,7 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
                         <p className="text-xs font-bold text-iv-text">{formatDistance(trip.distance_km, 1)}</p>
 
-                        <p className="text-[9px] text-iv-cyan font-medium">{trip.efficiency_kwh_100km != null ? formatConsumption(trip.efficiency_kwh_100km) : "—"}</p>
+                        <p className="text-[9px] text-iv-cyan font-medium" title={isEstimatedEnergy(trip) ? "Energy inferred from the battery level at an estimated boundary" : undefined}>{trip.efficiency_kwh_100km != null ? `${isEstimatedEnergy(trip) ? "~" : ""}${formatConsumption(trip.efficiency_kwh_100km)}` : "—"}</p>
 
                         {expandedTripId === trip.trip_id && (
 

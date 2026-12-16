@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 
 from app.models.telemetry import (
-    ChargingSession, ChargingState, ConnectionState, OdometerReading, Trip, VehiclePosition,
+    BatteryLevel, ChargingSession, ChargingState, ConnectionState, OdometerReading, Trip, VehiclePosition,
 )
 from app.services import analytics
 
@@ -46,6 +46,8 @@ async def feed(sm, vid, p: Poll) -> None:
         if p.odometer is not None:
             s.add(OdometerReading(user_vehicle_id=vid, captured_at=p.ts, mileage_in_km=p.odometer))
         s.add(VehiclePosition(user_vehicle_id=vid, captured_at=p.ts, latitude=p.lat, longitude=p.lon))
+        if p.soc is not None:   # the collector records every SoC it sees, immutably (#247)
+            s.add(BatteryLevel(user_vehicle_id=vid, captured_at=p.ts, soc_pct=p.soc, source="public"))
         if p.charge_state:
             last = (await s.execute(
                 select(ChargingState).where(ChargingState.user_vehicle_id == vid)

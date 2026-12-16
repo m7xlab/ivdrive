@@ -14,6 +14,7 @@ async def _strip_to_v1311(engine):
     """What an install that has not run the v1.3.12 migration looks like."""
     async with engine.begin() as conn:
         await conn.execute(text("DROP TABLE IF EXISTS deleted_trips"))
+        await conn.execute(text("DROP TABLE IF EXISTS battery_levels"))
         await conn.execute(text("ALTER TABLE trips DROP COLUMN IF EXISTS manually_edited"))
         await conn.execute(text("ALTER TABLE trips DROP COLUMN IF EXISTS edit_history"))
         await conn.execute(text("ALTER TABLE users DROP COLUMN IF EXISTS show_commands"))
@@ -25,10 +26,10 @@ async def _strip_to_v1311(engine):
 async def _has(engine) -> tuple[int, int]:
     async with engine.connect() as conn:
         cols = (await conn.execute(text("SELECT count(*) FROM information_schema.columns WHERE table_name='trips' AND column_name IN ('manually_edited','edit_history')"))).scalar()
-        tbl = (await conn.execute(text("SELECT count(*) FROM information_schema.tables WHERE table_name='deleted_trips'"))).scalar()
+        tbl = (await conn.execute(text("SELECT count(*) FROM information_schema.tables WHERE table_name IN ('deleted_trips','battery_levels')"))).scalar()
         ucol = (await conn.execute(text("SELECT count(*) FROM information_schema.columns WHERE table_name='users' AND column_name IN ('show_commands','token_version')"))).scalar()
         nullable = (await conn.execute(text("SELECT count(*) FROM information_schema.columns WHERE table_name='battery_health_analytics' AND column_name='soh_pct' AND is_nullable='YES'"))).scalar()
-    return cols, tbl + ucol + nullable          # tbl (1) + users columns (2) + nullable (1)
+    return cols, tbl + ucol + nullable          # tables (2) + users columns (2) + nullable (1)
 
 
 @pytest.mark.asyncio
@@ -37,12 +38,18 @@ async def test_missing_schema_is_created_and_the_orm_works_afterwards(replay_ses
     await _strip_to_v1311(engine)
     assert await _has(engine) == (0, 0)
     assert await ensure_trip_edit_schema(engine, attempts=1) is True
-    assert await _has(engine) == (2, 4)
+    assert await _has(engine) == (2, 5)
     async with replay_sessionmaker() as s:                       # the ORM selects the new columns
         s.add(_tr(vehicle_id, "08:00", "08:30", 1, 11))
         await s.commit()
         t = (await s.execute(select(Trip))).scalars().one()
         assert t.manually_edited is False and t.edit_history is None
+    from datetime import UTC, datetime
+    from app.models.telemetry import BatteryLevel
+    async with replay_sessionmaker() as s:                       # and the collector can write SoC points
+        s.add(BatteryLevel(user_vehicle_id=vehicle_id, captured_at=datetime(2026, 12, 4, 8, tzinfo=UTC), soc_pct=64, source="public"))
+        await s.commit()
+        assert (await s.execute(select(BatteryLevel.soc_pct))).scalar_one() == 64
 
 
 @pytest.mark.asyncio
@@ -62,7 +69,7 @@ async def test_api_and_collector_starting_together_do_not_clash(replay_sessionma
     engine = replay_sessionmaker.kw["bind"]
     await _strip_to_v1311(engine)
     results = await asyncio.gather(*[ensure_trip_edit_schema(engine, attempts=1) for _ in range(6)])
-    assert all(results) and await _has(engine) == (2, 4)
+    assert all(results) and await _has(engine) == (2, 5)
 
 
 @pytest.mark.asyncio
@@ -115,6 +122,8 @@ def test_every_column_the_repair_adds_is_also_in_the_presence_check():
     present = str(se._PRESENT)
     added = re.findall(r"ALTER TABLE (\w+) ADD COLUMN IF NOT EXISTS (\w+)", "\n".join(se._STATEMENTS))
     missing = [f"{table}.{col}" for table, col in added if col not in present]
+    created = re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", "\n".join(se._STATEMENTS))
+    missing += [table for table in created if f"'{table}'" not in present]
     assert not missing, f"added by the repair but not checked by _PRESENT: {missing}"
 
 
@@ -177,3 +186,18 @@ async def test_a_postgres_without_pgvector_still_gets_every_other_repair(replay_
         ai = (await conn.execute(text(
             "SELECT count(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='ai_embeddings'"))).scalar_one()
     assert core == 1 and plain == len(se.MIGRATION_ONLY_TABLE_NAMES) - 1 and ai == 0
+
+
+@pytest.mark.asyncio
+async def test_a_missing_battery_levels_table_is_created_at_startup(replay_sessionmaker):
+    """v1.5.0 (#247): the collector inserts into battery_levels on every poll, so an install that
+    skipped the migration must get the table before the first poll."""
+    engine = replay_sessionmaker.kw["bind"]
+    async with engine.begin() as conn:
+        await conn.execute(text("DROP TABLE IF EXISTS battery_levels"))
+    assert await ensure_trip_edit_schema(engine, attempts=1) is True
+    async with engine.connect() as conn:
+        cols = (await conn.execute(text(
+            "SELECT column_name FROM information_schema.columns WHERE table_name='battery_levels' ORDER BY ordinal_position"
+        ))).scalars().all()
+    assert cols == ["id", "user_vehicle_id", "captured_at", "soc_pct", "source"]

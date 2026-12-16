@@ -292,6 +292,30 @@ class OdometerReading(Base):
     user_vehicle: Mapped["UserVehicle"] = relationship(back_populates="odometer_readings")  # noqa: F821
 
 
+class BatteryLevel(Base):
+    """One immutable state-of-charge observation per poll (#247).
+
+    `charging_states.battery_pct` is refreshed in place while a same-state band grows, so it cannot
+    say what the SoC was at a given instant. Trip boundaries and reconstruction read this table
+    instead. Rows are inserted by the collector and never updated or deleted by application code.
+    """
+    __tablename__ = "battery_levels"
+    __table_args__ = (
+        UniqueConstraint("user_vehicle_id", "captured_at", name="uq_battery_levels_vehicle_captured"),
+        Index("ix_battery_levels_vehicle_captured_at", "user_vehicle_id", "captured_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    user_vehicle_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("user_vehicles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    soc_pct: Mapped[int] = mapped_column(Integer, nullable=False)
+    source: Mapped[str] = mapped_column(String(20), nullable=False)   # "login" | "public"
+
+    user_vehicle: Mapped["UserVehicle"] = relationship()  # noqa: F821
+
+
 class ConnectionState(Base):
     __tablename__ = "connection_states"
     __table_args__ = (
