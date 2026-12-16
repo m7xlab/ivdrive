@@ -53,6 +53,10 @@ jobs:
           done
           # Image pinned by digest like every action here is pinned by SHA; it is the digest the
           # rolling github_action tag had on 16 Dec (the one the first working run reviewed with).
+          # Provenance: the PR-Agent run on #273 head 0ffa93b
+          # (https://github.com/m7xlab/ivdrive/actions/runs/49909362356) pulled the tag and logged
+          # "Digest: sha256:94c7134d...e2dd", and the registry's docker-content-digest for the tag
+          # matched it on 16 Dec 21:3x UTC. That run reviewed normally.
           # To update: read the tag's docker-content-digest and replace it in a reviewed PR.
           # Same image and entrypoint as the action (Dockerfile.github_action_dockerhub:
           # FROM pragent/pr-agent:github_action, ENTRYPOINT /entrypoint.sh), same event file and
