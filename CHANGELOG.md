@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+### Fixed
+- **Fresh installs were missing nine tables.** The documented install (`init_db`, then `alembic stamp head`) records the migrations without running them, and nine tables only ever existed as migration DDL: `ai_embeddings`, `ai_embeddings_queue`, `ai_missed_intents`, `battery_soh_estimates`, `battery_soh_alerts`, `battery_soh_usage_log`, `battery_tier_configs`, `battery_user_overrides`, `geocoded_locations`. On a fresh self-hosted install the assistant's embeddings, the Battery Passport and the geocoding cache failed with "relation does not exist". `init_db` and the startup repair now create them (with the queue's dedup index and the three battery tiers); installations that ran the migrations are untouched. Found when CI ran the queue tests for the first time: they had been skipped locally because they read `DATABASE_URL` from the environment, not from `.env`.
+- CI now mirrors that install path and runs the backend tests against it, so a table the migrations create but the install does not is caught on the pull request.
+
 ## [v1.4.4] - 2026-12-15
 **Fixes from the production audit of 15 December: a vehicle whose MyŠkoda account no longer exists was asked for again every 10 minutes for a week, the collector wrote an empty battery-health row on every poll, a charging car could open a "trip", 0 km flicker trips were never removed, and the battery page stored percentages and millivolts in its kWh column.** Refs #246, #247.
 
