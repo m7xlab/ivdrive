@@ -706,8 +706,9 @@ async def get_movement_stats(
     and charging_states (see app.services.time_budget).
 
     Not from vehicle_states: those duration bands are closed after one parked poll, so their
-    sums covered 50 h of a 720 h month. Silences longer than the cap are `unknown_seconds`,
-    never parked; `total_seconds` is the window length and `coverage_pct` the observed share.
+    sums covered 50 h of a 720 h month. Only observed activity is reported (driving, charging,
+    ignition, offline); parked time and silences longer than the cap are not budgeted.
+    `total_seconds` is the sum of the four buckets, `window_seconds` the period length.
     A missing bound defaults to the first poll / now.
     """
     vehicle = await get_user_vehicle(user.id, vehicle_id, db)

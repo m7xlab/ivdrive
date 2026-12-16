@@ -7,12 +7,15 @@ polled every 15-30 min, so nearly every parked band is one poll long and the sum
 
 * each interval from one `connection_states` poll to the next is attributed to the *earlier*
   poll's state: charging > driving (in_motion) > ignition (ignition_on, not moving) > offline
-  (is_online = false) > parked;
+  (is_online = false);
 * "charging" means a `charging_states` row that `analytics.is_actively_charging` accepts covers
   the poll;
-* an interval longer than the cap `max(2 x parked_interval_seconds, 3600)` is **no data**
-  (`unknown_seconds`), never parked;
-* the budget is clamped to the window; total = window length; `coverage_pct` = observed / total.
+* an interval longer than the cap `max(2 x parked_interval_seconds, 3600)` is not budgeted: the
+  earlier poll's state is not assumed to hold through a silence that long;
+* parked intervals are not budgeted either (owner's decision): the collector persists a parked
+  car only when its online flag changes, so parked time is never observed and the budget only
+  reports what was. `total_seconds` is the sum of the four activity buckets; `window_seconds`
+  is the period for context.
 
 Stays (for Top Places) come from the same polls: consecutive non-moving polls at one place
 (a geofence within radius + 50 m, else a 4-decimal lat/lon grid cell) form one stay, tolerant to
@@ -41,7 +44,7 @@ GEOFENCE_SLACK_M = 50.0
 GRID_DECIMALS = 4
 UNKNOWN_PLACE = "Unknown Location"
 
-STATE_KEYS = ("parked", "driving", "charging", "ignition", "offline", "unknown")
+STATE_KEYS = ("driving", "charging", "ignition", "offline")
 
 
 def gap_cap_seconds(parked_interval_seconds: int | None) -> int:
@@ -96,42 +99,33 @@ class GeofenceRef:
 class TimeBudget:
     window_from: datetime
     window_to: datetime
-    parked: float = 0.0
     driving: float = 0.0
     charging: float = 0.0
     ignition: float = 0.0
     offline: float = 0.0
-    unknown: float = 0.0
 
     @property
     def window_seconds(self) -> float:
         return max(0.0, (self.window_to - self.window_from).total_seconds())
 
     @property
-    def observed_seconds(self) -> float:
-        return max(0.0, self.window_seconds - self.unknown)
-
-    @property
-    def coverage_pct(self) -> float:
-        w = self.window_seconds
-        return round(self.observed_seconds / w * 100.0, 1) if w > 0 else 0.0
+    def active_seconds(self) -> float:
+        return self.driving + self.charging + self.ignition + self.offline
 
     def add(self, state: str, seconds: float) -> None:
-        setattr(self, state, getattr(self, state) + seconds)
+        """Parked and unknown intervals are dropped, not budgeted."""
+        if state in STATE_KEYS:
+            setattr(self, state, getattr(self, state) + seconds)
 
     def as_dict(self) -> dict:
-        window = round(self.window_seconds)
         return {
-            "parked_seconds": round(self.parked),
             "driving_seconds": round(self.driving),
             "charging_seconds": round(self.charging),
             "ignition_seconds": round(self.ignition),
             "offline_seconds": round(self.offline),
-            "unknown_seconds": round(self.unknown),
-            # total is the window, not the sum of what happened to be recorded
-            "total_seconds": window,
-            "window_seconds": window,
-            "coverage_pct": self.coverage_pct,
+            # total is what the four buckets add up to; the shares are over it
+            "total_seconds": round(self.active_seconds),
+            "window_seconds": round(self.window_seconds),
         }
 
 
@@ -156,7 +150,8 @@ def _is_charging_at(ts: datetime, starts: list[datetime], ends: list[datetime]) 
 
 def classify(poll: PollSample, charging: bool) -> str:
     """State of the interval that starts at `poll`. Both motion flags NULL (the collector stores an
-    omitted motion block as unknown since v1.4.3) is unknown, not parked: it is not observed data."""
+    omitted motion block as unknown since v1.4.3) is unknown, not parked: it is not observed data.
+    "parked" and "unknown" are returned for the stays logic; the budget drops both."""
     if charging:
         return "charging"
     if poll.in_motion:
@@ -187,7 +182,6 @@ def compute_time_budget(
     starts, ends = _active_intervals(charge_spans)
     polls = sorted((PollSample(_utc(p.ts), p.is_online, p.in_motion, p.ignition_on) for p in polls), key=lambda p: p.ts)
     if not polls:
-        budget.unknown = budget.window_seconds
         return budget
 
     def attribute(prev: PollSample, next_ts: datetime) -> None:
@@ -198,8 +192,7 @@ def compute_time_budget(
         state = "unknown" if raw_gap > cap_seconds else classify(prev, _is_charging_at(prev.ts, starts, ends))
         budget.add(state, (end - start).total_seconds())
 
-    if polls[0].ts > window_from:  # nothing observed before the first poll
-        budget.unknown += (min(polls[0].ts, window_to) - window_from).total_seconds()
+    # Nothing is observed before the first poll; that lead-in is simply not budgeted.
     for prev, nxt in zip(polls, polls[1:]):
         attribute(prev, nxt.ts)
     attribute(polls[-1], window_to)  # tail: the last poll's state holds until the window end, within the cap

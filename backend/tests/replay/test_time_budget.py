@@ -72,15 +72,12 @@ async def test_synthetic_day_budget_adds_up_to_the_window(replay_sessionmaker, v
 
     d = budget.as_dict()
     assert d["window_seconds"] == 24 * HOUR
-    assert d["total_seconds"] == 24 * HOUR
     assert d["driving_seconds"] == 1 * HOUR
     assert d["charging_seconds"] == 2 * HOUR
-    assert d["unknown_seconds"] == 5 * HOUR          # the 12:00-17:00 silence
-    assert d["parked_seconds"] == 16 * HOUR          # 8 + 3 + 1 + 4
     assert d["ignition_seconds"] == 0 and d["offline_seconds"] == 0
-    assert (d["parked_seconds"] + d["driving_seconds"] + d["charging_seconds"]
-            + d["ignition_seconds"] + d["offline_seconds"] + d["unknown_seconds"]) == d["window_seconds"]
-    assert d["coverage_pct"] == pytest.approx(19 / 24 * 100, abs=0.1)
+    # Only observed activity is budgeted: the 16 h parked and the 5 h silence are not reported at all.
+    assert d["total_seconds"] == 3 * HOUR
+    assert not {"parked_seconds", "unknown_seconds", "coverage_pct"} & set(d)
 
 
 @pytest.mark.asyncio
@@ -96,11 +93,11 @@ async def test_charging_interval_is_never_driving(replay_sessionmaker, vehicle_i
     d = budget.as_dict()
     assert d["driving_seconds"] == 0
     assert d["charging_seconds"] == 1 * HOUR
-    assert d["unknown_seconds"] == 0
+    assert d["total_seconds"] == 1 * HOUR
 
 
-def test_gap_cap_marks_long_silences_as_no_data():
-    """Unit: cap = max(2 x parked interval, 1 h); an interval over the cap is unknown, never parked."""
+def test_gap_cap_drops_long_silences_and_parked_time_is_never_budgeted():
+    """Unit: cap = max(2 x parked interval, 1 h); an interval over the cap is dropped, and so is parked time."""
     assert tbs.gap_cap_seconds(1800) == 3600
     assert tbs.gap_cap_seconds(3600) == 7200
     assert tbs.gap_cap_seconds(None) == 3600
@@ -114,38 +111,49 @@ def test_gap_cap_marks_long_silences_as_no_data():
                                         in_motion=False, ignition_on=False)]
         return tbs.compute_time_budget(polls, [], start, start + timedelta(seconds=gap_s), cap_seconds=3600).as_dict()
 
-    at_cap = budget(3600)
-    assert (at_cap["parked_seconds"], at_cap["unknown_seconds"]) == (3600, 0)
-    over_cap = budget(3601)
-    assert (over_cap["parked_seconds"], over_cap["unknown_seconds"]) == (0, 3601)
-    assert over_cap["coverage_pct"] == 0.0
+    # Two parked polls, at or over the cap: nothing is budgeted either way.
+    assert budget(3600)["total_seconds"] == 0
+    assert budget(3601)["total_seconds"] == 0
 
-    # NULL motion flags (v1.4.3 stores an omitted motion block as NULL) are unknown, not parked.
+    # A driving poll followed by a silence over the cap is not an hour of driving.
+    moving = tbs.PollSample(ts=start, is_online=True, in_motion=True, ignition_on=True)
+    later = tbs.PollSample(ts=start + timedelta(seconds=3601), is_online=True, in_motion=False, ignition_on=False)
+    d = tbs.compute_time_budget([moving, later], [], start, later.ts, cap_seconds=3600).as_dict()
+    assert d["driving_seconds"] == 0 and d["total_seconds"] == 0
+    d = tbs.compute_time_budget([moving, tbs.PollSample(ts=start + timedelta(seconds=3600), is_online=True,
+                                                         in_motion=False, ignition_on=False)],
+                                [], start, start + timedelta(seconds=3600), cap_seconds=3600).as_dict()
+    assert d["driving_seconds"] == 3600
+
+    # NULL motion flags (v1.4.3 stores an omitted motion block as NULL) are not budgeted.
     null_poll = tbs.PollSample(ts=start, is_online=True, in_motion=None, ignition_on=None)
     nxt = tbs.PollSample(ts=start + timedelta(minutes=10), is_online=True, in_motion=None, ignition_on=None)
     d = tbs.compute_time_budget([null_poll, nxt], [], start, nxt.ts, cap_seconds=3600).as_dict()
-    assert d["unknown_seconds"] == 600 and d["parked_seconds"] == 0 and d["driving_seconds"] == 0
+    assert d["total_seconds"] == 0 and d["driving_seconds"] == 0
 
     # Ignition on without motion is "ignition"; is_online=false is "offline".
     ign = tbs.PollSample(ts=start, is_online=True, in_motion=False, ignition_on=True)
     off = tbs.PollSample(ts=start + timedelta(minutes=10), is_online=False, in_motion=None, ignition_on=None)
     end = tbs.PollSample(ts=start + timedelta(minutes=20), is_online=True, in_motion=False, ignition_on=False)
     d = tbs.compute_time_budget([ign, off, end], [], start, end.ts, cap_seconds=3600).as_dict()
-    assert (d["ignition_seconds"], d["offline_seconds"], d["parked_seconds"]) == (600, 600, 0)
+    assert (d["ignition_seconds"], d["offline_seconds"], d["total_seconds"]) == (600, 600, 1200)
 
 
-def test_window_edges_are_clamped_and_uncovered_lead_in_is_unknown():
+def test_window_edges_are_clamped_and_the_uncovered_lead_in_is_not_budgeted():
     start = t("00:00")
     polls = [
         tbs.PollSample(ts=start - timedelta(minutes=10), is_online=True, in_motion=True, ignition_on=True),
         tbs.PollSample(ts=start + timedelta(minutes=20), is_online=True, in_motion=False, ignition_on=False),
     ]
-    # The driving poll before the window covers 00:00-00:20; the parked tail runs to the window end.
+    # The driving poll before the window covers 00:00-00:20 only; the parked tail is not budgeted.
     d = tbs.compute_time_budget(polls, [], start, start + timedelta(hours=1), cap_seconds=3600).as_dict()
-    assert (d["driving_seconds"], d["parked_seconds"], d["unknown_seconds"]) == (1200, 2400, 0)
-    # Without any poll before the window the lead-in is no data.
+    assert (d["driving_seconds"], d["total_seconds"], d["window_seconds"]) == (1200, 1200, 3600)
+    # Without any poll before the window the lead-in is not budgeted either.
     d = tbs.compute_time_budget(polls[1:], [], start, start + timedelta(hours=1), cap_seconds=3600).as_dict()
-    assert (d["unknown_seconds"], d["parked_seconds"]) == (1200, 2400)
+    assert d["total_seconds"] == 0 and d["window_seconds"] == 3600
+    # An empty poll list is an empty budget, not a window of anything.
+    d = tbs.compute_time_budget([], [], start, start + timedelta(hours=1), cap_seconds=3600).as_dict()
+    assert d["total_seconds"] == 0 and d["window_seconds"] == 3600
 
 
 # ── stays ──────────────────────────────────────────────────────────────────────
@@ -286,24 +294,23 @@ async def api(replay_sessionmaker, vehicle_id, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_movement_stats_endpoint_reports_the_window_and_no_data_share(api, replay_sessionmaker, vehicle_id):
+async def test_movement_stats_endpoint_reports_only_observed_activity(api, replay_sessionmaker, vehicle_id):
     await replay(replay_sessionmaker, vehicle_id, _synthetic_day())
     r = await api.get(f"/api/v1/vehicles/{vehicle_id}/analytics/movement-stats",
                       params={"from_date": t("00:00", DAY).isoformat(), "to_date": t("00:00", NEXT_DAY).isoformat()})
     assert r.status_code == 200, r.text
     d = r.json()
-    assert {"parked_seconds", "driving_seconds", "charging_seconds", "offline_seconds", "ignition_seconds",
-            "total_seconds", "unknown_seconds", "coverage_pct", "window_seconds"} <= set(d)
-    assert d["window_seconds"] == d["total_seconds"] == 24 * HOUR
-    assert d["unknown_seconds"] == 5 * HOUR and d["driving_seconds"] == HOUR and d["charging_seconds"] == 2 * HOUR
+    assert set(d) == {"driving_seconds", "charging_seconds", "offline_seconds", "ignition_seconds",
+                      "total_seconds", "window_seconds"}
+    assert d["window_seconds"] == 24 * HOUR
+    assert d["driving_seconds"] == HOUR and d["charging_seconds"] == 2 * HOUR and d["total_seconds"] == 3 * HOUR
 
-    # All-time budget: window runs from the first poll to now, so the tail after 23:30 is no data.
+    # All-time budget: window runs from the first poll to now; the buckets are the same, the window longer.
     r = await api.get(f"/api/v1/vehicles/{vehicle_id}/analytics/time-budget")
     assert r.status_code == 200, r.text
     d = r.json()
-    assert d["driving_seconds"] == HOUR and d["charging_seconds"] == 2 * HOUR
-    assert d["window_seconds"] > 24 * HOUR and d["unknown_seconds"] > 5 * HOUR
-    assert 0 < d["coverage_pct"] < 100
+    assert d["driving_seconds"] == HOUR and d["charging_seconds"] == 2 * HOUR and d["total_seconds"] == 3 * HOUR
+    assert d["window_seconds"] > 24 * HOUR
 
 
 @pytest.mark.asyncio
