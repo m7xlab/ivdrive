@@ -4,6 +4,7 @@ import {
   eligibilitySummary,
   formatSoh,
   reasonAction,
+  testReportRefusedText,
   reasonLabel,
   type PassportEligibility,
   type PassportReason,
@@ -57,5 +58,21 @@ describe("passport eligibility labels", () => {
     expect(formatSoh(base)).toBe("95.29% (medium)");
     expect(formatSoh({ soh_pct: null, confidence: "low" })).toBe("N/A");
     expect(formatSoh(null)).toBe("N/A");
+  });
+});
+
+describe("testReportRefusedText", () => {
+  it("names every reason and what to do, so the toast alone explains the refusal", () => {
+    const e = {
+      eligible: false, reasons: ["pdf_disabled"], messages: ["PDF reports are off for this user: tier free."],
+      tier: "free", tier_source: "default", pdf_enabled: false, pdf_enabled_source: "tier",
+      min_confidence_required: "medium", soh_pct: 86.7, confidence: "medium", estimated_at: null,
+      smtp_configured: false, last_sent_at: null, soh_source: "v2",
+    } as const;
+    expect(testReportRefusedText(e)).toBe(
+      "Not eligible, nothing was sent. PDF off — Turn PDF reports on for the tier, or set a PDF override for this user.",
+    );
+    expect(testReportRefusedText({ ...e, reasons: ["pdf_disabled", "smtp_not_configured"] })).toContain("SMTP not configured — Set SMTP_HOST");
+    expect(testReportRefusedText(null)).toBe("Not eligible: nothing was sent.");
   });
 });

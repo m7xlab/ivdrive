@@ -8,7 +8,7 @@ import {
 import { api } from "@/lib/api";
 import { useConfirm, useToast } from "@/components/ui/feedback";
 import {
-  eligibilitySummary, formatSoh, reasonAction, reasonLabel, type PassportEligibility,
+  eligibilitySummary, formatSoh, reasonAction, reasonLabel, testReportRefusedText, type PassportEligibility,
 } from "./passportEligibility";
 
 type Tier = "free" | "plus" | "pro";
@@ -231,7 +231,7 @@ export function BatteryPassportPanel() {
       setTestResult({ vehicleId: u.user_vehicle_id, sent: !!res.sent, recipient: res.recipient, eligibility: res.eligibility });
       setSelectedVehicle(u.user_vehicle_id);
       if (res.sent) toast.success(`Test report sent to ${res.recipient}`);
-      else toast.warning("Not eligible: nothing was sent (see the reasons)");
+      else toast.warning(testReportRefusedText(res.eligibility));
       await fetchAll();
     } catch (e) {
       toast.error(`Test report failed: ${(e as Error).message}`);

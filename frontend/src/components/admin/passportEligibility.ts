@@ -63,6 +63,19 @@ export function eligibilitySummary(e: PassportEligibility | null | undefined): E
   return { label: n === 1 ? reasonLabel(e.reasons[0]) : `${n} reasons`, tone: "warn" };
 }
 
+/**
+ * The toast after a test send that was refused: every reason with what to do about it, so the admin
+ * does not have to find the Eligibility section first ("I literally see nothing", 16 Dec).
+ */
+export function testReportRefusedText(e: PassportEligibility | null | undefined): string {
+  if (!e || e.reasons.length === 0) return "Not eligible: nothing was sent.";
+  const items = e.reasons.map((code) => {
+    const action = reasonAction(code);
+    return action ? `${reasonLabel(code)} — ${action}` : reasonLabel(code);
+  });
+  return `Not eligible, nothing was sent. ${items.join(" ")}`;
+}
+
 export function formatSoh(e: Pick<PassportEligibility, "soh_pct" | "confidence"> | null | undefined): string {
   if (!e || e.soh_pct === null || e.soh_pct === undefined) return "N/A";
   return `${e.soh_pct.toFixed(2)}%${e.confidence ? ` (${e.confidence})` : ""}`;
