@@ -122,5 +122,6 @@ async def reverse_geocode_address(lat: float, lon: float) -> str | None:
                 if parts:
                     return ", ".join(parts)
     except Exception as e:
-        logger.warning("Failed reverse geocode for %s,%s: %s", lat, lon, e)
+        # The coordinates are the user's private location: never written to the log (CodeQL py/clear-text-logging-sensitive-data).
+        logger.warning("Failed reverse geocode: %s", e)
     return None

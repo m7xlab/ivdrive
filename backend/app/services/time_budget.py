@@ -293,8 +293,11 @@ def build_stays(
             pos = positions[pos_i]
             pos_i += 1
         if p.in_motion:
-            if current is not None:  # the stay lasted until the car was first seen moving
-                close(p.ts if within_cap(p.ts) else current.last_poll_ts)
+            if current is not None:
+                # The car left between its last parked poll and this moving poll (the first poll after
+                # a departure is often already a moving one); the midpoint is the same split as for a
+                # poll at another place, so a parked interval of driving is not credited to the place.
+                close(current.last_poll_ts + (p.ts - current.last_poll_ts) / 2 if within_cap(p.ts) else current.last_poll_ts)
             continue
         if pos is None:
             continue  # cannot place this poll

@@ -179,14 +179,16 @@ async def test_stays_merge_across_polls_at_one_place_and_split_when_the_car_move
 
     got = [(round(s.latitude, 4), round(s.longitude, 4), s.start, s.end, s.poll_count) for s in stays]
     assert got == [
-        (A[0], A[1], t("08:00"), t("10:05"), 5),   # 5 parked polls -> one stay, ends at the first moving poll
-        (B[0], B[1], t("10:30"), t("12:05"), 4),
+        # 5 parked polls -> one stay; the car left between the 10:00 poll and the 10:05 moving poll,
+        # so the stay ends at the midpoint, 10:02:30 (the same split as for a poll at another place)
+        (A[0], A[1], t("08:00"), t("10:00") + timedelta(minutes=2, seconds=30), 5),
+        (B[0], B[1], t("10:30"), t("12:00") + timedelta(minutes=2, seconds=30), 4),
         (A[0], A[1], t("12:30"), t("13:00"), 2),   # clamped to the window end
     ]
     places = tbs.aggregate_places(stays)
     by_cell = {(round(p.latitude, 4), round(p.longitude, 4)): p for p in places}
-    assert by_cell[A].stay_count == 2 and by_cell[A].total_seconds == 125 * 60 + 30 * 60
-    assert by_cell[B].stay_count == 1 and by_cell[B].total_seconds == 95 * 60
+    assert by_cell[A].stay_count == 2 and by_cell[A].total_seconds == 122.5 * 60 + 30 * 60
+    assert by_cell[B].stay_count == 1 and by_cell[B].total_seconds == 92.5 * 60
     assert [p.total_seconds for p in places] == sorted((p.total_seconds for p in places), reverse=True)
 
 
@@ -311,8 +313,8 @@ async def test_top_places_endpoint_counts_whole_stays(api, replay_sessionmaker, 
     assert r.status_code == 200, r.text
     rows = r.json()
     assert [(round(x["latitude"], 4), round(x["longitude"], 4), x["total_seconds"], x["stay_count"]) for x in rows] == [
-        (A[0], A[1], 155 * 60, 2),
-        (B[0], B[1], 95 * 60, 1),
+        (A[0], A[1], int(152.5 * 60), 2),   # the stay ends halfway to the first moving poll
+        (B[0], B[1], int(92.5 * 60), 1),
     ]
     assert all(x["geofence_id"] is None and x["place_name"] for x in rows)
 
