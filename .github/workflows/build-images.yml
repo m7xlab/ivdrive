@@ -49,6 +49,7 @@ jobs:
         slug: ${{ fromJson(inputs.images) }}
     env:
       DOCKERHUB_IMAGE: docker.io/m7xlab/ivdrive-${{ matrix.slug }}
+      HAS_DOCKERHUB_KEY: ${{ secrets.DOCKERHUB_ACCESS_KEY != '' }}
       GHCR_IMAGE: ghcr.io/m7xlab/ivdrive-${{ matrix.slug }}
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -86,7 +87,9 @@ jobs:
 
       # Log in before buildx pulls moby/buildkit: anonymous Docker Hub pulls on the runners failed for
       # hours on 16 Dec. Every mode, not only release (pr mode pulls base images too).
+      # Fork PRs get no secrets: skip the login and pull anonymously instead of failing.
       - name: Log in to Docker Hub
+        if: env.HAS_DOCKERHUB_KEY == 'true'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: m7xlab

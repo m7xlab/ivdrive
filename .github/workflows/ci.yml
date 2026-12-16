@@ -74,8 +74,10 @@ jobs:
         image: pgvector/pgvector:pg18
         # Authenticated pull: on 16 Dec the runners' anonymous Docker Hub pulls failed for hours with
         # "incorrect username or password" / "too many failed login attempts".
+        # Fork PRs get no secrets: an empty username makes the runner skip the login and pull
+        # anonymously, instead of failing (and adding a failed-login strike on the account).
         credentials:
-          username: m7xlab
+          username: ${{ secrets.DOCKERHUB_ACCESS_KEY != '' && 'm7xlab' || '' }}
           password: ${{ secrets.DOCKERHUB_ACCESS_KEY }}
         env:
           POSTGRES_USER: ivdrive
