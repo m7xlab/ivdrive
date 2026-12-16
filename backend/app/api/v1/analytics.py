@@ -896,14 +896,15 @@ async def get_advanced_analytics_overview(
     # (distance_km > 0 AND kwh_consumed > 0) as v_advanced_trip_stats from migration 93b2a201b1a4
     # (fix_advanced_trip_stats_math), plus the date filter the view cannot take. Do not "simplify"
     # this back to AVG().
+    # A trip without distance (the car woke or sat with the ignition on, never moved) is not a trip
+    # here: it is neither counted nor timed (owner's decision; the rows stay for the ignition state).
     trip_sql = text("""
         SELECT
-            COUNT(*)                                                            AS trips,
-            COUNT(*)        FILTER (WHERE distance_km > 0)                      AS trips_with_distance,
+            COUNT(*)        FILTER (WHERE distance_km > 0)                      AS trips,
             SUM(distance_km) FILTER (WHERE distance_km > 0)                     AS distance_km,
-            COUNT(*)        FILTER (WHERE end_date IS NOT NULL)                 AS trips_with_time,
+            COUNT(*)        FILTER (WHERE distance_km > 0 AND end_date IS NOT NULL) AS trips_with_time,
             SUM(EXTRACT(EPOCH FROM (end_date - start_date)))
-                            FILTER (WHERE end_date IS NOT NULL)                 AS driving_seconds,
+                            FILTER (WHERE distance_km > 0 AND end_date IS NOT NULL) AS driving_seconds,
             COUNT(*)         FILTER (WHERE distance_km > 0 AND kwh_consumed > 0) AS eff_trips,
             SUM(distance_km) FILTER (WHERE distance_km > 0 AND kwh_consumed > 0) AS eff_km,
             SUM(kwh_consumed) FILTER (WHERE distance_km > 0 AND kwh_consumed > 0) AS eff_kwh,
@@ -942,9 +943,6 @@ async def get_advanced_analytics_overview(
     if trips_n == 0:
         notes.append("no trips in the period")
     else:
-        missing_dist = trips_n - int(t["trips_with_distance"] or 0)
-        if missing_dist:
-            notes.append(f"{missing_dist} of {trips_n} trips have no distance and are not in the distance total")
         if eff_trips == 0:
             notes.append("no trips with an energy figure: consumption and energy used are unknown")
         elif eff_trips < trips_n:
@@ -1068,7 +1066,7 @@ async def get_advanced_analytics_overview(
         },
         "notes": notes,
         "kpis": {
-            "distance_km": {"value": _r(distance_km), "trips": int(t["trips_with_distance"] or 0)},
+            "distance_km": {"value": _r(distance_km), "trips": trips_n},
             "trips": {"value": trips_n},
             "driving_hours": {"value": _r(driving_hours), "trips": int(t["trips_with_time"] or 0)},
             "energy_used_kwh": {"value": _r(energy_used_kwh), "trips": eff_trips},

@@ -1047,11 +1047,17 @@ async def get_trips(
     to_date: datetime | None = Query(default=None),
     limit: int = Query(default=10000, ge=1, le=50000),
     skip: int = Query(default=0, ge=0),
+    include_stationary: bool = Query(default=False, description="Also return trips without distance (ignition on, never moved)"),
     user: User = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
 ):
+    """Trips with distance. A row without distance is the car waking or sitting with the ignition on;
+    it stays in the database for the ignition state but is not a trip anywhere it is listed or counted
+    unless `include_stationary` is set."""
     vehicle = await _get_user_vehicle(vehicle_id, user, db)
     stmt = select(Trip).where(Trip.user_vehicle_id == vehicle.id)
+    if not include_stationary:
+        stmt = stmt.where(Trip.distance_km > 0)
     stmt = _apply_time_filters(stmt, Trip.start_date, from_date, to_date, limit)
     result = await db.execute(stmt)
     return result.scalars().all()
@@ -1136,11 +1142,13 @@ async def get_trips_analytics(
     to_date: datetime | None = Query(default=None),
     limit: int = Query(default=1000, ge=1, le=10000),
     skip: int = Query(default=0, ge=0),
+    include_stationary: bool = Query(default=False, description="Also return trips without distance (ignition on, never moved)"),
     user: User = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Returns trip analytics data from the v_trip_analytics view.
+    Returns trip analytics data from the v_trip_analytics view. Trips without distance are left out
+    unless `include_stationary` is set (see `get_trips`).
     """
     from sqlalchemy import select, text, column
     await _get_user_vehicle(vehicle_id, user, db)
@@ -1163,6 +1171,8 @@ async def get_trips_analytics(
         .select_from(text("v_trip_analytics"))
         .where(column("user_vehicle_id") == vehicle_id)
     )
+    if not include_stationary:
+        stmt = stmt.where(column("distance_km") > 0)
 
     if from_date:
         stmt = stmt.where(column("start_date") >= from_date)
