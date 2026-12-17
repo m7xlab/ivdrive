@@ -1692,7 +1692,11 @@ async def get_statistics(
             func.coalesce(func.sum(Trip.end_odometer - Trip.start_odometer), 0).label("total_distance"),
             func.coalesce(time_driven_expr, 0).label("time_driven_seconds"),
             median_expr,
-            func.coalesce(func.sum(Trip.kwh_consumed), 0).label("total_consumed"),
+            # Only trips with a real figure: NULL and 0 kWh (with distance) are unknown energy, not 0.
+            # NULL when no trip of the period has one. energy_drives says how many drives the sum
+            # covers, so a partly measured day is shown as such (review of #277).
+            func.sum(Trip.kwh_consumed).filter(Trip.kwh_consumed > 0).label("total_consumed"),
+            func.count().filter(Trip.kwh_consumed > 0).label("energy_drives"),
         )
         .where(*trip_where)
         # PostgreSQL allows referencing SELECT aliases in GROUP BY / ORDER BY.
@@ -1747,7 +1751,11 @@ async def get_statistics(
         sessions_count = int(cr.sessions_count) if cr else 0
         total_energy = float(cr.total_energy) if cr else 0
         time_charging = float(cr.time_charging_seconds) if cr else 0
-        total_consumed = float(tr.total_consumed) if tr else 0
+        # No trips: nothing was driven, so 0. Trips without any kWh: unknown (None).
+        if tr is None:
+            total_consumed: float | None = 0.0
+        else:
+            total_consumed = float(tr.total_consumed) if tr.total_consumed is not None else None
         results.append(
             StatisticsPeriod(
                 period=p.isoformat() if p else "",
@@ -1758,6 +1766,7 @@ async def get_statistics(
                 charging_sessions_count=sessions_count,
                 total_energy_kwh=total_energy,
                 total_kwh_consumed=total_consumed,
+                energy_drives_count=int(tr.energy_drives) if tr else 0,
                 avg_energy_per_session_kwh=round(total_energy / sessions_count, 2) if sessions_count else 0,
                 time_charging_seconds=time_charging,
             )

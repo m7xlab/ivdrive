@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useCallback, useRef } from "react";
+import Link from "next/link";
 import { format, parseISO } from "date-fns";
-import { BarChart3, Zap, Battery, Banknote, PieChart, CreditCard, MapPin, PiggyBank } from "lucide-react";
+import { BarChart3, Zap, Battery, Banknote, PieChart, CreditCard, MapPin, PiggyBank, PlugZap } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, PieChart as RePieChart, Pie, Cell } from "recharts";
 import { api } from "@/lib/api";
 import { useLocale } from "@/lib/locale";
@@ -23,6 +24,9 @@ import {
   seriesMotion,
 } from "@/lib/chartTheme";
 import { usePrefersReducedMotion } from "@/lib/hooks/use-reduced-motion";
+import { isLiveWindow, usePolledData } from "@/lib/hooks/use-polled-data";
+import { energyBreakdown, type EnergyBreakdown, type PlanState, type SessionEnergy } from "@/lib/chargingBreakdown";
+import { keepLastGood, type LastGoodSlot } from "@/lib/lastGood";
 
 export interface ChargingStatisticsDashboardProps {
   vehicleId: string;
@@ -51,6 +55,7 @@ interface Economics {
   subscription_savings_eur: number | null;
   total_cost_with_fees_eur: number;
   by_type: Record<string, TypeTotals>;
+  sessions?: SessionEnergy[];
   by_plan?: Array<{
     plan_id: string | null;
     plan_name: string;
@@ -98,15 +103,90 @@ function localYmd(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
+const CHARGER_COLORS: Record<string, string> = {
+  AC: CHART_COLORS.charging,
+  DC: CHART_COLORS.accent,
+  Unknown: CHART_COLORS.neutral,
+};
+
+const CHARGER_HINT: Record<string, string> = {
+  AC: "wallbox or AC post",
+  DC: "fast charger",
+  Unknown: "charger type not reported",
+};
+
+function PlanHint({ plan }: { plan: PlanState }) {
+  if (plan.kind === "single") {
+    return <>All of it on your plan <span className="text-iv-text">{plan.name}</span>.</>;
+  }
+  if (plan.kind === "none") {
+    return (
+      <>
+        No charging plan is set on these sessions, so there is no split by plan.{" "}
+        <Link href="/settings" className="text-iv-green underline-offset-2 hover:underline">
+          Add one in Settings → Energy
+        </Link>
+        .
+      </>
+    );
+  }
+  return null;
+}
+
+/**
+ * Replaces the plan donut when it would be one 100 % slice: energy by charger type when the
+ * sessions name more than one, else the total on its own. Numbers come straight from the sessions.
+ */
+function EnergyByChargerPanel({ breakdown }: { breakdown: Extract<EnergyBreakdown, { kind: "type" | "total" }> }) {
+  const hint = <PlanHint plan={breakdown.plan} />;
+  if (breakdown.kind === "total") {
+    const sessionsText =
+      breakdown.sessions > 0
+        ? `${breakdown.sessions} session${breakdown.sessions === 1 ? "" : "s"}${breakdown.chargerType ? `, all ${breakdown.chargerType}` : ""}`
+        : null;
+    return (
+      <Panel title="Energy charged" icon={PlugZap} iconClassName="text-iv-green">
+        <p className="iv-stat-value text-[1.75rem] font-semibold text-iv-text tabular-nums">
+          {breakdown.totalKwh.toFixed(1)} <span className="text-sm font-medium text-iv-muted">kWh</span>
+        </p>
+        {sessionsText && <p className="mt-1 text-xs text-iv-muted tabular-nums">{sessionsText}</p>}
+        <p className="mt-3 text-xs text-iv-muted">{hint}</p>
+      </Panel>
+    );
+  }
+  const total = breakdown.totalKwh;
+  return (
+    <Panel title="Energy by charger type" icon={PlugZap} iconClassName="text-iv-green">
+      <div className="flex h-2 overflow-hidden rounded-full bg-iv-border" aria-hidden>
+        {breakdown.slices.map((s) => (
+          <div key={s.name} className="h-full" style={{ width: `${(s.kwh / total) * 100}%`, backgroundColor: CHARGER_COLORS[s.name] }} />
+        ))}
+      </div>
+      <ul className="mt-3 grid grid-cols-1 gap-2 text-xs sm:grid-cols-3">
+        {breakdown.slices.map((s) => (
+          <li key={s.name} className="flex items-center gap-2 text-iv-muted">
+            <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: CHARGER_COLORS[s.name] }} aria-hidden />
+            <span>
+              {s.name} <span className="font-medium text-iv-text tabular-nums">{s.kwh.toFixed(1)} kWh</span>
+              <span className="tabular-nums"> ({((s.kwh / total) * 100).toFixed(0)}%)</span>
+              <span className="block text-[11px] tabular-nums">
+                {s.sessions} session{s.sessions === 1 ? "" : "s"} · {CHARGER_HINT[s.name]}
+              </span>
+            </span>
+          </li>
+        ))}
+      </ul>
+      {breakdown.plan.kind !== "mixed" && <p className="mt-3 text-xs text-iv-muted">{hint}</p>}
+    </Panel>
+  );
+}
+
 export function ChargingStatisticsDashboard({
   vehicleId,
   dateRange,
   period = "day",
 }: ChargingStatisticsDashboardProps) {
   const { formatMoneyFromEur } = useLocale();
-  const [stats, setStats] = useState<StatisticsRow[]>([]);
-  const [economics, setEconomics] = useState<Economics | null>(null);
-  const [loading, setLoading] = useState(true);
   const reducedMotion = usePrefersReducedMotion();
 
   const fromISO = dateRange.from.toISOString();
@@ -114,32 +194,26 @@ export function ChargingStatisticsDashboard({
   const fromDate = localYmd(dateRange.from);
   const toDate = localYmd(dateRange.to);
 
-  const fetchData = useCallback(async () => {
-    setLoading(true);
-    try {
-      const limit = calculateStatisticsLimit(period, fromISO, toISO);
-      const [list, econ] = await Promise.all([
-        api.getStatistics(vehicleId, period, limit, fromISO, toISO),
-        api.getChargingEconomics(vehicleId, fromDate, toDate).catch(() => null),
-      ]);
-      setStats(list ?? []);
-      setEconomics(econ);
-    } catch {
-      setStats([]);
-      setEconomics(null);
-    } finally {
-      setLoading(false);
-    }
+  // A failed economics call during a refresh keeps the last good answer for this view instead of
+  // emptying every economics panel; on a first load it is null ("no data"), as before.
+  const lastEconomics = useRef<LastGoodSlot<Economics>>({ key: null, value: null });
+  const fetchData = useCallback(async (): Promise<{ stats: StatisticsRow[]; economics: Economics | null }> => {
+    const limit = calculateStatisticsLimit(period, fromISO, toISO);
+    const [list, econ] = await Promise.all([
+      api.getStatistics(vehicleId, period, limit, fromISO, toISO),
+      keepLastGood(api.getChargingEconomics(vehicleId, fromDate, toDate), lastEconomics.current, `${vehicleId}|${fromDate}|${toDate}`),
+    ]);
+    return { stats: Array.isArray(list) ? list : [], economics: econ };
   }, [vehicleId, period, fromISO, toISO, fromDate, toDate]);
 
-  useEffect(() => {
-    fetchData();
-    const isLive = !toISO || new Date(toISO) >= new Date();
-    if (!isLive) return;
-
-    const interval = setInterval(fetchData, 60000);
-    return () => clearInterval(interval);
-  }, [fetchData, toISO]);
+  // A refresh swaps the data in place; it never unmounts the charts (see usePolledData).
+  const { data, loading } = usePolledData(
+    `${vehicleId}|${period}|${fromISO}|${toISO}`,
+    fetchData,
+    isLiveWindow(toISO),
+  );
+  const stats = data?.stats ?? [];
+  const economics = data?.economics ?? null;
 
   const totalCharges = stats.reduce((acc, r) => acc + r.charging_sessions_count, 0);
   const totalEnergy = stats.reduce((acc, r) => acc + r.total_energy_kwh, 0);
@@ -165,16 +239,10 @@ export function ChargingStatisticsDashboard({
       };
     });
 
-  const pieData = economics?.by_plan?.length
-    ? economics.by_plan
-        .filter((v) => v && v.total_kwh > 0)
-        .map((v) => ({ name: v.plan_name, value: v.total_kwh, paid: v.total_paid }))
-    : economics
-      ? Object.entries(economics.by_type || {})
-          .filter(([, v]) => v && v.total_kwh > 0)
-          .map(([key, v]) => ({ name: key, value: v.total_kwh, paid: v.total_paid }))
-      : [];
-  const pieTotal = pieData.reduce((sum, row) => sum + row.value, 0);
+  // The plan donut only when two or more plans carry energy; otherwise AC/DC or just the total.
+  const breakdown = energyBreakdown(economics?.by_plan, economics?.sessions);
+  const pieData = breakdown.kind === "plans" ? breakdown.slices.map((v) => ({ name: v.name, value: v.kwh, paid: v.paid })) : [];
+  const pieTotal = breakdown.kind === "plans" ? breakdown.totalKwh : 0;
   const usage = economics?.subscription_usage ?? [];
   const byPlace = economics?.by_place ?? [];
   const split = economics?.kwh_split;
@@ -278,6 +346,8 @@ export function ChargingStatisticsDashboard({
           </div>
         </Panel>
       )}
+
+      {(breakdown.kind === "type" || breakdown.kind === "total") && <EnergyByChargerPanel breakdown={breakdown} />}
 
       {split && splitTotal > 0 && (
         <Panel title="How the energy is priced" icon={Banknote} iconClassName="text-iv-green">
