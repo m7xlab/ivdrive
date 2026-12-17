@@ -22,7 +22,7 @@ describe("keepLastGood (review of #277)", () => {
     const week = keepLastGood(new Promise<string>((r) => { releaseWeek = r; }), slot, "week");
     await keepLastGood(Promise.resolve("econ-month"), slot, "month");   // started later, answers first
     releaseWeek("econ-week");
-    await week;
+    expect(await week).toBeNull();   // the stale week answer is not handed to the caller (review of #278)
     expect(slot.key).toBe("month");
     expect(await keepLastGood(Promise.reject(new Error("502")), slot, "month")).toBe("econ-month");
   });

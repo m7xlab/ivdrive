@@ -22,8 +22,10 @@ export async function keepLastGood<T>(request: Promise<T>, slot: LastGoodSlot<T>
       slot.written = mine;
       slot.key = key;
       slot.value = value;
+      return value;
     }
-    return value;
+    // Lost the race to a newer request: answer like a failure, never with another view's data (review of #278).
+    return slot.key === key ? slot.value : null;
   } catch {
     return slot.key === key ? slot.value : null;
   }

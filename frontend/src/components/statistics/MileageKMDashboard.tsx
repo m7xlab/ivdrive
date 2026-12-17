@@ -20,7 +20,7 @@ import { Panel, PanelEmpty, PanelLoading } from "@/components/ui/Panel";
 import { CHART_COLORS, chartAxis, chartGrid, chartTooltip, chartValueAxis, lineSeries, seriesMotion } from "@/lib/chartTheme";
 import { usePrefersReducedMotion } from "@/lib/hooks/use-reduced-motion";
 import { isLiveWindow, usePolledData } from "@/lib/hooks/use-polled-data";
-import { buildMileageSeries, forecastHorizonDays, type MileagePoint, type OdometerReading } from "@/lib/mileageForecast";
+import { buildMileageSeries, forecastHorizonDays, windowCalendarDays, type MileagePoint, type OdometerReading } from "@/lib/mileageForecast";
 
 export interface MileageKMDashboardProps {
   vehicleId: string;
@@ -73,7 +73,7 @@ export function MileageKMDashboard({ vehicleId, dateRange }: MileageKMDashboardP
     data?.odometer ?? [],
     (data?.statsDaily ?? []).map((r) => r.total_distance_km),
     forecastHorizonDays(fromISO, toISOVal),
-    (dateRange.to.getTime() - dateRange.from.getTime()) / 86_400_000,
+    windowCalendarDays(dateRange.from, dateRange.to),
   );
 
   if (series.readings === 0) {
