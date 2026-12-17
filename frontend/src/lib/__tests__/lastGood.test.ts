@@ -38,4 +38,24 @@ describe("keepLastGood (review of #277)", () => {
     expect(slot.key).toBe("month");
     expect(await keepLastGood(Promise.reject(new Error("502")), slot, "month")).toBe("econ-month");
   });
+
+  it("an older answer for the same view is kept when the newer request for that view failed (review of #278)", async () => {
+    const slot: LastGoodSlot<string> = { key: null, value: null };
+    let releaseOld!: (v: string) => void;
+    const older = keepLastGood(new Promise<string>((r) => { releaseOld = r; }), slot, "month");
+    expect(await keepLastGood(Promise.reject(new Error("502")), slot, "month")).toBeNull();   // first load, nothing yet
+    releaseOld("econ-month");
+    expect(await older).toBe("econ-month");   // same view: its data is handed out and kept
+    expect(await keepLastGood(Promise.reject(new Error("502")), slot, "month")).toBe("econ-month");
+  });
+
+  it("an older answer never replaces a newer successful answer for the same view", async () => {
+    const slot: LastGoodSlot<string> = { key: null, value: null };
+    let releaseOld!: (v: string) => void;
+    const older = keepLastGood(new Promise<string>((r) => { releaseOld = r; }), slot, "month");
+    expect(await keepLastGood(Promise.resolve("econ-new"), slot, "month")).toBe("econ-new");
+    releaseOld("econ-old");
+    expect(await older).toBe("econ-new");   // the caller gets the newer data, not the stale answer
+    expect(slot.value).toBe("econ-new");
+  });
 });
