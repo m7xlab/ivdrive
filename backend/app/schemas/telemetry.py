@@ -197,6 +197,8 @@ class StatisticsPeriod(BaseModel):
     total_energy_kwh: float = 0  # This will be renamed to "Energy Charged" in the frontend
     # None when the period has trips but none of them carries a kWh figure (unknown, not 0).
     total_kwh_consumed: float | None = 0
+    # Drives of the period whose energy is known (kWh > 0); fewer than drives_count = partial sum.
+    energy_drives_count: int = 0
     avg_energy_per_session_kwh: float = 0
     time_charging_seconds: float = 0
 

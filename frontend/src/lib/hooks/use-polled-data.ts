@@ -33,12 +33,14 @@ export function usePolledData<T>(
 
   useEffect(() => {
     let cancelled = false;
+    let seq = 0;   // a slow refresh that lands after a newer one must not overwrite it (review of #277)
     const run = async (refresh: boolean) => {
+      const mine = ++seq;
       try {
         const data = await fetcherRef.current();
-        if (!cancelled) setState({ key, data });
+        if (!cancelled && mine === seq) setState({ key, data });
       } catch {
-        if (!cancelled && !refresh) setState({ key, data: null });
+        if (!cancelled && mine === seq && !refresh) setState({ key, data: null });
       }
     };
     void run(false);

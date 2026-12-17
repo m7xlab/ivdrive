@@ -26,6 +26,7 @@ import {
 import { usePrefersReducedMotion } from "@/lib/hooks/use-reduced-motion";
 import { isLiveWindow, usePolledData } from "@/lib/hooks/use-polled-data";
 import { drivingChartRows, hasMetricData, type DrivingBar, type DrivingMetric } from "@/lib/drivingDaily";
+import { energyCoverageText } from "@/lib/energyCoverage";
 
 export interface DrivingStatisticsDashboardProps {
   vehicleId: string;
@@ -43,6 +44,8 @@ interface StatisticsRow {
   total_energy_kwh: number;
   /** null when the period's trips carry no kWh figure. */
   total_kwh_consumed: number | null;
+  /** Drives whose energy is known; fewer than drives_count means the sum is partial. */
+  energy_drives_count?: number;
   time_charging_seconds: number;
 }
 
@@ -209,7 +212,7 @@ export function DrivingStatisticsDashboard({
     {
       label: "Energy Used",
       value: formatKwh(latestData.total_kwh_consumed),
-      subValue: `${formatDuration(latestData.time_driven_seconds)} driven`,
+      subValue: energyCoverageText(latestData) ?? `${formatDuration(latestData.time_driven_seconds)} driven`,
       icon: Zap,
       tone: "driving" as StatTone,
     },
@@ -274,6 +277,7 @@ export function DrivingStatisticsDashboard({
                     <td className="px-2 py-2.5 text-right text-iv-text">{formatDistance(item.total_distance_km, 1)}</td>
                     <td className="px-2 py-2.5 text-right text-iv-text">
                       {formatKwh(item.total_kwh_consumed) ?? <span className="text-iv-muted">— no data</span>}
+                      {energyCoverageText(item) && <span className="block text-[10px] text-iv-muted">{energyCoverageText(item)}</span>}
                     </td>
                     <td className="px-2 py-2.5 text-right text-iv-text">{formatDuration(item.time_driven_seconds)}</td>
                   </tr>

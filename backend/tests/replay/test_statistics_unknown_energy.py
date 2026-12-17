@@ -27,7 +27,7 @@ pytestmark = pytest.mark.asyncio
 PASSWORD = "correct-horse-battery-staple"
 UTC = timezone.utc
 FROM = datetime(2026, 12, 9, 0, 0, tzinfo=UTC)
-TO = datetime(2026, 12, 13, 0, 0, tzinfo=UTC)
+TO = datetime(2026, 12, 14, 0, 0, tzinfo=UTC)
 
 
 @pytest_asyncio.fixture
@@ -83,6 +83,8 @@ async def test_days_without_energy_report_null_not_zero(api):
             _trip(vid, datetime(2026, 12, 10, 15, tzinfo=UTC), 5.0, None),
             _trip(vid, datetime(2026, 12, 11, 8, tzinfo=UTC), 40.0, None),
             _trip(vid, datetime(2026, 12, 11, 15, tzinfo=UTC), 12.0, None),
+            # Dec 13: a trip with distance stored as 0 kWh (review of #277): unknown, not 0.
+            _trip(vid, datetime(2026, 12, 13, 8, tzinfo=UTC), 40.0, 0.0),
             ChargingSession(user_vehicle_id=vid, session_start=datetime(2026, 12, 12, 9, tzinfo=UTC),
                             session_end=datetime(2026, 12, 12, 11, tzinfo=UTC), energy_kwh=20.0, charging_type="AC"),
         ])
@@ -92,17 +94,24 @@ async def test_days_without_energy_report_null_not_zero(api):
                     params={"period": "day", "limit": 10, "from_date": FROM.isoformat(), "to_date": TO.isoformat()})
     assert r.status_code == 200, r.text
     by_day = {row["period"][:10]: row for row in r.json()}
-    assert set(by_day) == {"2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12"}
+    assert set(by_day) == {"2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13"}
 
     assert by_day["2026-12-09"]["total_kwh_consumed"] == pytest.approx(5.22)
     assert by_day["2026-12-09"]["total_distance_km"] == pytest.approx(30.0)
+    assert by_day["2026-12-09"]["energy_drives_count"] == 2 and by_day["2026-12-09"]["drives_count"] == 2
+    # Partly measured (review of #277): the sum of the known trip, and the count says it is 1 of 2.
     assert by_day["2026-12-10"]["total_kwh_consumed"] == pytest.approx(5.22)
     assert by_day["2026-12-10"]["total_distance_km"] == pytest.approx(35.0)
+    assert by_day["2026-12-10"]["energy_drives_count"] == 1 and by_day["2026-12-10"]["drives_count"] == 2
 
     # Trips without any energy figure: unknown, not 0 kWh.
     assert by_day["2026-12-11"]["drives_count"] == 2
     assert by_day["2026-12-11"]["total_distance_km"] == pytest.approx(52.0)
     assert by_day["2026-12-11"]["total_kwh_consumed"] is None
+    assert by_day["2026-12-11"]["energy_drives_count"] == 0
+    # 0 kWh with distance: unknown (review of #277), not a measured 0.00 kWh.
+    assert by_day["2026-12-13"]["total_kwh_consumed"] is None
+    assert by_day["2026-12-13"]["total_distance_km"] == pytest.approx(40.0)
 
     # No trips at all: nothing was driven.
     assert by_day["2026-12-12"]["drives_count"] == 0

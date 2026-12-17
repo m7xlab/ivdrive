@@ -70,6 +70,21 @@ describe("usePolledData", () => {
     expect(last).toEqual({ data: null, loading: false });
   });
 
+  it("a slow refresh that lands after a newer one does not overwrite it (review of #277)", async () => {
+    const slow = deferred<string>();
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce("first")
+      .mockReturnValueOnce(slow.promise)   // refresh 1 stalls
+      .mockResolvedValueOnce("newest");    // refresh 2 answers at once
+    act(() => root.render(<Probe k="a" fetcher={fetcher} live />));
+    await tick();
+    await tick(1000);   // refresh 1 starts and stalls
+    await tick(1000);   // refresh 2 answers
+    expect(last).toEqual({ data: "newest", loading: false });
+    await act(async () => { slow.resolve("stale"); await vi.advanceTimersByTimeAsync(0); });
+    expect(last).toEqual({ data: "newest", loading: false });
+  });
+
   it("a new key shows loading and ignores a late answer for the old key", async () => {
     const old = deferred<string>();
     act(() => root.render(<Probe k="a" fetcher={() => old.promise} live={false} />));
