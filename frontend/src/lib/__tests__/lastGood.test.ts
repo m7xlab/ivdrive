@@ -26,4 +26,16 @@ describe("keepLastGood (review of #277)", () => {
     expect(slot.key).toBe("month");
     expect(await keepLastGood(Promise.reject(new Error("502")), slot, "month")).toBe("econ-month");
   });
+
+  it("an older answer landing after a newer request failed does not overwrite the slot (review of #278)", async () => {
+    const slot: LastGoodSlot<string> = { key: null, value: null };
+    await keepLastGood(Promise.resolve("econ-month"), slot, "month");
+    let releaseWeek!: (v: string) => void;
+    const week = keepLastGood(new Promise<string>((r) => { releaseWeek = r; }), slot, "week");   // older request
+    expect(await keepLastGood(Promise.reject(new Error("502")), slot, "month")).toBe("econ-month");   // newer, fails
+    releaseWeek("econ-week");
+    expect(await week).toBeNull();
+    expect(slot.key).toBe("month");
+    expect(await keepLastGood(Promise.reject(new Error("502")), slot, "month")).toBe("econ-month");
+  });
 });

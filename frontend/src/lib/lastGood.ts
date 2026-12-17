@@ -8,8 +8,8 @@
 export interface LastGoodSlot<T> {
   key: string | null;
   value: T | null;
-  /** Requests started / the newest one written. A late answer for an older request never
-   *  overwrites a newer one (review of #277: a week answer landing after the month answer). */
+  /** Requests started / the newest one settled (answered or failed). A late answer for an older
+   *  request never overwrites a newer one (reviews of #277 and #278). */
   started?: number;
   written?: number;
 }
@@ -27,6 +27,9 @@ export async function keepLastGood<T>(request: Promise<T>, slot: LastGoodSlot<T>
     // Lost the race to a newer request: answer like a failure, never with another view's data (review of #278).
     return slot.key === key ? slot.value : null;
   } catch {
+    // A newer request that failed still counts as the newest settled one, so an older answer that
+    // lands later cannot overwrite the slot (review of #278).
+    if (mine > (slot.written ?? 0)) slot.written = mine;
     return slot.key === key ? slot.value : null;
   }
 }
