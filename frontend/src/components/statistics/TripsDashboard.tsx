@@ -4,7 +4,7 @@
 
 
 
-import { useEffect, useState, useMemo, useRef } from "react";
+import { Fragment, useEffect, useState, useMemo, useRef } from "react";
 import { resolveSessionAddresses, settledPlaceLabel, syncFailedSet } from "@/lib/sessionAddresses";
 
 import { format, parseISO, getYear, getMonth } from "date-fns";
@@ -15,7 +15,8 @@ import { StatCard, StatGrid } from "@/components/ui/StatCard";
 
 import { api } from "@/lib/api";
 
-import { MapContainer, TileLayer, Polyline, useMap } from 'react-leaflet';
+import { MapContainer, TileLayer, Polyline, CircleMarker, useMap } from 'react-leaflet';
+import { geometryPoints, positionsWindow, tripGeometries, type LatLng, type PositionPoint, type TripGeometry } from "@/lib/tripRoutes";
 import { useTheme } from "next-themes";
 import { TripElevationCard } from "./TripElevationCard";
 import { TripDeleteDialog, TripEditDialog, TripQualityBadge, type EditableTrip } from "./TripEditDialogs";
@@ -89,58 +90,27 @@ const MONTHS = [
 
 // --- Helper Components ---
 
-function MapAutoBounds({ trips }: { trips: TripAnalyticsItem[] }) {
+/** Positions per map request; the newest are kept when a long period has more. */
+const POSITIONS_LIMIT = 20000;
+const EMPTY_POSITIONS: PositionPoint[] = [];
 
+function MapAutoBounds({ points }: { points: LatLng[] }) {
   const map = useMap();
-
   useEffect(() => {
-
-    if (trips.length === 0) return;
-
-    const bounds: [number, number][] = [];
-
-    trips.forEach(t => {
-
-      const pos = getPolylinePositions(t);
-
-      if (pos) {
-
-        bounds.push(pos[0], pos[1]);
-
-      }
-
-    });
-
-    if (bounds.length > 0) map.fitBounds(bounds, { padding: [30, 30], animate: false });
-
-  }, [trips, map]);
-
+    if (points.length > 0) map.fitBounds(points, { padding: [30, 30], animate: false });
+  }, [points, map]);
   return null;
-
 }
 
-
-
-function MapController({ activeTripId, trips }: { activeTripId: number | null, trips: TripAnalyticsItem[] }) {
-
-    const map = useMap();
-
-    useEffect(() => {
-
-        const activeTrip = trips.find(t => t.trip_id === activeTripId);
-
-        const pos = activeTrip ? getPolylinePositions(activeTrip) : null;
-
-        if (pos) {
-
-            map.flyTo(pos[0], 13, { animate: false });
-
-        }
-
-    }, [activeTripId, trips, map]);
-
-    return null;
-
+function MapController({ activeTripId, geometries }: { activeTripId: number | null; geometries: Map<number, TripGeometry> }) {
+  const map = useMap();
+  useEffect(() => {
+    if (activeTripId == null) return;
+    const pts = geometryPoints(geometries.get(activeTripId));
+    if (pts.length === 1) map.flyTo(pts[0], 13, { animate: false });
+    else if (pts.length > 1) map.fitBounds(pts, { padding: [40, 40], maxZoom: 15, animate: false });
+  }, [activeTripId, geometries, map]);
+  return null;
 }
 
 
@@ -161,45 +131,6 @@ function formatDuration(minutes: number): string {
 
 
 
-/** Returns true only if the value is a valid number for lat/lng (not null, undefined, or NaN). */
-
-function isValidCoord(v: unknown): v is number {
-
-  return typeof v === "number" && Number.isFinite(v);
-
-}
-
-
-
-/** Builds a Polyline positions array only when both start and end are valid; otherwise returns null. */
-
-function getPolylinePositions(trip: TripAnalyticsItem): [[number, number], [number, number]] | null {
-
-  if (
-
-    !isValidCoord(trip.start_latitude) ||
-
-    !isValidCoord(trip.start_longitude) ||
-
-    !isValidCoord(trip.destination_latitude) ||
-
-    !isValidCoord(trip.destination_longitude)
-
-  ) {
-
-    return null;
-
-  }
-
-  return [
-
-    [trip.start_latitude, trip.start_longitude],
-
-    [trip.destination_latitude, trip.destination_longitude],
-
-  ];
-
-}
 
 
 
@@ -430,6 +361,37 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
   }, [displayTrips]);
 
+  // Routes: one positions request for the span of the trips on the map, matched to trips locally.
+  // A trip with no positions during it shows its two endpoints and no line (a straight line from
+  // start to end is not a route).
+  const posWindow = useMemo(() => positionsWindow(displayTrips), [displayTrips]);
+  const posFrom = posWindow?.from;
+  const posTo = posWindow?.to;
+  const posKey = posFrom && posTo ? `${vehicleId}|${posFrom}|${posTo}` : null;
+  const [positions, setPositions] = useState<{ key: string; points: PositionPoint[] } | null>(null);
+  useEffect(() => {
+    if (!posFrom || !posTo || !posKey) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const list = await api.getPositions(vehicleId, POSITIONS_LIMIT, posFrom, posTo);
+        if (!cancelled) setPositions({ key: posKey, points: Array.isArray(list) ? list : [] });
+      } catch {
+        if (!cancelled) setPositions({ key: posKey, points: [] });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [vehicleId, posFrom, posTo, posKey]);
+  const positionPoints = positions && positions.key === posKey ? positions.points : EMPTY_POSITIONS;
+  const geometries = useMemo(() => tripGeometries(displayTrips, positionPoints), [displayTrips, positionPoints]);
+  const mapPoints = useMemo(() => {
+    const pts: LatLng[] = [];
+    for (const g of geometries.values()) pts.push(...geometryPoints(g));
+    return pts;
+  }, [geometries]);
+
 
 
   // Lazy geocoding — "Location" is a miss, not a final name. Retry until cached.
@@ -610,42 +572,47 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
               />
 
               {displayTrips.map(trip => {
-
-                const positions = getPolylinePositions(trip);
-
-                if (!positions) return null;
-
+                const geometry = geometries.get(trip.trip_id);
+                if (!geometry) return null;
                 const isActive = trip.trip_id === activeTripId;
-
-                return (
-
+                const color = isActive ? "#00f3ff" : "#475569";
+                const select = { click: () => setActiveTripId(trip.trip_id) };
+                if (geometry.kind === "route") {
+                  return (
                     <Polyline
-
                       key={trip.trip_id}
-
-                      positions={positions}
-
-                      pathOptions={{
-
-                        color: isActive ? "#00f3ff" : "#475569",
-
-                        weight: isActive ? 4 : 2,
-
-                        opacity: isActive ? 1.0 : 0.6
-
-                      }}
-
-                      eventHandlers={{ click: () => setActiveTripId(trip.trip_id) }}
-
+                      positions={geometry.path}
+                      pathOptions={{ color, weight: isActive ? 4 : 2, opacity: isActive ? 1.0 : 0.6 }}
+                      eventHandlers={select}
                     />
-
-                )
-
+                  );
+                }
+                // No positions during the trip: mark where it started (hollow) and ended (filled), no line.
+                return (
+                  <Fragment key={trip.trip_id}>
+                    {geometry.start && (
+                      <CircleMarker
+                        center={geometry.start}
+                        radius={isActive ? 6 : 4}
+                        pathOptions={{ color, weight: 2, opacity: isActive ? 1.0 : 0.7, fillOpacity: 0 }}
+                        eventHandlers={select}
+                      />
+                    )}
+                    {geometry.end && (
+                      <CircleMarker
+                        center={geometry.end}
+                        radius={isActive ? 6 : 4}
+                        pathOptions={{ color, weight: 2, opacity: isActive ? 1.0 : 0.7, fillColor: color, fillOpacity: isActive ? 0.9 : 0.6 }}
+                        eventHandlers={select}
+                      />
+                    )}
+                  </Fragment>
+                );
               })}
 
-              <MapAutoBounds trips={displayTrips} />
+              <MapAutoBounds points={mapPoints} />
 
-              <MapController activeTripId={activeTripId} trips={displayTrips} />
+              <MapController activeTripId={activeTripId} geometries={geometries} />
 
             </MapContainer>
 
