@@ -1,5 +1,32 @@
 # Changelog
 
+## [v1.5.5] - 2026-12-17
+
+### Fixed
+- **A refused MyŠkoda reconnect says so (#246).** The refused-sign-in explanation is 291 characters and `connector_sessions.needs_user_reauth_reason` was `VARCHAR(255)`, so a refused Reconnect crashed while saving it: the intended "your password was not rejected" answer never arrived and nothing was stored. The column is `TEXT` now (migration `c3e5a7b9d1f2`, also applied by the startup repair, which adds the column if an install never had it). The refusal also sets the Settings banner's text, and the banner prefers the stored reason over the last cycle's error, so it no longer says the email or password is incorrect.
+
+### Notes
+- One migration: `c3e5a7b9d1f2`. Run `alembic upgrade head` before starting the new API; skipping it is safe, the API applies the same change at startup.
+
+## [v1.5.4] - 2026-12-17
+
+### Added
+- **One design system for the statistics pages.** A shared stat card (small-caps label with a tinted icon, faded corner icon, tabular numbers with size-specific tracking, unit on the baseline, "— no data" for unknown values) and a titled panel on every statistics tab, Car Overview and the vehicle page's 30-day panel; one Recharts theme (a colour per meaning: driving cyan, charging green, heating orange, cooling cyan; horizontal grid, quiet axes, units in the axis title, one tooltip and legend style); line icons instead of emoji on the tabs. Charts stop animating and glass turns solid under reduced motion, reduced transparency and more contrast. Colours that never rendered are fixed (an undefined text colour, the Speed × Temp heat-map tint).
+- **Specifications gallery rebuilt:** one image at a time with a short fade, no autoplay, caption and "n / N" tied to the image, rounded scroll-snapping thumbnails, arrow keys and swipe; a press on an arrow is never also a swipe.
+
+### Changed
+- **Climate penalty:** Heating is orange with a flame and Cooling cyan with a snowflake (they were swapped), and the page honours the selected period including its last day (`GET …/analytics/climate-penalty` filters by `from_date`/`to_date`; it analysed every trip ever).
+- **Movement:** the Activity Timeline is newest first and grouped by day; stops outside a geofence show their street address; the map fits the period's points and its legend matches the markers.
+- **Trips:** a place name still resolving shows a quiet placeholder instead of "Location → Location" and settles on "Unknown place" when it cannot be found; the address lookups share one tested resolver that retries only on an explicit rate limit.
+- **Features & Capabilities:** "Needs attention" chips plus a collapsed list of active features, instead of fifty identical cards.
+
+### Fixed
+- Charging Curve peak and average show "no data" instead of 0 kW without samples; Subscription savings shows "no data" instead of €0.00 when unknown.
+- CI: Docker Hub pulls are authenticated (the runners' anonymous pulls failed for hours on 16 Dec); fork PRs fall back to anonymous pulls; the PR-Agent image is pinned by digest.
+
+### Notes
+- No migration.
+
 ## [v1.5.3] - 2026-12-16
 
 ### Changed
