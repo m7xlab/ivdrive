@@ -125,7 +125,7 @@ function DailyDrivingChart({ bars, period }: { bars: DrivingBar[]; period: strin
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={data} margin={chartMargin({ yLabel: true })}>
               <CartesianGrid {...chartGrid} />
-              <XAxis dataKey="t" {...chartAxis} tickFormatter={(v: number) => format(new Date(v), tickFormat)} />
+              <XAxis {...chartAxis} dataKey="t" tickFormatter={(v: number) => format(new Date(v), tickFormat)} />
               <YAxis
                 {...chartValueAxis}
                 label={axisLabel(metric === "distance" ? distanceLabel : "kWh", "y")}

@@ -99,12 +99,12 @@ export function MileageKMDashboard({ vehicleId, dateRange }: MileageKMDashboardP
               <CartesianGrid {...chartGrid} />
               {/* A time axis: readings and forecast are placed by date, not one slot per point. */}
               <XAxis
+                {...chartAxis}
                 dataKey="t"
                 type="number"
                 scale="time"
                 domain={["dataMin", "dataMax"]}
                 tickFormatter={(v: number) => format(new Date(v), "d MMM")}
-                {...chartAxis}
               />
               <YAxis
                 {...chartValueAxis}
