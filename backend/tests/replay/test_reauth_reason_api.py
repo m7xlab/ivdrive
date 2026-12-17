@@ -1,0 +1,97 @@
+"""#246: the Settings banner reads needs_user_reauth_reason from the vehicle list; the column was too
+short to save the refused-sign-in reason, and nothing pinned that the API returns it."""
+
+from __future__ import annotations
+
+import uuid
+
+import pytest
+import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select, text
+
+from app.database import get_db
+from app.main import app
+from app.models.user import User
+from app.models.vehicle import ConnectorSession, UserVehicle
+from app.security import get_password_hash
+from app.services import auth_guard, login_guard
+from app.services.login_guard import REFUSED_LOGIN_REASON, REFUSED_LOGIN_SHORT
+from app.services.schema_ensure import ensure_trip_edit_schema
+from app.services.skoda_lifecycle import apply_refusal_to_stopped_session
+
+pytestmark = pytest.mark.asyncio
+
+PASSWORD = "correct-horse-battery-staple"
+
+
+@pytest_asyncio.fixture
+async def api(replay_sessionmaker, monkeypatch):
+    async def _db():
+        async with replay_sessionmaker() as s:
+            try:
+                yield s
+                await s.commit()
+            except Exception:
+                await s.rollback()
+                raise
+
+    app.dependency_overrides[get_db] = _db
+    monkeypatch.setattr(login_guard, "_kv", lambda: None)
+    monkeypatch.setattr(auth_guard, "_kv", lambda: None)
+    login_guard._mem.clear()
+    auth_guard._mem.clear()
+    async with replay_sessionmaker() as s:
+        user = User(id=uuid.uuid4(), email=f"{uuid.uuid4().hex[:8]}@example.com", password_hash=get_password_hash(PASSWORD))
+        s.add(user)
+        await s.flush()
+        veh = UserVehicle(id=uuid.uuid4(), user_id=user.id, vin_hash=uuid.uuid4().hex, vin_encrypted="x",
+                          manufacturer="Skoda", model="Enyaq", country_code="LT", battery_capacity_kwh=77.0)
+        s.add(veh)
+        await s.commit()
+        email, vid = user.email, veh.id
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="https://test") as c:
+            r = await c.post("/api/v1/auth/login", json={"email": email, "password": PASSWORD})
+            assert r.status_code == 200, r.text
+            yield c, vid, replay_sessionmaker
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        login_guard._mem.clear()
+        auth_guard._mem.clear()
+
+
+async def test_a_refused_reconnect_reaches_the_settings_banner(api):
+    """The refusal path saves the 291-character reason, and GET /vehicles returns it with the short
+    banner text, so the Settings banner no longer says the password was wrong."""
+    c, vid, sm = api
+    async with sm() as s:
+        s.add(ConnectorSession(user_vehicle_id=vid, status="auth_failed",
+                               last_error_text="MyŠkoda email or password is incorrect — update login in Settings."))
+        await s.commit()
+    async with sm() as s:
+        cs = (await s.execute(select(ConnectorSession).where(ConnectorSession.user_vehicle_id == vid))).scalar_one()
+        assert apply_refusal_to_stopped_session(cs) is True
+        await s.commit()   # raised "value too long for type character varying(255)" before #246
+
+    r = await c.get("/api/v1/vehicles")
+    assert r.status_code == 200, r.text
+    v = next(x for x in r.json() if x["id"] == str(vid))
+    assert v["needs_user_reauth_reason"] == REFUSED_LOGIN_REASON
+    assert v["last_error_text"] == REFUSED_LOGIN_SHORT
+    assert v["connector_status"] == "auth_failed"
+
+
+async def test_the_repair_creates_the_column_on_an_install_that_never_had_it(api):
+    """Review of #275: an install that skipped migration 1924fb48a5b1 has connector_sessions without the
+    column; the repair adds it (as TEXT) instead of failing on ALTER TYPE every start."""
+    _, _, sm = api
+    engine = sm.kw["bind"]
+    async with engine.begin() as conn:
+        await conn.execute(text("ALTER TABLE connector_sessions DROP COLUMN needs_user_reauth_reason"))
+    assert await ensure_trip_edit_schema(engine) is True
+    async with engine.connect() as conn:
+        dtype = (await conn.execute(text(
+            "SELECT data_type FROM information_schema.columns WHERE table_name = 'connector_sessions' "
+            "AND column_name = 'needs_user_reauth_reason'"))).scalar_one()
+    assert dtype == "text"

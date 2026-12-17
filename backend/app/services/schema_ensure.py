@@ -38,6 +38,7 @@ _STATEMENTS = (
     # v1.3.15 (migration e7f9a1b3c5d7): a method with no result is stored as NULL, not 0 %
     "ALTER TABLE battery_health_analytics ALTER COLUMN soh_pct DROP NOT NULL",
     # #246: the refused-sign-in reason is 291 chars; VARCHAR(255) made the refusal path crash.
+    "ALTER TABLE connector_sessions ADD COLUMN IF NOT EXISTS needs_user_reauth_reason TEXT",
     "ALTER TABLE connector_sessions ALTER COLUMN needs_user_reauth_reason TYPE TEXT",
     # #188 phase 1 (migration b7c1d9e3f5a2): charging places and per-place tariffs. The API reads
     # these on every geofence / charging-session query and the collector writes geofence_id when a
