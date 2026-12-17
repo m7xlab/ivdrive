@@ -37,6 +37,9 @@ _STATEMENTS = (
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1",
     # v1.3.15 (migration e7f9a1b3c5d7): a method with no result is stored as NULL, not 0 %
     "ALTER TABLE battery_health_analytics ALTER COLUMN soh_pct DROP NOT NULL",
+    # #246: the refused-sign-in reason is 291 chars; VARCHAR(255) made the refusal path crash.
+    "ALTER TABLE connector_sessions ADD COLUMN IF NOT EXISTS needs_user_reauth_reason TEXT",
+    "ALTER TABLE connector_sessions ALTER COLUMN needs_user_reauth_reason TYPE TEXT",
     # #188 phase 1 (migration b7c1d9e3f5a2): charging places and per-place tariffs. The API reads
     # these on every geofence / charging-session query and the collector writes geofence_id when a
     # session closes, so both must exist before either process serves its first request.
@@ -240,6 +243,9 @@ _PRESENT = text("""
       (SELECT count(*) FROM information_schema.columns
         WHERE table_schema = current_schema() AND table_name = 'battery_health_analytics'
           AND column_name = 'soh_pct' AND is_nullable = 'YES') AS soh_nullable,
+      (SELECT count(*) FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'connector_sessions'
+          AND column_name = 'needs_user_reauth_reason' AND data_type = 'text') AS reason_text,
       (SELECT count(*) FROM information_schema.tables
         WHERE table_schema = current_schema() AND table_name IN (
           'geocoded_locations', 'ai_embeddings', 'ai_embeddings_queue', 'ai_missed_intents', 'battery_soh_estimates',
@@ -283,6 +289,7 @@ async def ensure_trip_edit_schema(engine: AsyncEngine, attempts: int = 3) -> boo
             async with engine.connect() as conn:
                 row = (await conn.execute(_PRESENT)).one()
             core_ok = (row.cols == 3 and row.tbl == 2 and row.ucol == 2 and row.soh_nullable == 1
+                       and row.reason_text == 1                # refusal reason fits (#246)
                        and row.gcol == 3 and row.cscol == 2    # charging places (#188)
                        and row.blcol == 4)                     # deleted_trips + battery_levels with its four columns (#247)
             tables_ok = row.mtbl == len(MIGRATION_ONLY_TABLE_NAMES) and row.dedup_idx == 1

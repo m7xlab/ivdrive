@@ -57,6 +57,9 @@ class LoginInvalidCredentialsError(LoginError):
     """Škoda rejected the email or password."""
 
 
+#: Short form for last_error_text (VARCHAR 255), which the Settings banner shows first.
+REFUSED_LOGIN_SHORT = "MyŠkoda refused the sign-in (HTTP 403); your password was not rejected."
+
 REFUSED_LOGIN_REASON = (
     "MyŠkoda refuses sign-ins for this account (your password was not rejected; other accounts sign "
     "in normally). Open the MyŠkoda app and check for new terms, a password change or an account "

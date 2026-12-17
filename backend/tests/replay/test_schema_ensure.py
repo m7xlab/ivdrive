@@ -201,3 +201,34 @@ async def test_a_missing_battery_levels_table_is_created_at_startup(replay_sessi
             "SELECT column_name FROM information_schema.columns WHERE table_name='battery_levels' ORDER BY ordinal_position"
         ))).scalars().all()
     assert cols == ["id", "user_vehicle_id", "captured_at", "soc_pct", "source"]
+
+
+@pytest.mark.asyncio
+async def test_the_refusal_reason_column_is_widened_and_the_reason_saves(replay_sessionmaker, vehicle_id):
+    """#246: an install whose connector_sessions.needs_user_reauth_reason is still VARCHAR(255) (every
+    install before v1.5.5) could not save the 291-character refused-sign-in reason, so a refused
+    Reconnect ended in a database error. The startup repair widens it and the reason saves."""
+    from app.models.vehicle import ConnectorSession
+    from app.services.login_guard import REFUSED_LOGIN_REASON
+
+    engine = replay_sessionmaker.kw["bind"]
+    async with engine.begin() as conn:
+        await conn.execute(text("ALTER TABLE connector_sessions ALTER COLUMN needs_user_reauth_reason TYPE VARCHAR(255)"))
+    async with replay_sessionmaker() as s:
+        s.add(ConnectorSession(user_vehicle_id=vehicle_id, status="auth_failed", needs_user_reauth_reason=REFUSED_LOGIN_REASON))
+        with pytest.raises(Exception, match="value too long"):
+            await s.commit()
+
+    assert len(REFUSED_LOGIN_REASON) > 255
+    assert await ensure_trip_edit_schema(engine) is True
+    async with engine.connect() as conn:
+        dtype = (await conn.execute(text(
+            "SELECT data_type FROM information_schema.columns WHERE table_name = 'connector_sessions' "
+            "AND column_name = 'needs_user_reauth_reason'"))).scalar_one()
+    assert dtype == "text"
+    async with replay_sessionmaker() as s:
+        s.add(ConnectorSession(user_vehicle_id=vehicle_id, status="auth_failed", needs_user_reauth_reason=REFUSED_LOGIN_REASON))
+        await s.commit()
+        saved = (await s.execute(select(ConnectorSession.needs_user_reauth_reason)
+                                 .where(ConnectorSession.user_vehicle_id == vehicle_id))).scalar_one()
+    assert saved == REFUSED_LOGIN_REASON

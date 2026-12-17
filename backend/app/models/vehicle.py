@@ -142,7 +142,7 @@ class ConnectorSession(TimestampMixin, Base):
     last_auth_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_auth_method: Mapped[str | None] = mapped_column(String(50))
     last_auth_error: Mapped[str | None] = mapped_column(String(255))
-    needs_user_reauth_reason: Mapped[str | None] = mapped_column(String(255))
+    needs_user_reauth_reason: Mapped[str | None] = mapped_column(Text)   # a sentence for the user (#246: 291 chars)
     secure_mode: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true", nullable=False)
     backoff_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     consecutive_auth_failures: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)

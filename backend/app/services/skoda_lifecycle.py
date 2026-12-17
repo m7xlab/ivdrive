@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.vehicle import ConnectorSession, ConnectorAuthEvent
 from app.services.login_guard import (
     LoginAccountNotFoundError, LoginError, LoginInvalidCredentialsError, LoginRefusedError,
-    LoginThrottledError, REFUSED_LOGIN_REASON,
+    LoginThrottledError, REFUSED_LOGIN_REASON, REFUSED_LOGIN_SHORT,
 )
 from app.services.skoda_auth import SkodaAuthClient
 from app.services.crypto import encrypt_field, decrypt_field
@@ -38,6 +38,8 @@ def apply_refusal_to_stopped_session(cs) -> bool:
         return False
     cs.needs_user_reauth_reason = REFUSED_LOGIN_REASON
     cs.last_auth_error = "Škoda's login service refused the sign-in (HTTP 403)"
+    # The Settings banner shows last_error_text; left alone it kept saying the password was wrong (#246).
+    cs.last_error_text = REFUSED_LOGIN_SHORT
     return True
 
 
