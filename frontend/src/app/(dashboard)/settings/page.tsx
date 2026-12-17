@@ -2,6 +2,7 @@
 
 
 
+import { vehicleConnectionAlert } from "@/lib/connectionAlert";
 import { useEffect, useState, useCallback, type ReactNode } from "react";
 
 import {
@@ -102,6 +103,7 @@ interface SettingsVehicle {
   last_success_at: string | null;
   consecutive_failures: number;
   last_error_text: string | null;
+  needs_user_reauth_reason?: string | null;
   created_at: string;
 
   // Efficiency calibration
@@ -319,30 +321,6 @@ const inputClasses = "w-full rounded-lg bg-iv-surface border border-iv-border px
 const btnPrimaryClasses = "rounded-lg bg-iv-green/15 px-5 py-2.5 text-sm font-medium text-iv-green transition-colors hover:bg-iv-green/25 disabled:opacity-50 disabled:cursor-not-allowed";
 
 
-
-/** Derives a user-facing connection-health alert from the vehicle's connector health fields. */
-function vehicleConnectionAlert(v: SettingsVehicle): { level: "auth" | "degraded"; title: string; detail: string } | null {
-  // Sync intentionally paused — no reconnect/degraded prompts apply.
-  if (!v.collection_enabled) return null;
-  if (v.connector_status === "token_error" || v.connector_status === "auth_failed") {
-    return {
-      level: "auth",
-      title: "Reconnect required",
-      detail: v.last_error_text
-        || "Your Škoda login has expired or was rejected. Please reconnect your account to resume data collection.",
-    };
-  }
-  // Persistent inability to reach the vehicle (transient Škoda outage / network).
-  if (v.collection_enabled && (v.consecutive_failures ?? 0) >= 3) {
-    const since = v.last_success_at ? new Date(v.last_success_at).toLocaleString() : "a while ago";
-    return {
-      level: "degraded",
-      title: "Can't reach your vehicle",
-      detail: `${v.last_error_text || "We're having trouble reaching the Škoda service."} Last successful sync: ${since}. This often resolves on its own; if it keeps happening, try reconnecting.`,
-    };
-  }
-  return null;
-}
 
 function ConnectionAlert({ v, onReconnect }: { v: SettingsVehicle; onReconnect: () => void }) {
   const alert = vehicleConnectionAlert(v);

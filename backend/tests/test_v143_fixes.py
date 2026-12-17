@@ -40,13 +40,17 @@ def test_known_energy(value, expected):
 # ── the banner of a car stopped for a wrong password is corrected by a refused reconnect ──
 def test_a_stopped_car_gets_the_true_reason():
     cs = SimpleNamespace(status="auth_failed", needs_user_reauth_reason="Could not log in with the saved email "
-                         "and password.", last_auth_error="old")
+                         "and password.", last_auth_error="old",
+                         last_error_text="MyŠkoda email or password is incorrect — update login in Settings.")
     assert apply_refusal_to_stopped_session(cs) is True
     assert cs.needs_user_reauth_reason == REFUSED_LOGIN_REASON and "not rejected" in cs.needs_user_reauth_reason
+    # #246: the Settings banner reads last_error_text; it no longer keeps the old wrong-password text,
+    # and the short form fits its VARCHAR(255).
+    assert "not rejected" in cs.last_error_text and len(cs.last_error_text) <= 255
 
 
 @pytest.mark.parametrize("cs", [None, SimpleNamespace(status="active", needs_user_reauth_reason=None,
-                                                      last_auth_error=None)])
+                                                      last_auth_error=None, last_error_text=None)])
 def test_a_working_or_missing_session_is_left_alone(cs):
     assert apply_refusal_to_stopped_session(cs) is False
     assert cs is None or (cs.needs_user_reauth_reason is None and cs.last_auth_error is None)
