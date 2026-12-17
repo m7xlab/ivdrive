@@ -40,6 +40,16 @@ describe("buildMileageSeries", () => {
     expect(s.avgDailyKm).toBeCloseTo(375 / 7);
   });
 
+  it("averages over the calendar days of the window, not only the active days (review of #277)", () => {
+    // 300 km on 3 active days inside a 7-day window: 300 / 7 per day, not 100.
+    const s = buildMileageSeries(readings, [100, 120, 80], 7, 7);
+    expect(s.model).toBe("usage");
+    expect(s.avgDailyKm).toBeCloseTo(300 / 7);
+    expect(s.statsDays).toBe(7);
+    const end = s.points[s.points.length - 1];
+    expect(end.forecast).toBe(Math.round(44500 + (300 / 7) * 7));
+  });
+
   it("the forecast spans the horizon, not 90 days squeezed into the last slot", () => {
     const s = buildMileageSeries(readings, [80, 70, 75], 30);
     const fc = s.points.filter((p) => p.mileage == null);

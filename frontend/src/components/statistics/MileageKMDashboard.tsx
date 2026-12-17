@@ -73,6 +73,7 @@ export function MileageKMDashboard({ vehicleId, dateRange }: MileageKMDashboardP
     data?.odometer ?? [],
     (data?.statsDaily ?? []).map((r) => r.total_distance_km),
     forecastHorizonDays(fromISO, toISOVal),
+    (dateRange.to.getTime() - dateRange.from.getTime()) / 86_400_000,
   );
 
   if (series.readings === 0) {

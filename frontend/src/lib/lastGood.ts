@@ -8,13 +8,21 @@
 export interface LastGoodSlot<T> {
   key: string | null;
   value: T | null;
+  /** Requests started / the newest one written. A late answer for an older request never
+   *  overwrites a newer one (review of #277: a week answer landing after the month answer). */
+  started?: number;
+  written?: number;
 }
 
 export async function keepLastGood<T>(request: Promise<T>, slot: LastGoodSlot<T>, key: string): Promise<T | null> {
+  const mine = (slot.started = (slot.started ?? 0) + 1);
   try {
     const value = await request;
-    slot.key = key;
-    slot.value = value;
+    if (mine > (slot.written ?? 0)) {
+      slot.written = mine;
+      slot.key = key;
+      slot.value = value;
+    }
     return value;
   } catch {
     return slot.key === key ? slot.value : null;

@@ -15,4 +15,15 @@ describe("keepLastGood (review of #277)", () => {
     await keepLastGood(Promise.resolve("econ-week"), slot, "week");
     expect(await keepLastGood(Promise.reject(new Error("502")), slot, "month")).toBeNull();
   });
+
+  it("a late answer for an older view does not overwrite the newer one (review of #277)", async () => {
+    const slot: LastGoodSlot<string> = { key: null, value: null };
+    let releaseWeek!: (v: string) => void;
+    const week = keepLastGood(new Promise<string>((r) => { releaseWeek = r; }), slot, "week");
+    await keepLastGood(Promise.resolve("econ-month"), slot, "month");   // started later, answers first
+    releaseWeek("econ-week");
+    await week;
+    expect(slot.key).toBe("month");
+    expect(await keepLastGood(Promise.reject(new Error("502")), slot, "month")).toBe("econ-month");
+  });
 });

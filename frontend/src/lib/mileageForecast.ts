@@ -30,7 +30,7 @@ export interface MileageSeries {
   horizonDays: number;
   /** Average km per day used by the usage model; null for the trend model or no forecast. */
   avgDailyKm: number | null;
-  /** Days of statistics the average came from. */
+  /** Calendar days the average is over (the viewed window, or the stats days when no window is given). */
   statsDays: number;
   /** Odometer readings the series was built from. */
   readings: number;
@@ -86,6 +86,9 @@ export function buildMileageSeries(
   readings: OdometerReading[],
   dailyDistancesKm: Array<number | null>,
   horizonDays: number,
+  /** Calendar days of the viewed window. /statistics returns only days with a trip or a charge, so
+   *  idle days are missing; the average is over the calendar days, not the active ones (review of #277). */
+  windowDays?: number,
 ): MileageSeries {
   const measured = readings
     .map((r) => ({ t: new Date(r.captured_at).getTime(), km: r.mileage_in_km }))
@@ -97,7 +100,8 @@ export function buildMileageSeries(
   if (measured.length === 0) return empty;
 
   const days = dailyDistancesKm.filter((d): d is number => typeof d === "number" && Number.isFinite(d));
-  const avgDailyKm = days.length > 0 ? days.reduce((s, d) => s + d, 0) / days.length : 0;
+  const divisor = Math.max(days.length, windowDays && Number.isFinite(windowDays) ? Math.round(windowDays) : 0);
+  const avgDailyKm = divisor > 0 ? days.reduce((s, d) => s + d, 0) / divisor : 0;
   const daysWithDistance = days.filter((d) => d > 0).length;
   const last = measured[measured.length - 1];
 
@@ -127,7 +131,7 @@ export function buildMileageSeries(
     model,
     horizonDays,
     avgDailyKm: model === "usage" ? avgDailyKm : null,
-    statsDays: days.length,
+    statsDays: divisor,
     readings: measured.length,
   };
 }
