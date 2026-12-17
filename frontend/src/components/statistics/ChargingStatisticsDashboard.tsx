@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 import Link from "next/link";
 import { format, parseISO } from "date-fns";
 import { BarChart3, Zap, Battery, Banknote, PieChart, CreditCard, MapPin, PiggyBank, PlugZap } from "lucide-react";
@@ -26,6 +26,7 @@ import {
 import { usePrefersReducedMotion } from "@/lib/hooks/use-reduced-motion";
 import { isLiveWindow, usePolledData } from "@/lib/hooks/use-polled-data";
 import { energyBreakdown, type EnergyBreakdown, type PlanState, type SessionEnergy } from "@/lib/chargingBreakdown";
+import { keepLastGood, type LastGoodSlot } from "@/lib/lastGood";
 
 export interface ChargingStatisticsDashboardProps {
   vehicleId: string;
@@ -193,11 +194,14 @@ export function ChargingStatisticsDashboard({
   const fromDate = localYmd(dateRange.from);
   const toDate = localYmd(dateRange.to);
 
+  // A failed economics call during a refresh keeps the last good answer for this view instead of
+  // emptying every economics panel; on a first load it is null ("no data"), as before.
+  const lastEconomics = useRef<LastGoodSlot<Economics>>({ key: null, value: null });
   const fetchData = useCallback(async (): Promise<{ stats: StatisticsRow[]; economics: Economics | null }> => {
     const limit = calculateStatisticsLimit(period, fromISO, toISO);
     const [list, econ] = await Promise.all([
       api.getStatistics(vehicleId, period, limit, fromISO, toISO),
-      api.getChargingEconomics(vehicleId, fromDate, toDate).catch(() => null),
+      keepLastGood(api.getChargingEconomics(vehicleId, fromDate, toDate), lastEconomics.current, `${vehicleId}|${fromDate}|${toDate}`),
     ]);
     return { stats: Array.isArray(list) ? list : [], economics: econ };
   }, [vehicleId, period, fromISO, toISO, fromDate, toDate]);
