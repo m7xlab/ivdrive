@@ -195,7 +195,8 @@ class StatisticsPeriod(BaseModel):
     median_distance_km: float | None = None
     charging_sessions_count: int = 0
     total_energy_kwh: float = 0  # This will be renamed to "Energy Charged" in the frontend
-    total_kwh_consumed: float = 0
+    # None when the period has trips but none of them carries a kWh figure (unknown, not 0).
+    total_kwh_consumed: float | None = 0
     avg_energy_per_session_kwh: float = 0
     time_charging_seconds: float = 0
 

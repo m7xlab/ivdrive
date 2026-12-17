@@ -1692,7 +1692,8 @@ async def get_statistics(
             func.coalesce(func.sum(Trip.end_odometer - Trip.start_odometer), 0).label("total_distance"),
             func.coalesce(time_driven_expr, 0).label("time_driven_seconds"),
             median_expr,
-            func.coalesce(func.sum(Trip.kwh_consumed), 0).label("total_consumed"),
+            # NULL when no trip of the period has a kWh figure: unknown energy is not 0 kWh.
+            func.sum(Trip.kwh_consumed).label("total_consumed"),
         )
         .where(*trip_where)
         # PostgreSQL allows referencing SELECT aliases in GROUP BY / ORDER BY.
@@ -1747,7 +1748,11 @@ async def get_statistics(
         sessions_count = int(cr.sessions_count) if cr else 0
         total_energy = float(cr.total_energy) if cr else 0
         time_charging = float(cr.time_charging_seconds) if cr else 0
-        total_consumed = float(tr.total_consumed) if tr else 0
+        # No trips: nothing was driven, so 0. Trips without any kWh: unknown (None).
+        if tr is None:
+            total_consumed: float | None = 0.0
+        else:
+            total_consumed = float(tr.total_consumed) if tr.total_consumed is not None else None
         results.append(
             StatisticsPeriod(
                 period=p.isoformat() if p else "",
