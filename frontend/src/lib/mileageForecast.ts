@@ -30,7 +30,7 @@ export interface MileageSeries {
   horizonDays: number;
   /** Average km per day used by the usage model; null for the trend model or no forecast. */
   avgDailyKm: number | null;
-  /** Days of statistics the average came from. */
+  /** Calendar days the average is over (the viewed window, or the stats days when no window is given). */
   statsDays: number;
   /** Odometer readings the series was built from. */
   readings: number;
@@ -39,6 +39,16 @@ export interface MileageSeries {
 const DAY_MS = 86_400_000;
 export const MIN_FORECAST_DAYS = 7;
 export const MAX_FORECAST_DAYS = 90;
+
+/**
+ * Calendar days the window covers, first and last day included, counted on local dates (review of
+ * #278): right whether `to` is the end of the last day (the statistics shell) or its start.
+ */
+export function windowCalendarDays(from: Date, to: Date): number {
+  const a = new Date(from.getFullYear(), from.getMonth(), from.getDate());
+  const b = new Date(to.getFullYear(), to.getMonth(), to.getDate());
+  return Math.max(1, Math.round((b.getTime() - a.getTime()) / DAY_MS) + 1);
+}
 
 /** Forecast as far ahead as the viewed window reaches back, clamped to 7..90 days. */
 export function forecastHorizonDays(fromISO: string, toISO: string): number {
@@ -86,6 +96,9 @@ export function buildMileageSeries(
   readings: OdometerReading[],
   dailyDistancesKm: Array<number | null>,
   horizonDays: number,
+  /** Calendar days of the viewed window. /statistics returns only days with a trip or a charge, so
+   *  idle days are missing; the average is over the calendar days, not the active ones (review of #277). */
+  windowDays?: number,
 ): MileageSeries {
   const measured = readings
     .map((r) => ({ t: new Date(r.captured_at).getTime(), km: r.mileage_in_km }))
@@ -97,7 +110,11 @@ export function buildMileageSeries(
   if (measured.length === 0) return empty;
 
   const days = dailyDistancesKm.filter((d): d is number => typeof d === "number" && Number.isFinite(d));
-  const avgDailyKm = days.length > 0 ? days.reduce((s, d) => s + d, 0) / days.length : 0;
+  // Days the API reported with an unknown distance are not idle days: leave them out (review of #278).
+  const unknownDays = dailyDistancesKm.filter((d) => d == null).length;
+  const calendarDays = windowDays && Number.isFinite(windowDays) ? Math.max(Math.round(windowDays) - unknownDays, 0) : 0;
+  const divisor = Math.max(days.length, calendarDays);
+  const avgDailyKm = divisor > 0 ? days.reduce((s, d) => s + d, 0) / divisor : 0;
   const daysWithDistance = days.filter((d) => d > 0).length;
   const last = measured[measured.length - 1];
 
@@ -127,7 +144,7 @@ export function buildMileageSeries(
     model,
     horizonDays,
     avgDailyKm: model === "usage" ? avgDailyKm : null,
-    statsDays: days.length,
+    statsDays: divisor,
     readings: measured.length,
   };
 }

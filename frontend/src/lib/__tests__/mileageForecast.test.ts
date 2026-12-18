@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildMileageSeries, forecastHorizonDays, linearRegression } from "../mileageForecast";
+import { buildMileageSeries, windowCalendarDays, forecastHorizonDays, linearRegression } from "../mileageForecast";
 
 const DAY = 86_400_000;
 const r = (iso: string, km: number | null) => ({ captured_at: iso, mileage_in_km: km });
@@ -38,6 +38,29 @@ describe("buildMileageSeries", () => {
     // 375 km over 7 stats days -> 53.57 km/day for 8 days
     expect(end.forecast).toBe(Math.round(44500 + (375 / 7) * 8));
     expect(s.avgDailyKm).toBeCloseTo(375 / 7);
+  });
+
+  it("averages over the calendar days of the window, not only the active days (review of #277)", () => {
+    // 300 km on 3 active days inside a 7-day window: 300 / 7 per day, not 100.
+    const s = buildMileageSeries(readings, [100, 120, 80], 7, 7);
+    expect(s.model).toBe("usage");
+    expect(s.avgDailyKm).toBeCloseTo(300 / 7);
+    expect(s.statsDays).toBe(7);
+    const end = s.points[s.points.length - 1];
+    expect(end.forecast).toBe(Math.round(44500 + (300 / 7) * 7));
+  });
+
+  it("counts the window's calendar days inclusively, whatever convention `to` uses (review of #278)", () => {
+    const from = new Date(2026, 11, 10, 0, 0, 0);
+    expect(windowCalendarDays(from, new Date(2026, 11, 16, 23, 59, 59, 999))).toBe(7);   // end of the last day
+    expect(windowCalendarDays(from, new Date(2026, 11, 16, 0, 0, 0))).toBe(7);           // start of the last day
+    expect(windowCalendarDays(from, from)).toBe(1);
+  });
+
+  it("leaves days with an unknown distance out of the average (review of #278)", () => {
+    // 300 km on 3 known days, 2 unknown days, 7-day window: 300 / 5, not 300 / 7.
+    const s = buildMileageSeries(readings, [100, 120, 80, null, null], 7, 7);
+    expect(s.avgDailyKm).toBeCloseTo(300 / 5);
   });
 
   it("the forecast spans the horizon, not 90 days squeezed into the last slot", () => {
