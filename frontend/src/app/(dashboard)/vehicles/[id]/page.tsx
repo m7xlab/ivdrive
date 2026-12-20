@@ -119,6 +119,9 @@ import { api } from "@/lib/api";
 import { useLocale } from "@/lib/locale";
 
 import { type DateRangeValue } from "@/components/ui/DateRangePicker";
+import { Button, buttonClasses } from "@/components/ui/Button";
+import { Dialog } from "@/components/ui/Dialog";
+import { TabIndicator } from "@/components/ui/TabIndicator";
 
 import { subDays, startOfDay, endOfDay } from "date-fns";
 
@@ -1100,47 +1103,31 @@ export default function VehicleDetailPage() {
 
         <div className="flex items-center gap-2 mt-1 ml-auto">
 
-          <button type="button"
-
+          {/* The icon turns into a spinner while refreshing, so the label and width stay put. */}
+          <Button variant="outline" tone="green" size="sm"
             onClick={handleRefresh}
-
             disabled={refreshLoading}
-
+            aria-busy={refreshLoading || undefined}
             title="Trigger a one-time full telemetry fetch"
-
-            className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium border border-iv-border text-iv-muted hover:text-iv-green hover:border-iv-green/40 hover:bg-iv-green/10 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-
+            aria-label="Refresh"
           >
-
             {refreshLoading
-
-              ? <Loader2 size={16} className="animate-spin" />
-
-              : <RefreshCcw size={16} />}
-
+              ? <Loader2 size={16} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+              : <RefreshCcw size={16} aria-hidden="true" />}
             <span className="hidden sm:inline">Refresh</span>
-
-          </button>
+          </Button>
 
           <Link href={`/vehicles/${params.id}/statistics`}
-
-            className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium border border-iv-border text-iv-muted hover:text-iv-cyan hover:border-iv-cyan/40 hover:bg-iv-cyan/10 transition-all">
-
-            <TrendingUp size={16} />
-
+            aria-label="Advanced statistics"
+            className={buttonClasses({ variant: "outline", tone: "cyan", size: "sm" })}>
+            <TrendingUp size={16} aria-hidden="true" />
             <span className="hidden sm:inline">Advanced</span>
-
           </Link>
 
-          <button type="button" onClick={() => setShowDeleteModal(true)}
-
-            className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium border border-iv-border text-iv-muted hover:text-iv-danger hover:border-iv-danger/40 hover:bg-iv-danger/10 transition-all">
-
-            <Trash2 size={16} />
-
+          <Button variant="outline" tone="danger" size="sm" aria-label="Delete vehicle" onClick={() => setShowDeleteModal(true)}>
+            <Trash2 size={16} aria-hidden="true" />
             <span className="hidden sm:inline">Delete</span>
-
-          </button>
+          </Button>
 
         </div>
 
@@ -1379,27 +1366,7 @@ export default function VehicleDetailPage() {
 
       {/* Tabs */}
 
-      <div className="flex flex-nowrap gap-1 rounded-xl bg-iv-surface p-1 overflow-x-auto no-scrollbar md:justify-center">
-
-        {visibleTabs.map((t) => (
-
-          <button type="button" key={t.key} onClick={() => setTab(t.key)}
-
-            className={`flex items-center gap-1.5 flex-shrink-0 rounded-lg px-3 py-2 text-sm font-medium transition-all ${
-
-              tab === t.key ? "bg-iv-green/15 text-iv-green shadow-sm" : "text-iv-muted hover:text-iv-text"
-
-            }`}>
-
-            <t.icon size={14} />
-
-            {t.label}
-
-          </button>
-
-        ))}
-
-      </div>
+      <VehicleTabBar tabs={visibleTabs} active={tab} onSelect={setTab} />
 
 
 
@@ -2564,56 +2531,26 @@ export default function VehicleDetailPage() {
 
       {/* Delete confirmation modal */}
 
-      {showDeleteModal && (
-
-        <div className="fixed inset-0 z-[600] flex items-center justify-center p-4">
-
-          <div
-            role="button"
-            tabIndex={0}
-            aria-label="Close dialog"
-            className="absolute inset-0 bg-black/60 backdrop-blur-sm"
-            onClick={() => setShowDeleteModal(false)}
-            onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setShowDeleteModal(false); } }}
-          />
-
-          <div className="glass relative w-full max-w-sm rounded-2xl p-6">
-
-            <h2 className="text-lg font-semibold text-iv-text mb-2">Delete Vehicle</h2>
-
-            <p className="text-sm text-iv-muted mb-6">
-
-              Are you sure? All collected data for <strong className="text-iv-text">{vehicle.display_name || vehicle.model}</strong> will be permanently removed.
-
-            </p>
-
-            <div className="flex gap-3">
-
-              <button type="button" onClick={() => setShowDeleteModal(false)}
-
-                className="flex-1 rounded-xl border border-iv-border px-4 py-2.5 text-sm font-medium text-iv-muted transition-colors hover:bg-iv-surface hover:text-iv-text">
-
-                Cancel
-
-              </button>
-
-              <button type="button" onClick={handleDelete} disabled={deleteLoading}
-
-                className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-iv-danger px-4 py-2.5 text-sm font-semibold text-white transition-all hover:bg-iv-danger/90 disabled:opacity-50">
-
-                {deleteLoading ? <Loader2 size={16} className="animate-spin" /> : null}
-
-                Delete
-
-              </button>
-
-            </div>
-
-          </div>
-
+      <Dialog
+        open={showDeleteModal}
+        onClose={() => setShowDeleteModal(false)}
+        dismissible={!deleteLoading}
+        labelledBy="vehicle-delete-title"
+        zIndex="z-[600]"
+      >
+        <h2 id="vehicle-delete-title" className="text-lg font-semibold text-iv-text mb-2">Delete Vehicle</h2>
+        <p className="text-sm text-iv-muted mb-6">
+          Are you sure? All collected data for <strong className="text-iv-text">{vehicle.display_name || vehicle.model}</strong> will be permanently removed.
+        </p>
+        <div className="flex gap-3">
+          <Button variant="secondary" className="flex-1 rounded-xl" onClick={() => setShowDeleteModal(false)} disabled={deleteLoading}>
+            Cancel
+          </Button>
+          <Button variant="danger" className="flex-1 rounded-xl" onClick={handleDelete} loading={deleteLoading}>
+            Delete
+          </Button>
         </div>
-
-      )}
+      </Dialog>
 
     </div>
 
@@ -2622,6 +2559,33 @@ export default function VehicleDetailPage() {
 }
 
 
+
+/**
+ * Overview / Specifications / Charging / … switcher. The green selection pill slides to the
+ * chosen tab (ui/TabIndicator) instead of jumping; on narrow screens the bar scrolls sideways
+ * and the pill scrolls with it.
+ */
+function VehicleTabBar({ tabs: items, active, onSelect }: {
+  tabs: { key: Tab; label: string; icon: React.ElementType }[];
+  active: Tab;
+  onSelect: (t: Tab) => void;
+}) {
+  return (
+    <div className="relative flex flex-nowrap gap-1 rounded-xl bg-iv-surface p-1 overflow-x-auto no-scrollbar md:justify-center">
+      <TabIndicator activeKey={active} className="rounded-lg bg-iv-green/15 shadow-sm" />
+      {items.map((t) => (
+        <button type="button" key={t.key} data-tab-key={t.key} onClick={() => onSelect(t.key)}
+          aria-pressed={active === t.key}
+          className={`iv-press relative flex items-center gap-1.5 flex-shrink-0 rounded-lg px-3 py-2 text-sm font-medium ${
+            active === t.key ? "text-iv-green" : "text-iv-muted hover:text-iv-text"
+          }`}>
+          <t.icon size={14} aria-hidden="true" />
+          {t.label}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 function StatusRow({ label, value, ok }: { label: string; value: string; ok?: boolean }) {
 

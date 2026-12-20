@@ -32,7 +32,8 @@ const PAD = { default: "p-5 sm:p-6", compact: "p-4", none: "" } as const;
 /**
  * The one section surface on the statistics pages: frosted glass, 16 px radius, hairline border,
  * a title row with an optional lucide icon and right-hand meta. With `prefers-reduced-transparency`
- * the glass turns solid (globals.css).
+ * the glass turns solid (globals.css). It fades and rises 6 px into place once when it mounts
+ * (`iv-enter`); a data refresh updates it in place and does not replay that.
  */
 export function Panel({
   title,
@@ -50,7 +51,7 @@ export function Panel({
   const hasHeader = title != null || meta != null;
   return (
     <section
-      className={cn("glass rounded-2xl relative overflow-hidden group", PAD[padding], className)}
+      className={cn("glass iv-enter rounded-2xl relative overflow-hidden group", PAD[padding], className)}
       data-testid={testId}
     >
       {bgIcon && Icon && (
@@ -77,15 +78,43 @@ export function Panel({
   );
 }
 
-/** Loading state in the panel material, the same height everywhere. */
-export function PanelLoading({ className, label = "Loading" }: { className?: string; label?: string }) {
+/**
+ * Loading state in the panel material, the same height everywhere: a skeleton of the panel
+ * that is coming (title, a few lines, a chart block) instead of a bare spinner, so the page
+ * keeps its shape and the data lands where the eye already is. The sheen stops under reduced
+ * motion. Pass `variant="spinner"` for small inline waits.
+ */
+export function PanelLoading({
+  className,
+  label = "Loading",
+  variant = "skeleton",
+}: {
+  className?: string;
+  label?: string;
+  variant?: "skeleton" | "spinner";
+}) {
+  if (variant === "spinner") {
+    return (
+      <div
+        className={cn("glass rounded-2xl flex items-center justify-center min-h-[12rem]", className)}
+        role="status"
+        aria-label={label}
+      >
+        <Loader2 className="h-6 w-6 animate-spin motion-reduce:animate-none text-iv-muted" aria-hidden="true" />
+      </div>
+    );
+  }
   return (
     <div
-      className={cn("glass rounded-2xl flex items-center justify-center min-h-[12rem]", className)}
+      className={cn("glass rounded-2xl min-h-[12rem] p-5 sm:p-6 flex flex-col gap-3", className)}
       role="status"
       aria-label={label}
+      aria-busy="true"
+      data-testid="panel-skeleton"
     >
-      <Loader2 className="h-6 w-6 animate-spin motion-reduce:animate-none text-iv-muted" aria-hidden="true" />
+      <div className="iv-skeleton h-4 w-40 max-w-[60%] rounded-md" aria-hidden="true" />
+      <div className="iv-skeleton h-3 w-64 max-w-[80%] rounded-md" aria-hidden="true" />
+      <div className="iv-skeleton mt-2 flex-1 min-h-[6rem] w-full rounded-xl" aria-hidden="true" />
     </div>
   );
 }

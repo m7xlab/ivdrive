@@ -64,6 +64,9 @@ import { ThemeSection } from "./theme-section";
 import { AbrpSection } from "./abrp-section";
 import { VehicleListRow } from "./vehicle-list-row";
 import { PasswordInput } from "@/components/password-input";
+import { Button } from "@/components/ui/Button";
+import { Dialog } from "@/components/ui/Dialog";
+import { MyskodaLoginDialog, type MyskodaCredentials } from "./myskoda-login-dialog";
 
 import { ECB_CURRENCIES } from "@/lib/currency";
 
@@ -318,7 +321,6 @@ function SettingsCategoryNav({
 
 const inputClasses = "w-full rounded-lg bg-iv-surface border border-iv-border px-4 py-2.5 text-sm text-iv-text placeholder:text-iv-muted/60 focus:outline-none focus:border-iv-green/50 transition-colors";
 
-const btnPrimaryClasses = "rounded-lg bg-iv-green/15 px-5 py-2.5 text-sm font-medium text-iv-green transition-colors hover:bg-iv-green/25 disabled:opacity-50 disabled:cursor-not-allowed";
 
 
 
@@ -390,17 +392,11 @@ export default function SettingsPage() {
 
   const [vehiclesLoading, setVehiclesLoading] = useState(true);
 
-  const [, setVehicleDeleting] = useState<string | null>(null);
+  const [vehicleDeleting, setVehicleDeleting] = useState<string | null>(null);
 
   const [deleteModalId, setDeleteModalId] = useState<string | null>(null);
 
   const [reauthModalId, setReauthModalId] = useState<string | null>(null);
-
-  const [reauthUsername, setReauthUsername] = useState("");
-
-  const [reauthPassword, setReauthPassword] = useState("");
-
-  const [reauthSpin, setReauthSpin] = useState("");
 
   const [reauthLoading, setReauthLoading] = useState(false);
 
@@ -654,11 +650,11 @@ export default function SettingsPage() {
 
   const handleDeleteVehicle = async (id: string) => {
 
+    // The dialog stays open with a busy Delete (Cancel, Escape and backdrop blocked) until the
+    // request returns, like every other dialog; it closes on success and stays for a retry on error.
     setVehicleDeleting(id);
 
-    setDeleteModalId(null);
-
-    try { await api.deleteVehicle(id); await loadVehicles(); showToast("success", "Vehicle removed"); }
+    try { await api.deleteVehicle(id); setDeleteModalId(null); await loadVehicles(); showToast("success", "Vehicle removed"); }
 
     catch (err) { showToast("error", err instanceof Error ? err.message : "Failed to delete vehicle"); }
 
@@ -668,7 +664,7 @@ export default function SettingsPage() {
 
 
 
-  const handleReauthVehicle = async (id: string) => {
+  const handleReauthVehicle = async (id: string, creds: MyskodaCredentials) => {
 
     setReauthLoading(true);
 
@@ -676,11 +672,11 @@ export default function SettingsPage() {
 
       await api.reauthenticateVehicle(id, {
 
-        skoda_username: reauthUsername.trim() || undefined,
+        skoda_username: creds.username.trim() || undefined,
 
-        skoda_password: reauthPassword || undefined,
+        skoda_password: creds.password || undefined,
 
-        skoda_spin: reauthSpin.trim() || undefined,
+        skoda_spin: creds.spin.trim() || undefined,
 
       });
 
@@ -1199,12 +1195,7 @@ export default function SettingsPage() {
                 alert={
                   <ConnectionAlert
                     v={v}
-                    onReconnect={() => {
-                      setReauthUsername("");
-                      setReauthPassword("");
-                      setReauthSpin("");
-                      setReauthModalId(v.id);
-                    }}
+                    onReconnect={() => setReauthModalId(v.id)}
                   />
                 }
                 syncForm={
@@ -1537,11 +1528,9 @@ export default function SettingsPage() {
 
           <div className="flex justify-end">
 
-            <button type="button" onClick={handleProfileSave} disabled={profileSaving} className={btnPrimaryClasses}>
-
-              {profileSaving ? <span className="flex items-center gap-2"><Loader2 size={14} className="animate-spin" />Saving...</span> : "Save Profile"}
-
-            </button>
+            <Button variant="primary" className="px-5" onClick={handleProfileSave} loading={profileSaving}>
+              Save Profile
+            </Button>
 
           </div>
 
@@ -1615,11 +1604,9 @@ export default function SettingsPage() {
 
           <div className="flex justify-end">
 
-            <button type="submit" disabled={passwordSaving || !oldPassword || !newPassword || !confirmPassword} className={btnPrimaryClasses}>
-
-              {passwordSaving ? <span className="flex items-center gap-2"><Loader2 size={14} className="animate-spin" />Changing...</span> : "Change Password"}
-
-            </button>
+            <Button type="submit" variant="primary" className="px-5" loading={passwordSaving} disabled={!oldPassword || !newPassword || !confirmPassword}>
+              Change Password
+            </Button>
 
           </div>
 
@@ -1665,19 +1652,9 @@ export default function SettingsPage() {
 
             ) : (
 
-              <button type="button"
-
-                onClick={handleSetup2FA}
-
-                disabled={is2FASettingLoading}
-
-                className={btnPrimaryClasses}
-
-              >
-
-                {is2FASettingLoading ? <Loader2 size={16} className="animate-spin" /> : "Enable 2FA"}
-
-              </button>
+              <Button variant="primary" className="px-5" onClick={handleSetup2FA} loading={is2FASettingLoading}>
+                Enable 2FA
+              </Button>
 
             )}
 
@@ -1773,19 +1750,10 @@ export default function SettingsPage() {
 
                 </button>
 
-                <button type="button"
-
-                  onClick={handleEnable2FA}
-
-                  disabled={is2FASettingLoading || twoFactorCode.length !== 6}
-
-                  className={btnPrimaryClasses}
-
-                >
-
-                  {is2FASettingLoading ? "Enabling..." : "Verify & Enable"}
-
-                </button>
+                <Button variant="primary" className="px-5" onClick={handleEnable2FA}
+                  loading={is2FASettingLoading} disabled={twoFactorCode.length !== 6}>
+                  {"Verify & Enable"}
+                </Button>
 
               </div>
 
@@ -2075,11 +2043,9 @@ export default function SettingsPage() {
 
                 <button type="button" onClick={resetGeofenceForm} className="rounded-lg px-4 py-2 text-sm text-iv-muted hover:text-iv-text transition-colors">Cancel</button>
 
-                <button type="button" onClick={handleAddGeofence} disabled={gfSaving} className={btnPrimaryClasses}>
-
-                  {gfSaving ? <span className="flex items-center gap-2"><Loader2 size={14} className="animate-spin" />Saving...</span> : gfEditingId ? "Save Geofence" : "Create Geofence"}
-
-                </button>
+                <Button variant="primary" className="px-5" onClick={handleAddGeofence} loading={gfSaving}>
+                  {gfEditingId ? "Save Geofence" : "Create Geofence"}
+                </Button>
 
               </div>
 
@@ -2230,9 +2196,9 @@ export default function SettingsPage() {
               )}
               <div className="flex justify-end gap-2">
                 <button type="button" onClick={resetPlanForm} className="rounded-lg px-4 py-2 text-sm text-iv-muted hover:text-iv-text">Cancel</button>
-                <button type="button" onClick={handleSavePlan} disabled={planSaving} className={btnPrimaryClasses}>
-                  {planSaving ? <span className="flex items-center gap-2"><Loader2 size={14} className="animate-spin" />Saving...</span> : (editingPlanId ? "Save Plan" : "Create Plan")}
-                </button>
+                <Button variant="primary" className="px-5" onClick={handleSavePlan} loading={planSaving}>
+                  {editingPlanId ? "Save Plan" : "Create Plan"}
+                </Button>
               </div>
             </div>
           ) : (
@@ -2457,187 +2423,65 @@ export default function SettingsPage() {
       </div>
       </div>
 
-      {/* Re-authenticate modal */}
-
-      {reauthModalId && (
-
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-
-          <div role="button" tabIndex={0} aria-label="Close modal" className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => !reauthLoading && setReauthModalId(null)} onKeyDown={(e) => e.key === "Escape" && !reauthLoading && setReauthModalId(null)} />
-
-          <div className="glass relative w-full max-w-sm rounded-2xl p-6">
-
-            <h2 className="text-lg font-semibold text-iv-text mb-2 flex items-center gap-2"><KeyRound size={18} className="text-iv-cyan" /> MyŠkoda login</h2>
-
-            <p className="text-xs text-iv-muted mb-4">
-
-              Change the email and password used for this car anytime — not only when login fails.
-
-            </p>
-
-            <div className="space-y-3 mb-6">
-
-              <input type="text" placeholder="Email (optional)" value={reauthUsername} onChange={(e) => setReauthUsername(e.target.value)} disabled={reauthLoading} className="w-full rounded-lg bg-iv-surface border border-iv-border px-3 py-2 text-sm text-iv-text placeholder:text-iv-muted/60 focus:outline-none focus:border-iv-cyan/50 transition-colors" />
-
-              <PasswordInput
-                placeholder="Password (optional)"
-                value={reauthPassword}
-                onChange={(e) => setReauthPassword(e.target.value)}
-                disabled={reauthLoading}
-                autoComplete="new-password"
-                wrapperClassName="w-full"
-                className="w-full rounded-lg bg-iv-surface border border-iv-border px-3 py-2 text-sm text-iv-text placeholder:text-iv-muted/60 focus:outline-none focus:border-iv-cyan/50 transition-colors"
-              />
-
-              <PasswordInput
-                placeholder="S-PIN (optional)"
-                value={reauthSpin}
-                onChange={(e) => setReauthSpin(e.target.value)}
-                disabled={reauthLoading}
-                autoComplete="off"
-                wrapperClassName="w-full"
-                className="w-full rounded-lg bg-iv-surface border border-iv-border px-3 py-2 text-sm text-iv-text placeholder:text-iv-muted/60 focus:outline-none focus:border-iv-cyan/50 transition-colors"
-              />
-
-            </div>
-
-            <div className="flex gap-3">
-
-              <button type="button" onClick={() => setReauthModalId(null)} disabled={reauthLoading}
-
-                className="flex-1 rounded-xl border border-iv-border px-4 py-2.5 text-sm font-medium text-iv-muted transition-colors hover:bg-iv-surface hover:text-iv-text">
-
-                Cancel
-
-              </button>
-
-              <button type="button" onClick={() => handleReauthVehicle(reauthModalId)} disabled={reauthLoading}
-
-                className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-iv-cyan/20 px-4 py-2.5 text-sm font-semibold text-iv-cyan transition-all hover:bg-iv-cyan/30 disabled:opacity-50">
-
-                {reauthLoading ? <Loader2 size={14} className="animate-spin" /> : "Re-login"}
-
-              </button>
-
-            </div>
-
-          </div>
-
-        </div>
-
-      )}
-
-
+      {/* Re-authenticate (MyŠkoda login) modal */}
+      {/* Owns its fields and drops them once it has closed (review of #280). */}
+      <MyskodaLoginDialog
+        open={reauthModalId != null}
+        loading={reauthLoading}
+        onClose={() => setReauthModalId(null)}
+        onSubmit={(creds) => { if (reauthModalId) handleReauthVehicle(reauthModalId, creds); }}
+      />
 
       {/* Delete confirmation modal */}
-
-      {deleteModalId && (
-
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-
-          <div role="button" tabIndex={0} aria-label="Close modal" className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setDeleteModalId(null)} onKeyDown={(e) => e.key === "Escape" && setDeleteModalId(null)} />
-
-          <div className="glass relative w-full max-w-sm rounded-2xl p-6">
-
-            <h2 className="text-lg font-semibold text-iv-text mb-2">Delete Vehicle</h2>
-
-            <p className="text-sm text-iv-muted mb-6">
-
-              Are you sure? All collected data will be permanently removed.
-
-            </p>
-
-            <div className="flex gap-3">
-
-              <button type="button" onClick={() => setDeleteModalId(null)}
-
-                className="flex-1 rounded-xl border border-iv-border px-4 py-2.5 text-sm font-medium text-iv-muted transition-colors hover:bg-iv-surface hover:text-iv-text">
-
-                Cancel
-
-              </button>
-
-              <button type="button" onClick={() => handleDeleteVehicle(deleteModalId)}
-
-                className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-iv-danger px-4 py-2.5 text-sm font-semibold text-white transition-all hover:bg-iv-danger/90">
-
-                Delete
-
-              </button>
-
-            </div>
-
-          </div>
-
+      <Dialog open={deleteModalId != null} onClose={() => setDeleteModalId(null)} dismissible={vehicleDeleting == null} labelledBy="settings-delete-vehicle-title">
+        <h2 id="settings-delete-vehicle-title" className="text-lg font-semibold text-iv-text mb-2">Delete Vehicle</h2>
+        <p className="text-sm text-iv-muted mb-6">
+          Are you sure? All collected data will be permanently removed.
+        </p>
+        <div className="flex gap-3">
+          <Button variant="secondary" className="flex-1 rounded-xl" onClick={() => setDeleteModalId(null)} disabled={vehicleDeleting != null}>
+            Cancel
+          </Button>
+          <Button variant="danger" className="flex-1 rounded-xl" loading={vehicleDeleting != null}
+            onClick={() => { if (deleteModalId && vehicleDeleting == null) handleDeleteVehicle(deleteModalId); }}>
+            Delete
+          </Button>
         </div>
-
-      )}
-
-
+      </Dialog>
 
       {/* Delete Account Modal */}
-
-      {showDeleteAccountModal && (
-
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-
-          <div role="button" tabIndex={0} aria-label="Close modal" className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => !accountDeleting && setShowDeleteAccountModal(false)} onKeyDown={(e) => e.key === "Escape" && !accountDeleting && setShowDeleteAccountModal(false)} />
-
-          <div className="glass relative w-full max-w-sm rounded-2xl p-6">
-
-            <h2 className="text-lg font-semibold text-iv-danger mb-2">Delete Account</h2>
-
-            <p className="text-sm text-iv-text mb-4">
-
-              This action is <span className="font-bold">irreversible</span>. All your vehicles, telemetry data, and settings will be permanently deleted.
-
-            </p>
-
-            <p className="text-sm text-iv-muted mb-2">
-
-              Please type <span className="font-bold text-iv-text">DELETE</span> or your email address <span className="font-bold text-iv-text">{user?.email}</span> to confirm.
-
-            </p>
-
-            <input 
-
-              type="text" 
-
-              value={deleteAccountConfirmText}
-
-              onChange={(e) => setDeleteAccountConfirmText(e.target.value)}
-
-              placeholder="Confirm deletion"
-
-              className={inputClasses + " mb-6"}
-
-            />
-
-            <div className="flex gap-3">
-
-              <button type="button" onClick={() => { setShowDeleteAccountModal(false); setDeleteAccountConfirmText(""); }} disabled={accountDeleting}
-
-                className="flex-1 rounded-xl border border-iv-border px-4 py-2.5 text-sm font-medium text-iv-muted transition-colors hover:bg-iv-surface hover:text-iv-text">
-
-                Cancel
-
-              </button>
-
-              <button type="button" onClick={handleDeleteAccount} disabled={accountDeleting || (deleteAccountConfirmText !== "DELETE" && deleteAccountConfirmText !== user?.email)}
-
-                className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-iv-danger px-4 py-2.5 text-sm font-semibold text-white transition-all hover:bg-iv-danger/90 disabled:opacity-50 disabled:cursor-not-allowed">
-
-                {accountDeleting ? <Loader2 size={14} className="animate-spin" /> : "Delete Account"}
-
-              </button>
-
-            </div>
-
-          </div>
-
+      <Dialog
+        open={showDeleteAccountModal}
+        onClose={() => setShowDeleteAccountModal(false)}
+        onExited={() => setDeleteAccountConfirmText("")}
+        dismissible={!accountDeleting}
+        labelledBy="delete-account-title"
+      >
+        <h2 id="delete-account-title" className="text-lg font-semibold text-iv-danger mb-2">Delete Account</h2>
+        <p className="text-sm text-iv-text mb-4">
+          This action is <span className="font-bold">irreversible</span>. All your vehicles, telemetry data, and settings will be permanently deleted.
+        </p>
+        <p className="text-sm text-iv-muted mb-2">
+          Please type <span className="font-bold text-iv-text">DELETE</span> or your email address <span className="font-bold text-iv-text">{user?.email}</span> to confirm.
+        </p>
+        <input
+          type="text"
+          aria-label="Type DELETE or your email to confirm"
+          value={deleteAccountConfirmText}
+          onChange={(e) => setDeleteAccountConfirmText(e.target.value)}
+          placeholder="Confirm deletion"
+          className={inputClasses + " mb-6"}
+        />
+        <div className="flex gap-3">
+          <Button variant="secondary" className="flex-1 rounded-xl" onClick={() => setShowDeleteAccountModal(false)} disabled={accountDeleting}>
+            Cancel
+          </Button>
+          <Button variant="danger" className="flex-1 rounded-xl" onClick={handleDeleteAccount} loading={accountDeleting}
+            disabled={deleteAccountConfirmText !== "DELETE" && deleteAccountConfirmText !== user?.email}>
+            Delete Account
+          </Button>
         </div>
-
-      )}
+      </Dialog>
 
     </div>
 
