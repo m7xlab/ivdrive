@@ -4,6 +4,7 @@ import { isValidElement, type ReactElement, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import { Info } from "lucide-react";
 
+import { InfoTip } from "@/components/ui/InfoTip";
 import { cn } from "@/lib/cn";
 import { useCountUp } from "@/lib/hooks/use-count-up";
 import { NO_DATA } from "@/lib/kpi";
@@ -27,6 +28,12 @@ export interface StatCardProps {
   context?: ReactNode;
   /** "How this is calculated", shown on an info icon. */
   how?: string;
+  /**
+   * Where the info icon sits. "top" (default) is a hover title next to the label; "bottom" is a
+   * button in the bottom-right corner that opens a popover (tap, click or keyboard), clear of the
+   * faded corner icon.
+   */
+  infoPlacement?: "top" | "bottom";
   tone?: StatTone;
   /** Tailwind text class for the value; defaults to plain text so colour is used sparingly. */
   accent?: string;
@@ -62,6 +69,7 @@ export function StatCard({
   unit,
   context,
   how,
+  infoPlacement = "top",
   tone = "neutral",
   accent,
   size = "md",
@@ -83,6 +91,8 @@ export function StatCard({
           : null
         : bgIcon;
   const labelText = typeof label === "string" ? label : undefined;
+  // The bottom info button sits in the corner; the text rows keep clear of it.
+  const clearInfo = how && infoPlacement === "bottom" ? "pr-7" : null;
 
   return (
     <div className={cn("glass rounded-2xl p-4 sm:p-5 relative overflow-hidden group flex flex-col", className)} data-testid={testId}>
@@ -97,7 +107,7 @@ export function StatCard({
           {renderIcon(icon, 14, cn("shrink-0", t.text === "text-iv-text" ? "text-iv-muted" : t.text))}
           <span className="truncate">{label}</span>
         </h3>
-        {how && (
+        {how && infoPlacement === "top" && (
           <span
             className="text-iv-muted/70 hover:text-iv-text cursor-help shrink-0 transition-colors motion-reduce:transition-none"
             title={how}
@@ -108,7 +118,7 @@ export function StatCard({
           </span>
         )}
       </div>
-      <div className="flex items-baseline gap-1.5 mt-3 relative min-w-0">
+      <div className={cn("flex items-baseline gap-1.5 mt-3 relative min-w-0", clearInfo)}>
         {hasData ? (
           <>
             <span className={cn("iv-stat-value font-semibold", STAT_VALUE_SIZE[size], accent ?? t.text)}>
@@ -136,9 +146,12 @@ export function StatCard({
         )}
       </div>
       {context != null && context !== "" && (
-        <div className="mt-1.5 text-xs text-iv-muted leading-snug tabular-nums relative">{context}</div>
+        <div className={cn("mt-1.5 text-xs text-iv-muted leading-snug tabular-nums relative", clearInfo)}>{context}</div>
       )}
-      {children != null && <div className="mt-3 relative">{children}</div>}
+      {children != null && <div className={cn("mt-3 relative", clearInfo)}>{children}</div>}
+      {how && infoPlacement === "bottom" && (
+        <InfoTip label={labelText} text={how} className="absolute bottom-2 right-2" />
+      )}
     </div>
   );
 }
