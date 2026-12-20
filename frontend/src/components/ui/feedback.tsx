@@ -80,6 +80,8 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const dropShown = useCallback(() => setShown(null), []);
+
   const close = useCallback((ok: boolean) => {
     setPending((p) => {
       p?.resolve(ok);
@@ -146,7 +148,8 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
     <ConfirmCtx.Provider value={confirm}>
       <ToastCtx.Provider value={toastApi}>
         {children}
-        <ConfirmDialog open={pending != null} request={shown} onClose={close} />
+        {/* `shown` only lives through the exit animation: dropped (with its resolve) once it has left. */}
+        <ConfirmDialog open={pending != null} request={shown} onClose={close} onExited={dropShown} />
         <ToastViewport toasts={toasts} onDismiss={dismiss} />
       </ToastCtx.Provider>
     </ConfirmCtx.Provider>
@@ -154,13 +157,13 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
 }
 
 // ─── Confirm dialog ──────────────────────────────────────────────────────────
-function ConfirmDialog({ open, request, onClose }: {
-  open: boolean; request: PendingConfirm | null; onClose: (ok: boolean) => void;
+function ConfirmDialog({ open, request, onClose, onExited }: {
+  open: boolean; request: PendingConfirm | null; onClose: (ok: boolean) => void; onExited: () => void;
 }) {
   const danger = request?.variant === "danger";
   const cancel = useCallback(() => onClose(false), [onClose]);
   return (
-    <Dialog open={open && request != null} onClose={cancel} labelledBy="iv-confirm-title" zIndex="z-[600]">
+    <Dialog open={open && request != null} onClose={cancel} onExited={onExited} labelledBy="iv-confirm-title" zIndex="z-[600]">
       {request && (
         <>
           <div className="flex items-start gap-3 mb-2">

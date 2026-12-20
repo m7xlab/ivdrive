@@ -97,4 +97,22 @@ describe("feedback motion", () => {
     act(() => { vi.advanceTimersByTime(DIALOG_EXIT_MS); });
     expect(dialog()).toBeNull();
   });
+
+  it("a confirm opened during the previous one's exit takes over in place (review of #280)", async () => {
+    let first: Promise<boolean> | undefined;
+    let second: Promise<boolean> | undefined;
+    act(() => { first = api.confirm({ title: "Delete trip?" }); });
+    const dialog = () => host.querySelector('[role="dialog"]') as HTMLElement | null;
+    act(() => (Array.from(dialog()!.querySelectorAll("button")).find((b) => b.textContent === "Cancel")!).click());
+    await expect(first!).resolves.toBe(false);
+    act(() => { vi.advanceTimersByTime(DIALOG_EXIT_MS / 2); });
+    act(() => { second = api.confirm({ title: "Delete charge?" }); });
+    expect(dialog()!.dataset.state).toBe("open");
+    expect(dialog()!.textContent).toContain("Delete charge?");
+    expect(dialog()!.textContent).not.toContain("Delete trip?");
+    act(() => { vi.advanceTimersByTime(DIALOG_EXIT_MS * 2); });
+    expect(dialog()).not.toBeNull(); // the late exit timer of the first one does not close it
+    act(() => (Array.from(dialog()!.querySelectorAll("button")).find((b) => b.textContent === "Confirm")!).click());
+    await expect(second!).resolves.toBe(true);
+  });
 });

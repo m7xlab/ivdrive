@@ -258,7 +258,7 @@ function ConfirmDeleteModal({
 
   return (
 
-    <Dialog open={open} onClose={onCancel} dismissible={!loading} labelledBy="dashboard-delete-title">
+    <Dialog open={open} onClose={onCancel} onExited={() => setShownName("")} dismissible={!loading} labelledBy="dashboard-delete-title">
       <h2 id="dashboard-delete-title" className="text-lg font-semibold text-iv-text mb-2">Delete Vehicle</h2>
       <p className="text-sm text-iv-muted mb-6">
         Are you sure you want to delete <strong className="text-iv-text">{shownName}</strong>?
