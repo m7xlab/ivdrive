@@ -392,7 +392,7 @@ export default function SettingsPage() {
 
   const [vehiclesLoading, setVehiclesLoading] = useState(true);
 
-  const [, setVehicleDeleting] = useState<string | null>(null);
+  const [vehicleDeleting, setVehicleDeleting] = useState<string | null>(null);
 
   const [deleteModalId, setDeleteModalId] = useState<string | null>(null);
 
@@ -650,11 +650,11 @@ export default function SettingsPage() {
 
   const handleDeleteVehicle = async (id: string) => {
 
+    // The dialog stays open with a busy Delete (Cancel, Escape and backdrop blocked) until the
+    // request returns, like every other dialog; it closes on success and stays for a retry on error.
     setVehicleDeleting(id);
 
-    setDeleteModalId(null);
-
-    try { await api.deleteVehicle(id); await loadVehicles(); showToast("success", "Vehicle removed"); }
+    try { await api.deleteVehicle(id); setDeleteModalId(null); await loadVehicles(); showToast("success", "Vehicle removed"); }
 
     catch (err) { showToast("error", err instanceof Error ? err.message : "Failed to delete vehicle"); }
 
@@ -2433,16 +2433,17 @@ export default function SettingsPage() {
       />
 
       {/* Delete confirmation modal */}
-      <Dialog open={deleteModalId != null} onClose={() => setDeleteModalId(null)} labelledBy="settings-delete-vehicle-title">
+      <Dialog open={deleteModalId != null} onClose={() => setDeleteModalId(null)} dismissible={vehicleDeleting == null} labelledBy="settings-delete-vehicle-title">
         <h2 id="settings-delete-vehicle-title" className="text-lg font-semibold text-iv-text mb-2">Delete Vehicle</h2>
         <p className="text-sm text-iv-muted mb-6">
           Are you sure? All collected data will be permanently removed.
         </p>
         <div className="flex gap-3">
-          <Button variant="secondary" className="flex-1 rounded-xl" onClick={() => setDeleteModalId(null)}>
+          <Button variant="secondary" className="flex-1 rounded-xl" onClick={() => setDeleteModalId(null)} disabled={vehicleDeleting != null}>
             Cancel
           </Button>
-          <Button variant="danger" className="flex-1 rounded-xl" onClick={() => { if (deleteModalId) handleDeleteVehicle(deleteModalId); }}>
+          <Button variant="danger" className="flex-1 rounded-xl" loading={vehicleDeleting != null}
+            onClick={() => { if (deleteModalId && vehicleDeleting == null) handleDeleteVehicle(deleteModalId); }}>
             Delete
           </Button>
         </div>
