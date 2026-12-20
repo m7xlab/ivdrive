@@ -122,12 +122,11 @@ function FeatureTile({ feature, delayMs }: { feature: ConsoleFeature; delayMs: n
       </span>
       <div className="min-w-0 flex-1">
         <p className="text-sm font-medium leading-snug text-iv-text">{feature.name}</p>
-        {conditional ? (
+        {/* The LED's label carries the state for screen readers; the reason adds the why. */}
+        {conditional && (
           <p className="mt-0.5 text-xs leading-snug text-iv-muted" data-reason>
             {reason}
           </p>
-        ) : (
-          <span className="sr-only">Active</span>
         )}
       </div>
       <span

@@ -90,6 +90,17 @@ describe("CapabilitiesConsole", () => {
     expect(ac.querySelector(".iv-led")?.getAttribute("data-tone")).toBe("green");
   });
 
+  it("announces each tile's state once: the LED label, no duplicate hidden text (review of #286)", () => {
+    setReducedMotion(false);
+    render();
+    for (const li of tiles()) {
+      const labels = Array.from(li.querySelectorAll("[aria-label]")).map((el) => el.getAttribute("aria-label"));
+      const hidden = Array.from(li.querySelectorAll(".sr-only")).map((el) => el.textContent);
+      const said = [...labels, ...hidden].filter((t) => t === "Active" || t === "Conditional");
+      expect(said).toHaveLength(1);
+    }
+  });
+
   it("staggers the tiles under full motion", () => {
     setReducedMotion(false);
     render();
