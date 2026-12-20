@@ -81,3 +81,87 @@ describe("Charging Stats energy panel", () => {
     expect(host.textContent).not.toContain("Energy by charger type");
   });
 });
+
+// Synthetic providers and amounts only.
+const provider = (key: string, over: Record<string, unknown> = {}) => ({
+  provider_key: key, provider_name: key === "__unspecified__" ? "Unspecified" : key,
+  sessions_count: 4, total_kwh: 80, total_paid: 20, priced_sessions: 4, priced_kwh: 80,
+  avg_eur_per_kwh: 0.25, min_eur_per_kwh: 0.2, max_eur_per_kwh: 0.3,
+  ac_kwh: 80, dc_kwh: 0, unknown_type_kwh: 0, dc_priced_kwh: 0, dc_paid: 0, dc_priced_sessions: 0,
+  first_seen: null, last_seen: null, ...over,
+});
+
+const withProviders = (byProvider: unknown[], byPlace: unknown[] = [], periods: unknown[] = []) => ({
+  ...economics(
+    [{ plan_id: null, plan_name: "Untagged", plan_type: "unknown", sessions_count: 3, total_kwh: 100, total_paid: 30 }],
+    [{ charging_type: "AC", energy_kwh: 100 }],
+  ),
+  by_place: byPlace,
+  by_provider: byProvider,
+  provider_periods: periods,
+  provider_period_unit: "month",
+});
+
+describe("Spend by provider", () => {
+  it("ranks providers with spend, share, prices, coverage and chips", async () => {
+    await renderWith(withProviders(
+      [
+        provider("ProviderA", { total_paid: 60, sessions_count: 6, avg_eur_per_kwh: 0.5, min_eur_per_kwh: 0.4, max_eur_per_kwh: 0.6, ac_kwh: 0, dc_kwh: 120, priced_sessions: 5 }),
+        provider("Home", { total_paid: 20, avg_eur_per_kwh: 0.2, min_eur_per_kwh: 0.2, max_eur_per_kwh: 0.2 }),
+        provider("__unspecified__", { total_paid: 0, priced_sessions: 0, sessions_count: 2, avg_eur_per_kwh: null, min_eur_per_kwh: null, max_eur_per_kwh: null }),
+      ],
+      [],
+      [
+        { period: "2026-11-01", provider_key: "ProviderA", total_paid: 60, total_kwh: 120 },
+        { period: "2026-12-01", provider_key: "Home", total_paid: 20, total_kwh: 80 },
+      ],
+    ));
+    const section = host.querySelector("[data-provider-spend]");
+    expect(section).not.toBeNull();
+    const text = section!.textContent ?? "";
+    expect(text).toContain("Spend by provider");
+    expect(text).toContain("Prices from 9 of 12 sessions");
+    const rows = [...section!.querySelectorAll("[data-provider-row]")].map((r) => r.getAttribute("data-provider-row"));
+    expect(rows).toEqual(["ProviderA", "Home", "__unspecified__"]);
+    const a = section!.querySelector('[data-provider-row="ProviderA"]')!.textContent ?? "";
+    expect(a).toContain("75% of spend");
+    expect(a).toContain("5 of 6 priced");
+    expect(a).toContain("DC");
+    expect(text).toContain("Cheapest per kWh");
+    expect(text).toContain("Most used");
+    expect(text).toContain("Spend over time by provider");
+  });
+
+  it("collapses to one line when no session names a provider", async () => {
+    await renderWith(withProviders([provider("__unspecified__")]));
+    expect(host.querySelector("[data-provider-spend]")).toBeNull();
+    expect(host.querySelector('[data-section-collapsed="Spend by provider"]')?.textContent).toContain("needs a provider name");
+  });
+
+  it("collapses to one line when providers have no paid amount", async () => {
+    await renderWith(withProviders([provider("ProviderA", { total_paid: 0, priced_sessions: 0 })]));
+    expect(host.querySelector("[data-provider-spend]")).toBeNull();
+    expect(host.querySelector('[data-section-collapsed="Spend by provider"]')?.textContent).toContain("needs a paid amount");
+  });
+
+  it("the place table collapses to one line when every place is Unknown", async () => {
+    await renderWith(withProviders(
+      [provider("ProviderA")],
+      [{ geofence_id: null, place_name: "Unknown", sessions_count: 3, total_kwh: 100, billing_kwh: 100, total_cost: 30, priced_sessions: 3 }],
+    ));
+    expect(host.textContent).not.toContain("Cost by charging place");
+    expect(host.querySelector("[data-places-unknown]")?.textContent).toContain("Link sessions to charging places in Settings → Energy");
+  });
+
+  it("the place table stays when a session has a known place", async () => {
+    await renderWith(withProviders(
+      [provider("ProviderA")],
+      [
+        { geofence_id: "g1", place_name: "Home", sessions_count: 1, total_kwh: 50, billing_kwh: 55, total_cost: 10, priced_sessions: 1 },
+        { geofence_id: null, place_name: "Unknown", sessions_count: 2, total_kwh: 50, billing_kwh: 50, total_cost: 20, priced_sessions: 2 },
+      ],
+    ));
+    expect(host.textContent).toContain("Cost by charging place");
+    expect(host.querySelector("[data-places-unknown]")).toBeNull();
+  });
+});
