@@ -6,9 +6,11 @@ import {
   formatHours,
   hasKpiValue,
   kpiText,
+  overviewVisibility,
   visibleNotes,
   type CostBasis,
   type OverviewCard,
+  type OverviewVisibilityInput,
 } from "@/lib/kpi";
 
 describe("hasKpiValue", () => {
@@ -146,5 +148,80 @@ describe("describeCostBasis", () => {
   it("is null without a basis or without sessions", () => {
     expect(describeCostBasis(null, money)).toBeNull();
     expect(describeCostBasis(basis(), money)).toBeNull();
+  });
+});
+
+describe("overviewVisibility", () => {
+  /** A full period with every figure known; each test knocks out what it checks. */
+  const payload = (): OverviewVisibilityInput => ({
+    kpis: {
+      distance_km: { value: 1240, trips: 77 },
+      trips: { value: 77 },
+      driving_hours: { value: 31.2, trips: 77 },
+      energy_used_kwh: { value: 210.4, trips: 70 },
+      consumption_kwh_100km: { value: 18.2, trips: 70 },
+      charging_sessions: { value: 9 },
+      energy_charged_kwh: { value: 230.1, sessions: 9 },
+      charging_cost_eur: { value: 41.5 },
+      cost_per_100km_eur: { value: 3.35 },
+      ice_equivalent_cost_eur: { value: 160 },
+      phantom_drain_pct_per_day: { value: 0.8, samples: 12 },
+      soc_range_pct: { min: 18, max: 92, samples: 240 },
+      data_coverage_pct: { value: 97, polls: 4000 },
+    },
+    efficiency: { cold_penalty_pct: 21, cold_trips: 40, warm_trips: 37 },
+    trip_types: { short_pct: 60, medium_pct: 35, long_pct: 5, trips: 70 },
+  });
+  const extra = { recentSessions: 9, hvacHasMetric: true };
+  const hidden = (v: Record<OverviewCard, boolean>) => (Object.keys(v) as OverviewCard[]).filter((key) => !v[key]);
+
+  it("shows every card when every figure is known", () => {
+    expect(hidden(overviewVisibility(payload(), extra))).toEqual([]);
+  });
+
+  it("hides the Cold Weather card for 77 cold and 0 warm trips (v1.5.8 prod case)", () => {
+    const a = payload();
+    a.efficiency = { cold_penalty_pct: null, cold_trips: 77, warm_trips: 0 };
+    expect(hidden(overviewVisibility(a, extra))).toEqual(["coldWeather"]);
+    // Even a stray figure with nothing on one side is not shown.
+    a.efficiency = { cold_penalty_pct: 12, cold_trips: 77, warm_trips: 0 };
+    expect(hidden(overviewVisibility(a, extra))).toEqual(["coldWeather"]);
+  });
+
+  it("checks each KPI against its own basis count", () => {
+    const a = payload();
+    a.kpis.data_coverage_pct = { value: 0, polls: 0 };
+    a.kpis.phantom_drain_pct_per_day = { value: 0, samples: 0 };
+    a.kpis.energy_charged_kwh = { value: 12, sessions: 0 };
+    a.kpis.soc_range_pct = { min: 40, max: 40, samples: 0 };
+    expect(hidden(overviewVisibility(a, extra))).toEqual(["energyCharged", "phantomDrain", "socRange", "coverage"]);
+  });
+
+  it("hides a null figure whose basis is non-zero", () => {
+    const a = payload();
+    a.kpis.consumption_kwh_100km = { value: null, trips: 70 };
+    a.kpis.charging_cost_eur = { value: null };
+    a.kpis.ice_equivalent_cost_eur = { value: null };
+    expect(hidden(overviewVisibility(a, extra))).toEqual(["consumption", "chargingCost", "iceEquivalent"]);
+  });
+
+  it("keeps a real zero count: 0 trips and 0 sessions still show", () => {
+    const a = payload();
+    a.kpis.trips = { value: 0 };
+    a.kpis.charging_sessions = { value: 0 };
+    const v = overviewVisibility(a, extra);
+    expect(v.trips).toBe(true);
+    expect(v.chargingSessions).toBe(true);
+  });
+
+  it("hides the detail cards that have nothing to show", () => {
+    const a = payload();
+    a.trip_types = { short_pct: null, medium_pct: null, long_pct: null, trips: 0 };
+    expect(hidden(overviewVisibility(a, { recentSessions: 0, hvacHasMetric: false }))).toEqual(["chargingMix", "hvacCost", "tripTypes"]);
+  });
+
+  it("shows no analytics card without a payload", () => {
+    const v = overviewVisibility(null, { recentSessions: 3, hvacHasMetric: false });
+    expect((Object.keys(v) as OverviewCard[]).filter((key) => v[key])).toEqual(["chargingMix"]);
   });
 });

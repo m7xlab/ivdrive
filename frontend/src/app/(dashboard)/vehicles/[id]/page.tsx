@@ -141,7 +141,7 @@ import { TripsDashboard } from "@/components/statistics/TripsDashboard";
 import { HVACCostCard, useHVACTopMetric } from "@/components/statistics/HVACCostCard";
 import { ChargingMixCard, ColdWeatherCard, OverviewSection, TripTypesCard } from "@/components/statistics/OverviewDetailCards";
 import { KpiCard } from "@/components/statistics/KpiCard";
-import { describeCostBasis, formatHours, hasKpiValue, kpiText, visibleNotes, type CostBasis, type OverviewCard } from "@/lib/kpi";
+import { describeCostBasis, formatHours, kpiText, overviewVisibility, visibleNotes, type CostBasis, type OverviewCard } from "@/lib/kpi";
 
 import { VehicleCarousel } from "@/components/vehicle/VehicleCarousel";
 
@@ -1809,7 +1809,7 @@ export default function VehicleDetailPage() {
         const tt = a?.trip_types;
 
         // Every card with its visibility. A card whose figure is null, "no data" or based on
-        // 0 trips/sessions/readings is not rendered at all (hasKpiValue); a real 0 stays.
+        // 0 trips/sessions/readings is not rendered at all (overviewVisibility in lib/kpi.ts); a real 0 stays.
         const distanceText = kpiText(k?.distance_km.value, (v) => kmToDisplay(v).toFixed(0));
         const drivingText = kpiText(k?.driving_hours.value, formatHours);
         const energyUsedText = kpiText(k?.energy_used_kwh.value, (v) => v.toFixed(1));
@@ -1822,37 +1822,37 @@ export default function VehicleDetailPage() {
         const socText = k && k.soc_range_pct.min != null && k.soc_range_pct.max != null ? `${k.soc_range_pct.min.toFixed(0)}–${k.soc_range_pct.max.toFixed(0)}` : null;
         const coverageText = kpiText(k?.data_coverage_pct.value, (v) => v.toFixed(0));
         const coldPenalty = eff?.cold_penalty_pct;
-        const tripTypesKnown = !!tt && tt.trips > 0 && [tt.short_pct, tt.medium_pct, tt.long_pct].some((p) => p != null);
+        const vis = overviewVisibility(a, { recentSessions: totalSessionsCount, hvacHasMetric: hvac.metric != null });
 
         type CardEntry = { key: OverviewCard; show: boolean; node: React.ReactNode };
         const driving: CardEntry[] = [
           {
-            key: "distance", show: hasKpiValue(distanceText, k?.distance_km.trips),
+            key: "distance", show: vis.distance,
             node: <KpiCard title="Distance" icon={<Car size={14} className="text-iv-cyan" />} bgIcon={<Car size={72} className="text-iv-cyan" />}
               value={distanceText} unit={distanceLabel} context={k ? nTrips(k.distance_km.trips) : null}
               how="Sum of the distance of trips that started in the period. Trips without a distance are left out and listed in the notes." />,
           },
           {
-            key: "trips", show: hasKpiValue(k?.trips.value),
+            key: "trips", show: vis.trips,
             node: <KpiCard title="Trips" icon={<MapPin size={14} className="text-iv-cyan" />} bgIcon={<MapPin size={72} className="text-iv-cyan" />}
               value={k ? String(k.trips.value) : null}
               context={k && k.trips.value > k.distance_km.trips ? `${k.trips.value - k.distance_km.trips} without a distance` : null}
               how="Trips that started in the period, including ones the collector could not measure." />,
           },
           {
-            key: "drivingTime", show: hasKpiValue(drivingText, k?.driving_hours.trips),
+            key: "drivingTime", show: vis.drivingTime,
             node: <KpiCard title="Driving time" icon={<Clock size={14} className="text-iv-cyan" />} bgIcon={<Clock size={72} className="text-iv-cyan" />}
               value={drivingText} context={k ? nTrips(k.driving_hours.trips) : null}
               how="Sum of (end − start) over the period's trips that have an end time." />,
           },
           {
-            key: "energyUsed", show: hasKpiValue(energyUsedText, k?.energy_used_kwh.trips),
+            key: "energyUsed", show: vis.energyUsed,
             node: <KpiCard title="Energy used" icon={<Zap size={14} className="text-iv-warning" />} bgIcon={<Zap size={72} className="text-iv-warning" />}
               value={energyUsedText} unit="kWh" context={k ? nTrips(k.energy_used_kwh.trips) : null}
               how="Sum of kWh consumed over trips with both a distance and an energy figure (SoC drop × usable battery capacity)." />,
           },
           {
-            key: "consumption", show: hasKpiValue(consumptionText, k?.consumption_kwh_100km.trips),
+            key: "consumption", show: vis.consumption,
             node: <KpiCard title="Avg consumption" icon={<Gauge size={14} className="text-iv-cyan" />} bgIcon={<Gauge size={72} className="text-iv-cyan" />}
               accent="text-iv-cyan" value={consumptionText} unit={consumptionLabel}
               context={k && k.consumption_kwh_100km.value != null ? `${nTrips(k.consumption_kwh_100km.trips)}, ${formatDistance(k.consumption_kwh_100km.distance_km, 0)}` : null}
@@ -1861,27 +1861,27 @@ export default function VehicleDetailPage() {
         ];
         const charging: CardEntry[] = [
           {
-            key: "chargingSessions", show: hasKpiValue(k?.charging_sessions.value),
+            key: "chargingSessions", show: vis.chargingSessions,
             node: <KpiCard title="Charging sessions" icon={<Plug size={14} className="text-iv-green" />} bgIcon={<Plug size={72} className="text-iv-green" />}
               value={k ? String(k.charging_sessions.value) : null}
               context={sessionsInProgress > 0 ? `${sessionsInProgress} in progress, not included` : null}
               how="Charging sessions that started in the period and have an end time. A session still in progress is not counted until it ends." />,
           },
           {
-            key: "energyCharged", show: hasKpiValue(energyChargedText, k?.energy_charged_kwh.sessions),
+            key: "energyCharged", show: vis.energyCharged,
             node: <KpiCard title="Energy charged" icon={<BatteryChargingIcon size={14} className="text-iv-green" />} bgIcon={<BatteryChargingIcon size={72} className="text-iv-green" />}
               value={energyChargedText} unit="kWh"
               context={k ? `${k.energy_charged_kwh.sessions} session${k.energy_charged_kwh.sessions === 1 ? "" : "s"} with an energy figure` : null}
               how="Sum of energy over the period's charging sessions that have an energy figure." />,
           },
           {
-            key: "chargingCost", show: hasKpiValue(costText),
+            key: "chargingCost", show: vis.chargingCost,
             node: <KpiCard title="Charging cost" icon={<WalletIcon size={14} className="text-iv-text" />} bgIcon={<WalletIcon size={72} className="text-iv-text" />}
               value={costText} context={costBasisText}
               how="Per session: the cost you entered; otherwise kWh × your own average €/kWh from priced sessions; otherwise kWh × the country reference price. A session without an energy figure or without any price is left out and counted here." />,
           },
           {
-            key: "costPer100", show: hasKpiValue(cost100Text),
+            key: "costPer100", show: vis.costPer100,
             node: <KpiCard title={`Cost / ${per100Label}`} icon={<EuroIcon size={14} className="text-iv-text" />} bgIcon={<EuroIcon size={72} className="text-iv-text" />}
               value={cost100Text}
               context={k && k.cost_per_100km_eur.value != null ? `over ${formatDistance(k.cost_per_100km_eur.distance_km, 0)}` : null}
@@ -1890,26 +1890,26 @@ export default function VehicleDetailPage() {
         ];
         const economy: CardEntry[] = [
           {
-            key: "iceEquivalent", show: hasKpiValue(iceText),
+            key: "iceEquivalent", show: vis.iceEquivalent,
             node: <KpiCard title="ICE equivalent" icon={<LeafyGreenIcon size={14} className="text-iv-green" />} bgIcon={<LeafyGreenIcon size={72} className="text-iv-green" />}
               value={iceText} context={iceContext}
               how="Distance driven × the L/100 km of a comparable petrol car (your calibration, or the app default of 8.0 when none is set) × the latest Euro95 price on file for your country." />,
           },
           {
-            key: "phantomDrain", show: hasKpiValue(drainText, drain?.samples),
+            key: "phantomDrain", show: vis.phantomDrain,
             node: <KpiCard title="Phantom drain" icon={<ZapOff size={14} className="text-iv-text" />} bgIcon={<ZapOff size={72} className="text-iv-text" />}
               value={drainText} unit="% / day"
               context={drain ? `${drain.samples} parked interval${drain.samples === 1 ? "" : "s"}, ${drain.parked_hours ?? 0} h parked` : null}
               how="SoC lost between a trip's end and the next trip's start while the car stayed still and did not charge, hour-weighted, × 24." />,
           },
           {
-            key: "socRange", show: hasKpiValue(socText, k?.soc_range_pct.samples),
+            key: "socRange", show: vis.socRange,
             node: <KpiCard title="Battery SoC range" icon={<Battery size={14} className="text-iv-green" />} bgIcon={<Battery size={72} className="text-iv-green" />}
               value={socText} unit="%" context={k ? `${k.soc_range_pct.samples} readings` : null}
               how="Lowest and highest state of charge seen in the period: trip and session start/end levels and charging polls." />,
           },
           {
-            key: "coverage", show: hasKpiValue(coverageText, k?.data_coverage_pct.polls),
+            key: "coverage", show: vis.coverage,
             node: <KpiCard title="Data coverage" icon={<Activity size={14} className="text-iv-cyan" />} bgIcon={<Activity size={72} className="text-iv-cyan" />}
               value={coverageText} unit="%" context={k ? `${k.data_coverage_pct.polls} polls` : null}
               how="Share of the period with a poll at most 1 h after the previous one. A gap longer than 1 h is not covered." />,
@@ -1917,22 +1917,22 @@ export default function VehicleDetailPage() {
         ];
         const details: CardEntry[] = [
           {
-            key: "chargingMix", show: totalSessionsCount > 0,
+            key: "chargingMix", show: vis.chargingMix,
             node: <ChargingMixCard total={totalSessionsCount} acPercent={acPercent} dcPercent={dcPercent} />,
           },
           {
-            key: "coldWeather", show: !!eff && hasKpiValue(coldPenalty, Math.min(eff.cold_trips, eff.warm_trips)),
+            key: "coldWeather", show: vis.coldWeather,
             node: eff && coldPenalty != null ? (
               <ColdWeatherCard penaltyPct={coldPenalty} coldTrips={eff.cold_trips} warmTrips={eff.warm_trips}
                 coldEff={eff.cold_eff_kwh_100km} warmEff={eff.warm_eff_kwh_100km} />
             ) : null,
           },
           {
-            key: "hvacCost", show: hvac.metric != null,
+            key: "hvacCost", show: vis.hvacCost,
             node: hvac.metric ? <HVACCostCard metric={hvac.metric} /> : null,
           },
           {
-            key: "tripTypes", show: tripTypesKnown,
+            key: "tripTypes", show: vis.tripTypes,
             node: tt ? <TripTypesCard trips={tt.trips} shortPct={tt.short_pct} mediumPct={tt.medium_pct} longPct={tt.long_pct} /> : null,
           },
         ];
