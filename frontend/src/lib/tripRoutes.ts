@@ -131,6 +131,16 @@ export function geometryLine(g: TripGeometry | undefined): LatLng[] {
   return [];
 }
 
+/**
+ * A key that changes only when the drawn line does (not when the same geometry is rebuilt), so
+ * playback can restart when a late positions response turns a direct line into a route.
+ */
+export function geometryLineKey(g: TripGeometry | undefined): string {
+  return geometryLine(g)
+    .map((p) => `${p[0]},${p[1]}`)
+    .join(";");
+}
+
 /** The window to ask positions for: earliest start to latest end of the given trips. */
 export function positionsWindow(trips: TripLike[]): { from: string; to: string } | null {
   let lo = Infinity;

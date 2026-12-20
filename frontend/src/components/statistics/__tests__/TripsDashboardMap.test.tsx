@@ -216,6 +216,39 @@ describe("Trips map", () => {
     expect(dot()).toBeDefined();
   });
 
+  it("the legend's dashed sample uses the dash the map draws", async () => {
+    stubMotion(false);
+    await mount();
+    const sample = host.querySelectorAll('[data-testid="trip-map-legend"] line')[1];
+    const drawnDash = lines()[0].dataset.dash;
+    expect(drawnDash).not.toBe("");
+    expect(sample?.getAttribute("stroke-dasharray")).toBe(drawnDash);
+  });
+
+  it("a positions response that redraws the selected trip mid-playback starts it over on the new line", async () => {
+    stubMotion(false);
+    let respond: (v: unknown) => void = () => {};
+    getPositions.mockReturnValue(new Promise((r) => { respond = r; }));
+    await mount();
+    select(1);
+    act(() => runFrame(1000));
+    act(() => runFrame(1000 + PLAYBACK_MS / 2));
+    expect(positionsOf(activeLine())).toHaveLength(2);
+
+    // the route arrives: trip 1 had a position during it
+    await act(async () => {
+      respond([{ captured_at: "2026-12-10T08:30:00Z", latitude: 10.2, longitude: 20.3 }]);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    // back at the start of the route, not halfway along it
+    expect(positionsOf(activeLine())).toEqual([S1, S1]);
+    act(() => runFrame(9000));
+    expect(positionsOf(activeLine())).toEqual([S1, S1]);
+    act(() => runFrame(9000 + PLAYBACK_MS));
+    expect(positionsOf(activeLine())).toEqual([S1, [10.2, 20.3], E1]);
+    expect(activeLine()?.dataset.dash).toBe("");
+  });
+
   it("reselecting or unmounting cancels the running playback", async () => {
     stubMotion(false);
     await mount();

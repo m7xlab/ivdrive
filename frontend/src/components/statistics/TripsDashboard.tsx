@@ -17,10 +17,10 @@ import { StatCard, StatGrid } from "@/components/ui/StatCard";
 import { api } from "@/lib/api";
 
 import { MapContainer, TileLayer, useMap } from 'react-leaflet';
-import { geometryPoints, positionsWindow, tripGeometries, type LatLng, type PositionPoint, type TripGeometry } from "@/lib/tripRoutes";
+import { geometryLineKey, geometryPoints, positionsWindow, tripGeometries, type LatLng, type PositionPoint, type TripGeometry } from "@/lib/tripRoutes";
 import { useTheme } from "next-themes";
 import { TripElevationCard } from "./TripElevationCard";
-import { ActiveTripLayer, TripLayer } from "./TripMapLayers";
+import { ActiveTripLayer, DIRECT_DASH, TripLayer } from "./TripMapLayers";
 import { TripDeleteDialog, TripEditDialog, TripQualityBadge, type EditableTrip } from "./TripEditDialogs";
 import { getCartoTileUrl } from "@/lib/map-utils";
 
@@ -159,7 +159,11 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
   const [activeTripId, setActiveTripId] = useState<number | null>(null);
 
-  /** Bumped by the replay control; part of the selected trip's layer key, so it remounts and plays again. */
+  /**
+   * Bumped by the replay control. With the trip id and its line it keys the selected layer: any
+   * change (replay, another trip, a late positions response that redraws the line) remounts it,
+   * so playback starts over on the line actually shown.
+   */
   const [replayCount, setReplayCount] = useState(0);
   const motion = useMotionPreference();
 
@@ -595,7 +599,7 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
               })}
 
               {selectedId != null && selectedGeometry && (
-                <ActiveTripLayer key={`${selectedId}:${replayCount}`} geometry={selectedGeometry} animate={motion === "full"} />
+                <ActiveTripLayer key={`${selectedId}:${replayCount}:${geometryLineKey(selectedGeometry)}`} geometry={selectedGeometry} animate={motion === "full"} />
               )}
 
               <MapAutoBounds points={mapPoints} enabled={selectedId == null} />
@@ -610,7 +614,7 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
                 Recorded route
               </p>
               <p className="flex items-center gap-1.5">
-                <svg width="22" height="6" aria-hidden="true"><line x1="0" y1="3" x2="22" y2="3" stroke="currentColor" strokeWidth="2" strokeDasharray="4 3" /></svg>
+                <svg width="22" height="6" aria-hidden="true"><line x1="0" y1="3" x2="22" y2="3" stroke="currentColor" strokeWidth="2" strokeDasharray={DIRECT_DASH} /></svg>
                 Direct line, not the road (no positions during the trip)
               </p>
               {selectedGeometry?.kind === "direct" && (

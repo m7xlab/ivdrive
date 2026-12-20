@@ -68,7 +68,8 @@ export function TripLayer({ geometry, dimmed, onSelect }: { geometry: TripGeomet
 /**
  * The selected trip, mounted after the others so it is drawn on top. With `animate` a dot travels
  * the line from start to end over PLAYBACK_MS (eased) and the line grows behind it; without, the
- * whole line is shown at once and there is no dot. Remount (change the key) to replay. The frame
+ * whole line is shown at once and there is no dot. Remount (change the key) to replay; the parent
+ * keys it by trip, replay count and line content, so a redrawn line plays from its start. The frame
  * loop is cancelled on unmount.
  */
 export function ActiveTripLayer({ geometry, animate }: { geometry: TripGeometry; animate: boolean }) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { geometryLine, geometryPoints, positionsWindow, sortPositions, tripGeometries, tripGeometry } from "../tripRoutes";
+import { geometryLine, geometryLineKey, geometryPoints, positionsWindow, sortPositions, tripGeometries, tripGeometry } from "../tripRoutes";
 
 const trip = (id: number, start: string, end: string | null, s: [number, number] | null, e: [number, number] | null) => ({
   trip_id: id,
@@ -103,6 +103,13 @@ describe("tripGeometries / geometryPoints / positionsWindow", () => {
     expect(geometryLine({ kind: "direct", start: A, end: B })).toEqual([A, B]);
     expect(geometryLine({ kind: "endpoints", start: A, end: null })).toEqual([]);
     expect(geometryLine(undefined)).toEqual([]);
+  });
+
+  it("geometryLineKey changes with the drawn line, not with a rebuilt but equal geometry", () => {
+    const direct = geometryLineKey({ kind: "direct", start: A, end: B });
+    expect(geometryLineKey({ kind: "direct", start: [A[0], A[1]], end: [B[0], B[1]] })).toBe(direct);
+    expect(geometryLineKey({ kind: "route", path: [A, [54.8, 24.5], B] })).not.toBe(direct);
+    expect(geometryLineKey({ kind: "endpoints", start: A, end: null })).toBe("");
   });
 
   it("asks for positions from the first start to the last end", () => {
