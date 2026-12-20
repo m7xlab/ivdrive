@@ -112,6 +112,9 @@ describe("statistics tab groups (TabGroupBar)", () => {
 
     act(() => (group("b").querySelectorAll("button")[1] as HTMLButtonElement).click());
     expect(pill(group("a")).style.opacity).toBe("0");
+    // Fades out where it was: box and position untouched (review of #280).
+    expect(pill(group("a")).style.transform).toBe("translate3d(100px, 4px, 0)");
+    expect(pill(group("a")).style.width).toBe("90px");
     // Appears in place in the other group: no flight across the page.
     expect(pill(group("b")).style.transform).toBe("translate3d(100px, 4px, 0)");
     expect(pill(group("b")).dataset.animate).toBe("false");

@@ -155,6 +155,10 @@ describe("tab indicator maths", () => {
     expect(style).toEqual({ opacity: 1, width: "120px", height: "32px", transform: "translate3d(90px, 4px, 0)" });
     expect(indicatorStyle(NO_INDICATOR).opacity).toBe(0);
   });
+
+  it("hiding touches only the opacity, so the pill fades out in place (review of #280)", () => {
+    expect(indicatorStyle(NO_INDICATOR)).toEqual({ opacity: 0 });
+  });
 });
 
 describe("reduced-motion switch", () => {

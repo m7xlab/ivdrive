@@ -45,9 +45,13 @@ export function nextIndicator(prev: IndicatorState, box: Box | null): IndicatorS
   return { box, animate: prev.box != null && box != null };
 }
 
-/** Inline style for the indicator element. Hidden (opacity 0) when there is no selected tab. */
+/**
+ * Inline style for the indicator element. With no selected tab only the opacity changes: the
+ * pill keeps its last box and fades out where it was, instead of collapsing to a 0×0 box at
+ * the bar's corner in the first frame.
+ */
 export function indicatorStyle(state: IndicatorState): CSSProperties {
-  if (!state.box) return { opacity: 0, width: 0, height: 0, transform: "translate3d(0px, 0px, 0)" };
+  if (!state.box) return { opacity: 0 };
   const { x, y, width, height } = state.box;
   return {
     opacity: 1,
