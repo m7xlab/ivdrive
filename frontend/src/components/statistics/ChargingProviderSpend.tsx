@@ -109,7 +109,8 @@ export function ChargingProviderSpend({ byProvider, periods, periodUnit }: Charg
         : rows.find((r) => r.provider_key === s.key)?.total_paid ?? 0,
   }));
   const stacked = stackedSpendRows(periods, topKeys).map((r) => ({ ...r, label: periodLabel(String(r.period), periodUnit) }));
-  const rate = (v: number | null) => (v == null ? "—" : formatMoneyFromEur(v));
+  // A rate per kWh, not an amount: 3 decimals (as the plan rates elsewhere), so close rates stay apart.
+  const rate = (v: number | null) => (v == null ? "—" : formatMoneyFromEur(v, 3));
 
   const donut = (
     <div className="relative mx-auto w-full max-w-[15rem]">
@@ -167,7 +168,7 @@ export function ChargingProviderSpend({ byProvider, periods, periodUnit }: Charg
             {insights.map((i) => (
               <Chip key={i.kind}>
                 <Sparkles size={12} className="text-iv-green" aria-hidden="true" />
-                <InsightText insight={i} money={formatMoneyFromEur} />
+                <InsightText insight={i} money={formatMoneyFromEur} rate={(v) => formatMoneyFromEur(v, 3)} />
               </Chip>
             ))}
           </ul>
@@ -221,7 +222,7 @@ export function ChargingProviderSpend({ byProvider, periods, periodUnit }: Charg
                     <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-iv-muted">
                       {r.min_eur_per_kwh == null
                         ? "—"
-                        : r.min_eur_per_kwh === r.max_eur_per_kwh
+                        : rate(r.min_eur_per_kwh) === rate(r.max_eur_per_kwh)
                           ? rate(r.min_eur_per_kwh)
                           : `${rate(r.min_eur_per_kwh)}–${rate(r.max_eur_per_kwh)}`}
                     </td>
@@ -303,13 +304,21 @@ export function ChargingProviderSpend({ byProvider, periods, periodUnit }: Charg
   );
 }
 
-function InsightText({ insight, money }: { insight: ProviderInsight; money: (v: number) => string }) {
+function InsightText({
+  insight,
+  money,
+  rate,
+}: {
+  insight: ProviderInsight;
+  money: (v: number) => string;
+  rate: (v: number) => string;
+}) {
   switch (insight.kind) {
     case "cheapest":
       return (
         <span>
           Cheapest per kWh: <span className="font-medium text-iv-text">{insight.name}</span>{" "}
-          <span className="tabular-nums text-iv-text">{money(insight.eurPerKwh)}</span>
+          <span className="tabular-nums text-iv-text">{rate(insight.eurPerKwh)}</span>
         </span>
       );
     case "most-used":
@@ -329,7 +338,7 @@ function InsightText({ insight, money }: { insight: ProviderInsight; money: (v: 
     case "dc-savings":
       return (
         <span>
-          All priced DC at <span className="font-medium text-iv-text">{insight.name}</span> ({money(insight.eurPerKwh)}/kWh) would have saved{" "}
+          All priced DC at <span className="font-medium text-iv-text">{insight.name}</span> ({rate(insight.eurPerKwh)}/kWh) would have saved{" "}
           <span className="font-medium tabular-nums text-iv-text">{money(insight.savedEur)}</span>
         </span>
       );

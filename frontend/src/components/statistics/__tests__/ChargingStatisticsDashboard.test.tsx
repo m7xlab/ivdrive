@@ -144,6 +144,18 @@ describe("Spend by provider", () => {
     expect(host.querySelector('[data-section-collapsed="Spend by provider"]')?.textContent).toContain("needs a paid amount");
   });
 
+  it("per-kWh rates keep 3 decimals, so close min and max stay apart (review of #288)", async () => {
+    await renderWith(withProviders([
+      provider("ProviderA", { avg_eur_per_kwh: 0.25, min_eur_per_kwh: 0.249, max_eur_per_kwh: 0.251 }),
+      provider("ProviderB", { avg_eur_per_kwh: 0.3, min_eur_per_kwh: 0.3, max_eur_per_kwh: 0.3 }),
+    ]));
+    const a = host.querySelector('[data-provider-row="ProviderA"]')?.textContent ?? "";
+    expect(a).toContain("€0.250");
+    expect(a).toContain("€0.249–€0.251");
+    const b = host.querySelector('[data-provider-row="ProviderB"]')?.textContent ?? "";
+    expect(b).not.toContain("–");
+  });
+
   it("free charging (priced at 0) still shows the table, without empty share charts (review of #288)", async () => {
     await renderWith(withProviders([
       provider("ProviderF", { total_paid: 0, priced_sessions: 4, avg_eur_per_kwh: 0, min_eur_per_kwh: 0, max_eur_per_kwh: 0 }),
