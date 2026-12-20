@@ -1,9 +1,11 @@
 /**
  * Trip geometry for the Trips map.
  *
- * A straight line from start to end is not a route. When the vehicle reported positions during
- * the trip, the route is drawn through them; when it did not, the map shows the two endpoints
- * and no line. Positions come from one request for the visible period, matched to trips here.
+ * When the vehicle reported positions during the trip, the route is drawn through them. MyŠkoda
+ * reports the position almost only while parked, so most trips have none: those get a straight
+ * start-to-end line that the map draws dashed, because it is the direction, not the road. A trip
+ * missing an end, or ending where it started, is only marked. Positions come from one request for
+ * the visible period, matched to trips here.
  */
 
 export type LatLng = [number, number];
@@ -27,7 +29,9 @@ export interface TripLike {
 export type TripGeometry =
   /** Start, the positions reported during the trip, end. */
   | { kind: "route"; path: LatLng[] }
-  /** No positions during the trip: endpoints only (either may be missing). */
+  /** No positions during the trip, both ends known and apart: a straight line, not the road. */
+  | { kind: "direct"; start: LatLng; end: LatLng }
+  /** No positions and no line to draw: an end is missing, or the trip ended where it started. */
   | { kind: "endpoints"; start: LatLng | null; end: LatLng | null };
 
 function isCoord(v: unknown): v is number {
@@ -74,7 +78,7 @@ function firstAtOrAfter(points: TimedPoint[], t: number): number {
 /**
  * Geometry for one trip. Positions strictly inside the trip's time window that differ from both
  * endpoints make it a route; consecutive duplicates are dropped. A trip without an end time
- * (still open) uses only its start.
+ * (still open) gets no positions. Without a route, two distinct known ends make a direct line.
  */
 export function tripGeometry(trip: TripLike, sorted: TimedPoint[]): TripGeometry {
   const start = point(trip.start_latitude, trip.start_longitude);
@@ -91,13 +95,18 @@ export function tripGeometry(trip: TripLike, sorted: TimedPoint[]): TripGeometry
       inner.push(p);
     }
   }
-  if (inner.length === 0) return { kind: "endpoints", start, end };
+  if (inner.length === 0) return withoutRoute(start, end);
 
   const path: LatLng[] = [];
   if (start) path.push(start);
   path.push(...inner);
   if (end) path.push(end);
-  return path.length >= 2 ? { kind: "route", path } : { kind: "endpoints", start, end };
+  return path.length >= 2 ? { kind: "route", path } : withoutRoute(start, end);
+}
+
+function withoutRoute(start: LatLng | null, end: LatLng | null): TripGeometry {
+  if (start && end && !same(start, end)) return { kind: "direct", start, end };
+  return { kind: "endpoints", start, end };
 }
 
 export function tripGeometries(trips: TripLike[], positions: PositionPoint[]): Map<number, TripGeometry> {
@@ -112,6 +121,14 @@ export function geometryPoints(g: TripGeometry | undefined): LatLng[] {
   if (!g) return [];
   if (g.kind === "route") return g.path;
   return [g.start, g.end].filter((p): p is LatLng => p != null);
+}
+
+/** The line a geometry draws, start to end; empty when it draws none. Playback follows it. */
+export function geometryLine(g: TripGeometry | undefined): LatLng[] {
+  if (!g) return [];
+  if (g.kind === "route") return g.path;
+  if (g.kind === "direct") return [g.start, g.end];
+  return [];
 }
 
 /** The window to ask positions for: earliest start to latest end of the given trips. */

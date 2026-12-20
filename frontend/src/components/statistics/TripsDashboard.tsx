@@ -4,21 +4,23 @@
 
 
 
-import { Fragment, useEffect, useState, useMemo, useRef } from "react";
+import { useEffect, useState, useMemo, useRef } from "react";
+import { useMotionPreference } from "@/lib/hooks/use-reduced-motion";
 import { resolveSessionAddresses, settledPlaceLabel, syncFailedSet } from "@/lib/sessionAddresses";
 
 import { format, parseISO, getYear, getMonth } from "date-fns";
 
-import { Car, Calendar, ChevronRight, Route, Clock, Gauge, ListOrdered, Hash } from "lucide-react";
+import { Car, Calendar, ChevronRight, Route, Clock, Gauge, ListOrdered, Hash, RotateCcw } from "lucide-react";
 import { Panel, PanelEmpty, PanelLoading } from "@/components/ui/Panel";
 import { StatCard, StatGrid } from "@/components/ui/StatCard";
 
 import { api } from "@/lib/api";
 
-import { MapContainer, TileLayer, Polyline, CircleMarker, useMap } from 'react-leaflet';
+import { MapContainer, TileLayer, useMap } from 'react-leaflet';
 import { geometryPoints, positionsWindow, tripGeometries, type LatLng, type PositionPoint, type TripGeometry } from "@/lib/tripRoutes";
 import { useTheme } from "next-themes";
 import { TripElevationCard } from "./TripElevationCard";
+import { ActiveTripLayer, TripLayer } from "./TripMapLayers";
 import { TripDeleteDialog, TripEditDialog, TripQualityBadge, type EditableTrip } from "./TripEditDialogs";
 import { getCartoTileUrl } from "@/lib/map-utils";
 
@@ -94,11 +96,12 @@ const MONTHS = [
 const POSITIONS_LIMIT = 20000;
 const EMPTY_POSITIONS: PositionPoint[] = [];
 
-function MapAutoBounds({ points }: { points: LatLng[] }) {
+/** Fits every trip; off while a trip is selected, so positions arriving later do not undo its fit. */
+function MapAutoBounds({ points, enabled }: { points: LatLng[]; enabled: boolean }) {
   const map = useMap();
   useEffect(() => {
-    if (points.length > 0) map.fitBounds(points, { padding: [30, 30], animate: false });
-  }, [points, map]);
+    if (enabled && points.length > 0) map.fitBounds(points, { padding: [30, 30], animate: false });
+  }, [points, enabled, map]);
   return null;
 }
 
@@ -155,6 +158,10 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
   const [deleting, setDeleting] = useState<EditableTrip | null>(null);
 
   const [activeTripId, setActiveTripId] = useState<number | null>(null);
+
+  /** Bumped by the replay control; part of the selected trip's layer key, so it remounts and plays again. */
+  const [replayCount, setReplayCount] = useState(0);
+  const motion = useMotionPreference();
 
   const [expandedTripId, setExpandedTripId] = useState<number | null>(null);
 
@@ -362,8 +369,7 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
   }, [displayTrips]);
 
   // Routes: one positions request for the span of the trips on the map, matched to trips locally.
-  // A trip with no positions during it shows its two endpoints and no line (a straight line from
-  // start to end is not a route).
+  // A trip with no positions during it gets a dashed straight line between its ends (tripRoutes).
   const posWindow = useMemo(() => positionsWindow(displayTrips), [displayTrips]);
   const posFrom = posWindow?.from;
   const posTo = posWindow?.to;
@@ -386,6 +392,10 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
   }, [vehicleId, posFrom, posTo, posKey]);
   const positionPoints = positions && positions.key === posKey ? positions.points : EMPTY_POSITIONS;
   const geometries = useMemo(() => tripGeometries(displayTrips, positionPoints), [displayTrips, positionPoints]);
+  // A selection outside the shown period (after a period change) is no selection: its playback stops.
+  const selectedId = activeTripId != null && geometries.has(activeTripId) ? activeTripId : null;
+  const selectedGeometry = selectedId != null ? geometries.get(selectedId) : undefined;
+  const canReplay = motion === "full" && selectedGeometry != null && selectedGeometry.kind !== "endpoints";
   const mapPoints = useMemo(() => {
     const pts: LatLng[] = [];
     for (const g of geometries.values()) pts.push(...geometryPoints(g));
@@ -551,7 +561,7 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
 
-          <div className="lg:col-span-2 glass rounded-2xl overflow-hidden h-[400px] lg:h-[500px]">
+          <div className="relative lg:col-span-2 glass rounded-2xl overflow-hidden h-[400px] lg:h-[500px]">
 
             <MapContainer 
 
@@ -573,48 +583,53 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
               {displayTrips.map(trip => {
                 const geometry = geometries.get(trip.trip_id);
-                if (!geometry) return null;
-                const isActive = trip.trip_id === activeTripId;
-                const color = isActive ? "#00f3ff" : "#475569";
-                const select = { click: () => setActiveTripId(trip.trip_id) };
-                if (geometry.kind === "route") {
-                  return (
-                    <Polyline
-                      key={trip.trip_id}
-                      positions={geometry.path}
-                      pathOptions={{ color, weight: isActive ? 4 : 2, opacity: isActive ? 1.0 : 0.6 }}
-                      eventHandlers={select}
-                    />
-                  );
-                }
-                // No positions during the trip: mark where it started (hollow) and ended (filled), no line.
+                if (!geometry || trip.trip_id === selectedId) return null;
                 return (
-                  <Fragment key={trip.trip_id}>
-                    {geometry.start && (
-                      <CircleMarker
-                        center={geometry.start}
-                        radius={isActive ? 6 : 4}
-                        pathOptions={{ color, weight: 2, opacity: isActive ? 1.0 : 0.7, fillOpacity: 0 }}
-                        eventHandlers={select}
-                      />
-                    )}
-                    {geometry.end && (
-                      <CircleMarker
-                        center={geometry.end}
-                        radius={isActive ? 6 : 4}
-                        pathOptions={{ color, weight: 2, opacity: isActive ? 1.0 : 0.7, fillColor: color, fillOpacity: isActive ? 0.9 : 0.6 }}
-                        eventHandlers={select}
-                      />
-                    )}
-                  </Fragment>
+                  <TripLayer
+                    key={trip.trip_id}
+                    geometry={geometry}
+                    dimmed={selectedId != null}
+                    onSelect={() => setActiveTripId(trip.trip_id)}
+                  />
                 );
               })}
 
-              <MapAutoBounds points={mapPoints} />
+              {selectedId != null && selectedGeometry && (
+                <ActiveTripLayer key={`${selectedId}:${replayCount}`} geometry={selectedGeometry} animate={motion === "full"} />
+              )}
 
-              <MapController activeTripId={activeTripId} geometries={geometries} />
+              <MapAutoBounds points={mapPoints} enabled={selectedId == null} />
+
+              <MapController activeTripId={selectedId} geometries={geometries} />
 
             </MapContainer>
+
+            <div className="absolute left-2 bottom-2 z-[1000] max-w-[75%] rounded-lg bg-iv-surface/85 backdrop-blur px-2.5 py-1.5 text-[11px] text-iv-muted space-y-0.5" data-testid="trip-map-legend">
+              <p className="flex items-center gap-1.5">
+                <svg width="22" height="6" aria-hidden="true"><line x1="0" y1="3" x2="22" y2="3" stroke="currentColor" strokeWidth="2" /></svg>
+                Recorded route
+              </p>
+              <p className="flex items-center gap-1.5">
+                <svg width="22" height="6" aria-hidden="true"><line x1="0" y1="3" x2="22" y2="3" stroke="currentColor" strokeWidth="2" strokeDasharray="4 3" /></svg>
+                Direct line, not the road (no positions during the trip)
+              </p>
+              {selectedGeometry?.kind === "direct" && (
+                <p className="text-iv-cyan" data-testid="trip-map-direct-note">Selected trip: direct line from start to end, not the road taken.</p>
+              )}
+            </div>
+
+            {canReplay && (
+              <button
+                type="button"
+                onClick={() => setReplayCount((n) => n + 1)}
+                aria-label="Replay trip"
+                title="Replay trip"
+                className="absolute right-2 top-2 z-[1000] inline-flex items-center gap-1.5 rounded-lg bg-iv-surface/85 backdrop-blur px-2.5 py-1.5 text-[11px] font-medium text-iv-cyan border border-iv-cyan/30 hover:bg-iv-cyan/10"
+              >
+                <RotateCcw size={12} aria-hidden="true" />
+                Replay
+              </button>
+            )}
 
           </div>
 
