@@ -87,6 +87,20 @@ describe("Dialog", () => {
     expect(dialog()).toBeNull();
   });
 
+  it("onExited fires once, after the exit has finished (review of #280)", () => {
+    stubMotion(false);
+    const onExited = vi.fn();
+    const show = (open: boolean) =>
+      act(() => root.render(<Dialog open={open} onExited={onExited} label="x"><p>x</p></Dialog>));
+    show(true);
+    show(false);
+    expect(onExited).not.toHaveBeenCalled(); // still exiting
+    act(() => { vi.advanceTimersByTime(DIALOG_EXIT_MS); });
+    expect(onExited).toHaveBeenCalledTimes(1);
+    show(false);
+    expect(onExited).toHaveBeenCalledTimes(1);
+  });
+
   it("no matchMedia (preference unknown): closes at once", () => {
     render(true);
     render(false);

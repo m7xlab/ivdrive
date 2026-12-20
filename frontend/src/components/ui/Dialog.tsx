@@ -58,6 +58,12 @@ export interface DialogProps {
   className?: string;
   /** Stacking level of the whole layer, e.g. "z-[600]" above the AI widget. */
   zIndex?: string;
+  /**
+   * Called once the dialog has fully left (exit finished, content unmounted). Owners of form
+   * state use it to drop what was typed, e.g. by bumping a key: a closed dialog must not keep
+   * credentials in memory just because it stayed mounted for its exit animation.
+   */
+  onExited?: () => void;
   children: ReactNode;
 }
 
@@ -77,12 +83,24 @@ export function Dialog({
   label,
   className,
   zIndex = "z-[100]",
+  onExited,
   children,
 }: DialogProps) {
   const pref = useMotionPreference();
   const { mounted, state } = usePresence(open, exitDurationMs(pref, DIALOG_EXIT_MS));
   const panelRef = useRef<HTMLDivElement>(null);
   const canClose = dismissible && onClose != null;
+
+  // Fire onExited once per close, after the exit has finished and the content is gone.
+  const shownRef = useRef(false);
+  useEffect(() => {
+    if (mounted) {
+      shownRef.current = true;
+    } else if (shownRef.current) {
+      shownRef.current = false;
+      onExited?.();
+    }
+  }, [mounted, onExited]);
 
   // While open: Escape closes (when allowed) and Tab stays inside the panel. aria-modal tells
   // assistive tech the page behind is hidden, so keyboard focus must not walk into it either.

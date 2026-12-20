@@ -2,7 +2,7 @@
 
 
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 
 import { Plus, Car, X, AlertCircle, Timer } from "lucide-react";
 
@@ -55,11 +55,11 @@ function VehicleRow({ vehicle, onDeleteRequest, onRefetch }: { vehicle: Vehicle,
 export default function DashboardPage() {
   const { user } = useAuth();
   const [showAddModal, setShowAddModal] = useState(false);
+  // Bumped when the Add Vehicle dialog has finished closing: the remount drops the VIN and the
+  // MyŠkoda credentials typed into it, so they never outlive the dialog (review of #280).
   const [addModalKey, setAddModalKey] = useState(0);
-  const openAddModal = () => {
-    setAddModalKey((k) => k + 1);
-    setShowAddModal(true);
-  };
+  const openAddModal = () => setShowAddModal(true);
+  const resetAddModal = useCallback(() => setAddModalKey((k) => k + 1), []);
   const [deleteModal, setDeleteModal] = useState<{ id: string; name: string } | null>(null);
 
   // ── Data fetching via React Query ────────────────────────────────────────
@@ -196,11 +196,12 @@ export default function DashboardPage() {
 
 
 
-      {/* Always mounted so the dialogs can play their exit; the key gives each opening a fresh form. */}
+      {/* Always mounted so the dialogs can play their exit; once the exit ends the form is remounted empty. */}
       <AddVehicleModal
         key={addModalKey}
         open={showAddModal}
         onClose={() => setShowAddModal(false)}
+        onExited={resetAddModal}
         onSuccess={handleVehicleAdded}
       />
 
@@ -285,6 +286,8 @@ function AddVehicleModal({
 
   onClose,
 
+  onExited,
+
   onSuccess,
 
 }: {
@@ -292,6 +295,8 @@ function AddVehicleModal({
   open: boolean;
 
   onClose: () => void;
+
+  onExited: () => void;
 
   onSuccess: () => void;
 
@@ -388,7 +393,7 @@ function AddVehicleModal({
 
   return (
 
-    <Dialog open={open} onClose={onClose} dismissible={!submitting} labelledBy="add-vehicle-title" className="max-w-md glow-green">
+    <Dialog open={open} onClose={onClose} onExited={onExited} dismissible={!submitting} labelledBy="add-vehicle-title" className="max-w-md glow-green">
         <div className="mb-6 flex items-center justify-between">
           <h2 id="add-vehicle-title" className="text-lg font-semibold text-iv-text">Add Vehicle</h2>
           <Button variant="ghost" size="icon" className="h-8 w-8" onClick={onClose} aria-label="Close">
