@@ -20,7 +20,8 @@ import { MapContainer, TileLayer, useMap } from 'react-leaflet';
 import { geometryLineKey, geometryPoints, positionsWindow, tripGeometries, type LatLng, type PositionPoint, type TripGeometry } from "@/lib/tripRoutes";
 import { useTheme } from "next-themes";
 import { TripElevationCard } from "./TripElevationCard";
-import { ActiveTripLayer, DIRECT_DASH, TripLayer } from "./TripMapLayers";
+import { ActiveTripLayer, BackgroundRouteLayer, DIRECT_DASH, PlacesLayer, TripLayer } from "./TripMapLayers";
+import { aggregatePlaces, tripMapMode, type TripPlace } from "@/lib/tripPlaces";
 import { TripDeleteDialog, TripEditDialog, TripQualityBadge, type EditableTrip } from "./TripEditDialogs";
 import { getCartoTileUrl } from "@/lib/map-utils";
 
@@ -103,6 +104,29 @@ function MapAutoBounds({ points, enabled }: { points: LatLng[]; enabled: boolean
     if (enabled && points.length > 0) map.fitBounds(points, { padding: [30, 30], animate: false });
   }, [points, enabled, map]);
   return null;
+}
+
+/**
+ * The places, merged for the map's current zoom so they split as it zooms in. It owns the zoom, so a
+ * zoom re-renders only this layer, not the dashboard and its list.
+ */
+function ZoomedPlacesLayer({ geometries, dimmed, onSelect }: {
+  geometries: Map<number, TripGeometry>;
+  dimmed: boolean;
+  onSelect: (place: TripPlace) => void;
+}) {
+  const map = useMap();
+  const [zoom, setZoom] = useState(() => map.getZoom());
+  useEffect(() => {
+    const update = () => setZoom(map.getZoom());
+    update();
+    map.on("zoomend", update);
+    return () => {
+      map.off("zoomend", update);
+    };
+  }, [map]);
+  const places = useMemo(() => aggregatePlaces(geometries, zoom), [geometries, zoom]);
+  return <PlacesLayer places={places} dimmed={dimmed} onSelect={onSelect} />;
 }
 
 function MapController({ activeTripId, geometries }: { activeTripId: number | null; geometries: Map<number, TripGeometry> }) {
@@ -333,14 +357,6 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
 
 
-  const visibleTrips = useMemo(() => {
-
-    if (dateRange) return displayTrips;
-
-    return displayTrips.slice(0, visibleCount);
-
-  }, [displayTrips, visibleCount, dateRange]);
-
 
 
   const summary = useMemo(() => {
@@ -400,6 +416,25 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
   const selectedId = activeTripId != null && geometries.has(activeTripId) ? activeTripId : null;
   const selectedGeometry = selectedId != null ? geometries.get(selectedId) : undefined;
   const canReplay = motion === "full" && selectedGeometry != null && selectedGeometry.kind !== "endpoints";
+  // A long period draws places and recorded routes, not a line per trip (tripPlaces).
+  const mapMode = tripMapMode(displayTrips.length);
+  // Trips at a clicked place, for the list. Tied to the trips it was made from: a new period (or a
+  // reload after an edit) drops it.
+  const [placeFilter, setPlaceFilter] = useState<{ ids: Set<number>; from: TripAnalyticsItem[] } | null>(null);
+  const placeTripIds = mapMode === "places" && placeFilter && placeFilter.from === displayTrips ? placeFilter.ids : null;
+  const listSource = useMemo(
+    () => (placeTripIds ? displayTrips.filter((t) => placeTripIds.has(t.trip_id)) : displayTrips),
+    [displayTrips, placeTripIds],
+  );
+  // The month view pages its list (Show More), filtered or not; a statistics period lists it whole.
+  const listTrips = useMemo(
+    () => (dateRange ? listSource : listSource.slice(0, visibleCount)),
+    [listSource, visibleCount, dateRange],
+  );
+  const selectPlace = (place: TripPlace) => {
+    setPlaceFilter({ ids: new Set(place.tripIds), from: displayTrips });
+    setVisibleCount(10);
+  };
   const mapPoints = useMemo(() => {
     const pts: LatLng[] = [];
     for (const g of geometries.values()) pts.push(...geometryPoints(g));
@@ -419,7 +454,7 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
     const resolved = new Map(locationsRef.current);
     // Same tested resolver as the Movement and Charging pages: a failed or unanswerable lookup is
     // marked failed and the row settles on "Unknown place"; only an explicit rate limit retries.
-    const points = visibleTrips.flatMap((t) => [
+    const points = listTrips.flatMap((t) => [
       { place_name: null, place_manual: false, latitude: t.start_latitude, longitude: t.start_longitude },
       { place_name: null, place_manual: false, latitude: t.destination_latitude, longitude: t.destination_longitude },
     ]);
@@ -445,7 +480,7 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
     };
 
-  }, [visibleTrips]);
+  }, [listTrips]);
 
 
 
@@ -577,6 +612,8 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
               scrollWheelZoom={true}
 
+              preferCanvas
+
             >
 
               <TileLayer
@@ -585,7 +622,24 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
                 url={tripsTileUrl}
               />
 
-              {displayTrips.map(trip => {
+              {mapMode === "places" && displayTrips.map(trip => {
+                const geometry = geometries.get(trip.trip_id);
+                if (geometry?.kind !== "route" || trip.trip_id === selectedId) return null;
+                return (
+                  <BackgroundRouteLayer
+                    key={trip.trip_id}
+                    path={geometry.path}
+                    dimmed={selectedId != null}
+                    onSelect={() => setActiveTripId(trip.trip_id)}
+                  />
+                );
+              })}
+
+              {mapMode === "places" && (
+                <ZoomedPlacesLayer geometries={geometries} dimmed={selectedId != null} onSelect={selectPlace} />
+              )}
+
+              {mapMode === "lines" && displayTrips.map(trip => {
                 const geometry = geometries.get(trip.trip_id);
                 if (!geometry || trip.trip_id === selectedId) return null;
                 return (
@@ -606,6 +660,7 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
               <MapController activeTripId={selectedId} geometries={geometries} />
 
+
             </MapContainer>
 
             <div className="absolute left-2 bottom-2 z-[1000] max-w-[75%] rounded-lg bg-iv-surface/85 backdrop-blur px-2.5 py-1.5 text-[11px] text-iv-muted space-y-0.5" data-testid="trip-map-legend">
@@ -617,6 +672,17 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
                 <svg width="22" height="6" aria-hidden="true"><line x1="0" y1="3" x2="22" y2="3" stroke="currentColor" strokeWidth="2" strokeDasharray={DIRECT_DASH} /></svg>
                 Direct line, not the road (no positions during the trip)
               </p>
+              {mapMode === "places" && (
+                <>
+                  <p className="flex items-center gap-1.5">
+                    <svg width="22" height="10" aria-hidden="true"><circle cx="5" cy="5" r="3" fill="currentColor" fillOpacity="0.6" /><circle cx="15" cy="5" r="5" fill="currentColor" fillOpacity="0.6" /></svg>
+                    Place, larger the more trips start or end there
+                  </p>
+                  <p data-testid="trip-map-places-note">
+                    {displayTrips.length} trips: showing places and recorded routes; select a trip to see its line.
+                  </p>
+                </>
+              )}
               {selectedGeometry?.kind === "direct" && (
                 <p className="text-iv-cyan" data-testid="trip-map-direct-note">Selected trip: direct line from start to end, not the road taken.</p>
               )}
@@ -646,9 +712,16 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
               Trips
             </h3>
 
+            {placeTripIds && (
+              <div className="mb-3 flex items-center justify-between gap-2 rounded-lg border border-iv-cyan/30 bg-iv-cyan/5 px-2.5 py-1.5 text-[11px] text-iv-text" data-testid="trip-place-filter">
+                <span className="tabular-nums">{listSource.length === 1 ? "1 trip" : `${listSource.length} trips`} to or from the place selected on the map</span>
+                <button type="button" onClick={() => setPlaceFilter(null)} className="font-medium text-iv-cyan hover:underline">Show all</button>
+              </div>
+            )}
+
             <div className="flex-1 space-y-2 overflow-y-auto no-scrollbar pr-1">
 
-              {visibleTrips.map((trip) => {
+              {listTrips.map((trip) => {
 
                 const isActive = trip.trip_id === activeTripId;
 
@@ -738,7 +811,7 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
 
 
-              {!dateRange && selectedMonth !== null && visibleCount < displayTrips.length && (
+              {!dateRange && selectedMonth !== null && visibleCount < listSource.length && (
 
                 <button type="button"
 
@@ -748,7 +821,7 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
                 >
 
-                  Show More ({displayTrips.length - visibleCount} remaining)
+                  Show More ({listSource.length - visibleCount} remaining)
 
                 </button>
 

@@ -6,6 +6,15 @@ const getTripsAnalytics = vi.fn();
 const getPositions = vi.fn();
 const fitBounds = vi.fn();
 const flyTo = vi.fn();
+let mapZoom = 10;
+const zoomHandlers = new Set<() => void>();
+const leafletMap = {
+  fitBounds: (...a: unknown[]) => fitBounds(...a),
+  flyTo: (...a: unknown[]) => flyTo(...a),
+  getZoom: () => mapZoom,
+  on: (_event: string, cb: () => void) => zoomHandlers.add(cb),
+  off: (_event: string, cb: () => void) => zoomHandlers.delete(cb),
+};
 
 vi.mock("@/lib/api", () => ({
   api: {
@@ -27,6 +36,16 @@ vi.mock("@/lib/locale", () => ({
 }));
 vi.mock("leaflet/dist/leaflet.css", () => ({}));
 vi.mock("../TripElevationCard", () => ({ TripElevationCard: () => null }));
+// Rendered once per list row: counts how often the trip list re-renders.
+let badgeRenders = 0;
+vi.mock("../TripEditDialogs", () => ({
+  TripQualityBadge: () => {
+    badgeRenders += 1;
+    return null;
+  },
+  TripEditDialog: () => null,
+  TripDeleteDialog: () => null,
+}));
 // The summary cards count up on their own animation frames; only the map's frames are under test.
 vi.mock("@/components/ui/StatCard", () => ({
   StatGrid: ({ children }: { children: ReactNode }) => <div>{children}</div>,
@@ -37,10 +56,12 @@ vi.mock("@/components/ui/StatCard", () => ({
 vi.mock("react-leaflet", () => ({
   MapContainer: ({ children }: { children: ReactNode }) => <div data-testid="map">{children}</div>,
   TileLayer: () => null,
-  useMap: () => ({ fitBounds, flyTo }),
-  Polyline: ({ positions, pathOptions }: { positions: [number, number][]; pathOptions: Record<string, unknown> }) => (
+  useMap: () => leafletMap,
+  Tooltip: ({ children }: { children: ReactNode }) => <span data-testid="tooltip">{children}</span>,
+  Polyline: ({ positions, pathOptions, eventHandlers }: { positions: [number, number][]; pathOptions: Record<string, unknown>; eventHandlers?: { click?: () => void } }) => (
     <div
       data-testid="polyline"
+      onClick={() => eventHandlers?.click?.()}
       data-positions={JSON.stringify(positions)}
       data-color={String(pathOptions.color)}
       data-weight={String(pathOptions.weight)}
@@ -48,8 +69,10 @@ vi.mock("react-leaflet", () => ({
       data-dash={pathOptions.dashArray ? String(pathOptions.dashArray) : ""}
     />
   ),
-  CircleMarker: ({ center, radius, pathOptions }: { center: [number, number]; radius: number; pathOptions: Record<string, unknown> }) => (
-    <div data-testid="marker" data-center={JSON.stringify(center)} data-radius={String(radius)} data-fill={String(pathOptions.fillOpacity)} />
+  CircleMarker: ({ center, radius, pathOptions, eventHandlers, children }: { center: [number, number]; radius: number; pathOptions: Record<string, unknown>; eventHandlers?: { click?: () => void }; children?: ReactNode }) => (
+    <div data-testid="marker" data-center={JSON.stringify(center)} data-radius={String(radius)} data-fill={String(pathOptions.fillOpacity)} onClick={() => eventHandlers?.click?.()}>
+      {children}
+    </div>
   ),
 }));
 
@@ -134,6 +157,8 @@ afterEach(() => {
   getPositions.mockReset();
   fitBounds.mockReset();
   flyTo.mockReset();
+  mapZoom = 10;
+  zoomHandlers.clear();
 });
 
 async function mount() {
@@ -275,5 +300,135 @@ describe("Trips map", () => {
     expect(positionsOf(activeLine())).toEqual([S2, E2]);
     expect(markers().find((m) => m.dataset.radius === "6")).toBeUndefined();
     expect(replayButton()).toBeNull();
+  });
+});
+
+describe("Trips map over a long period", () => {
+  // 40 trips from one synthetic home, each to its own synthetic place 0.1 degrees further on: past
+  // MANY_TRIPS, and a starburst of 40 dashed lines if each were drawn.
+  const MANY = 40;
+  const away = (i: number): [number, number] => [HOME[0] + 0.1 * (i + 1), HOME[1] + 0.1 * (i + 1)];
+  const timedTrip = (id: number, i: number) => {
+    const start = Date.UTC(2026, 11, 2) + i * 6 * 3600_000;
+    const end = away(i);
+    return {
+      ...trip(id, 1, HOME, end),
+      start_time: new Date(start).toISOString(),
+      end_time: new Date(start + 3600_000).toISOString(),
+    };
+  };
+  // Newest first, ids 1..40 with trip 1 the oldest.
+  const manyTrips = () => Array.from({ length: MANY }, (_, i) => timedTrip(i + 1, i)).reverse();
+  const placeAt = (p: [number, number]) => markers().find((m) => m.dataset.center === JSON.stringify(p));
+
+  beforeEach(() => {
+    getTripsAnalytics.mockResolvedValue(manyTrips());
+  });
+
+  it("does not draw a line per direct trip: it marks the places, sized by trips, with a note", async () => {
+    stubMotion(false);
+    await mount();
+
+    expect(lines()).toHaveLength(0);
+    // home plus one place per destination, not two markers per trip
+    expect(markers()).toHaveLength(MANY + 1);
+    const home = placeAt(HOME);
+    expect(home?.textContent).toBe(`${MANY} trips start or end here`);
+    expect(Number(home?.dataset.radius)).toBe(16);
+    expect(Number(placeAt(away(0))?.dataset.radius)).toBe(4);
+    expect(placeAt(away(0))?.textContent).toBe("1 trip starts or ends here");
+    expect(host.querySelector('[data-testid="trip-map-places-note"]')?.textContent).toBe(
+      `${MANY} trips: showing places and recorded routes; select a trip to see its line.`,
+    );
+    // fit-all still covers every trip
+    const fitted = fitBounds.mock.calls.at(-1)?.[0] as [number, number][];
+    expect(fitted).toEqual(expect.arrayContaining([HOME, away(0), away(MANY - 1)]));
+  });
+
+  it("draws recorded routes, faint and solid, and selects their trip on click", async () => {
+    stubMotion(true);
+    // trip 1 (HOME at 00:00 to away(0) at 01:00 on the 2nd) had a position during it
+    getPositions.mockResolvedValue([{ captured_at: "2026-12-02T00:30:00Z", latitude: 12.05, longitude: 22.04 }]);
+    await mount();
+
+    const drawn = lines();
+    expect(drawn).toHaveLength(1);
+    expect(drawn[0].dataset.dash).toBe("");
+    expect(Number(drawn[0].dataset.opacity)).toBeLessThan(0.45);
+    expect(positionsOf(drawn[0])).toEqual([HOME, [12.05, 22.04], away(0)]);
+
+    act(() => drawn[0].click());
+    expect(positionsOf(activeLine())).toEqual([HOME, [12.05, 22.04], away(0)]);
+  });
+
+  it("the selected trip still draws its dashed line, fits to it and plays with Replay", async () => {
+    stubMotion(false);
+    await mount();
+    fitBounds.mockClear();
+    select(5);
+
+    expect(fitBounds).toHaveBeenCalledWith([HOME, away(4)], expect.objectContaining({ maxZoom: 15 }));
+    expect(lines()).toHaveLength(1);
+    expect(activeLine()?.dataset.dash).not.toBe("");
+    act(() => runFrame(1000));
+    expect(positionsOf(activeLine())).toEqual([HOME, HOME]);
+    act(() => runFrame(1000 + PLAYBACK_MS));
+    expect(positionsOf(activeLine())).toEqual([HOME, away(4)]);
+    expect(replayButton()).not.toBeNull();
+    expect(host.textContent).toContain("Selected trip: direct line from start to end");
+  });
+
+  it("clicking a place lists only its trips until Show all", async () => {
+    stubMotion(false);
+    await mount();
+    const rows = () => host.querySelectorAll('[aria-label^="Trip "]');
+    expect(rows()).toHaveLength(MANY);
+
+    act(() => placeAt(away(2))!.click());
+    expect(rows()).toHaveLength(1);
+    expect(host.querySelector('[aria-label="Trip 3"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="trip-place-filter"]')?.textContent).toContain("1 trip to or from the place selected on the map");
+
+    act(() => placeAt(HOME)!.click());
+    expect(rows()).toHaveLength(MANY);
+
+    act(() => (host.querySelector('[data-testid="trip-place-filter"] button') as HTMLElement).click());
+    expect(host.querySelector('[data-testid="trip-place-filter"]')).toBeNull();
+    expect(rows()).toHaveLength(MANY);
+  });
+
+  it("zooming out merges nearby places and re-renders only the places, not the trip list", async () => {
+    stubMotion(false);
+    await mount();
+    expect(markers()).toHaveLength(MANY + 1);
+    badgeRenders = 0;
+    mapZoom = 2;
+    act(() => zoomHandlers.forEach((h) => h()));
+    expect(markers().length).toBeLessThan(5);
+    expect(badgeRenders).toBe(0);
+  });
+
+  it("in the month view a place's trips page like the full list", async () => {
+    stubMotion(false);
+    act(() => root.render(<TripsDashboard vehicleId="v1" />));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    const rows = () => host.querySelectorAll('[aria-label^="Trip "]');
+    const more = () => [...host.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Show More"));
+    expect(host.querySelector('[data-testid="trip-map-places-note"]')).not.toBeNull();
+    expect(rows()).toHaveLength(10);
+
+    act(() => placeAt(HOME)!.click());
+    expect(rows()).toHaveLength(10);
+    expect(more()?.textContent).toContain(`(${MANY - 10} remaining)`);
+    // the banner counts the place's trips, not the page shown
+    const banner = () => host.querySelector('[data-testid="trip-place-filter"]')?.textContent;
+    expect(banner()).toContain(`${MANY} trips to or from the place selected on the map`);
+    act(() => more()!.click());
+    expect(rows()).toHaveLength(20);
+    expect(banner()).toContain(`${MANY} trips to or from the place selected on the map`);
+
+    act(() => placeAt(away(2))!.click());
+    expect(rows()).toHaveLength(1);
+    expect(more()).toBeUndefined();
   });
 });

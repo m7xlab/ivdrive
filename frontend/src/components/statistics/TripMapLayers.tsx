@@ -1,9 +1,10 @@
 "use client";
 
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { CircleMarker, Polyline } from "react-leaflet";
+import { CircleMarker, Polyline, Tooltip } from "react-leaflet";
 
 import { cumulativeLengths, pathUpTo, playbackProgress } from "@/lib/tripPlayback";
+import { placeRadius, type TripPlace } from "@/lib/tripPlaces";
 import { geometryLine, type LatLng, type TripGeometry } from "@/lib/tripRoutes";
 
 export const TRIP_COLOR = "#475569";
@@ -63,6 +64,43 @@ export function TripLayer({ geometry, dimmed, onSelect }: { geometry: TripGeomet
     );
   }
   return <EndMarkers start={geometry.start} end={geometry.end} color={TRIP_COLOR} radius={4} opacity={markerOpacity} onClick={onSelect} />;
+}
+
+/**
+ * A recorded route on a long period's map: faint, so many of them read as the roads driven most,
+ * and clickable to select its trip.
+ */
+export function BackgroundRouteLayer({ path, dimmed, onSelect }: { path: LatLng[]; dimmed: boolean; onSelect: () => void }) {
+  return (
+    <Polyline positions={path} pathOptions={{ color: TRIP_COLOR, weight: 2, opacity: dimmed ? 0.15 : 0.35 }} eventHandlers={{ click: onSelect }} />
+  );
+}
+
+/**
+ * The places a long period's trips start and end at, sized by how many trips touch each one, so the
+ * places visited most stand out. Clicking one hands its trips to `onSelect`.
+ */
+export function PlacesLayer({ places, dimmed, onSelect }: { places: TripPlace[]; dimmed: boolean; onSelect: (place: TripPlace) => void }) {
+  const max = places.reduce((m, p) => Math.max(m, p.tripIds.length), 0);
+  const opacity = dimmed ? 0.35 : 0.85;
+  return (
+    <>
+      {places.map((place) => {
+        const n = place.tripIds.length;
+        return (
+          <CircleMarker
+            key={place.key}
+            center={place.center}
+            radius={placeRadius(n, max)}
+            pathOptions={{ color: TRIP_COLOR, weight: 1.5, opacity, fillColor: TRIP_COLOR, fillOpacity: opacity * 0.6 }}
+            eventHandlers={{ click: () => onSelect(place) }}
+          >
+            <Tooltip>{n === 1 ? "1 trip starts or ends here" : `${n} trips start or end here`}</Tooltip>
+          </CircleMarker>
+        );
+      })}
+    </>
+  );
 }
 
 /**
