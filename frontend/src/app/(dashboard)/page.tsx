@@ -396,7 +396,7 @@ function AddVehicleModal({
     <Dialog open={open} onClose={onClose} onExited={onExited} dismissible={!submitting} labelledBy="add-vehicle-title" className="max-w-md glow-green">
         <div className="mb-6 flex items-center justify-between">
           <h2 id="add-vehicle-title" className="text-lg font-semibold text-iv-text">Add Vehicle</h2>
-          <Button variant="ghost" size="icon" className="h-8 w-8" onClick={onClose} aria-label="Close">
+          <Button variant="ghost" size="icon" className="h-8 w-8" onClick={onClose} disabled={submitting} aria-label="Close">
             <X size={18} aria-hidden="true" />
           </Button>
         </div>
@@ -607,7 +607,7 @@ function AddVehicleModal({
 
           <div className="flex gap-3 pt-2">
 
-            <Button variant="secondary" className="flex-1 rounded-xl" onClick={onClose}>
+            <Button variant="secondary" className="flex-1 rounded-xl" onClick={onClose} disabled={submitting}>
               Cancel
             </Button>
             <Button

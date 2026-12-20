@@ -19,6 +19,7 @@ vi.mock("@/components/auth-banner", () => ({
 }));
 
 import DashboardPage from "../page";
+import { api } from "@/lib/api";
 import { DIALOG_EXIT_MS } from "@/components/ui/Dialog";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -84,6 +85,28 @@ describe("Add Vehicle dialog (review of #280: credential retention)", () => {
     openDialog();
     expect(inputs()[0].value).toBe("");
     expect(inputs().find((i) => i.type === "password")!.value).toBe("");
+  });
+
+  it("while the add request runs, Cancel and the X cannot close the dialog (review of #280)", async () => {
+    let finish!: () => void;
+    vi.mocked(api.addVehicle).mockImplementation(() => new Promise<never>((resolve) => { finish = resolve as () => void; }));
+    openDialog();
+    const byPlaceholder = (p: string) => dialog()!.querySelector(`input[placeholder="${p}"]`) as HTMLInputElement;
+    type(byPlaceholder("Vehicle Identification Number"), "TMBZZZ1Z2A3B4C5D6");
+    type(byPlaceholder("Skoda Connect email"), "user@example.com");
+    type(byPlaceholder("Skoda Connect password"), "synthetic-secret");
+    await act(async () => { dialog()!.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    expect(api.addVehicle).toHaveBeenCalledTimes(1);
+
+    const cancel = buttonByText(dialog()!, "Cancel");
+    const close = dialog()!.querySelector('button[aria-label="Close"]') as HTMLButtonElement;
+    expect(cancel.disabled).toBe(true);
+    expect(close.disabled).toBe(true);
+    act(() => { cancel.click(); close.click(); });
+    expect(dialog()!.dataset.state).toBe("open");
+
+    await act(async () => { finish(); });
+    expect(buttonByText(dialog()!, "Cancel").disabled).toBe(false);
   });
 
   it("closing with Escape drops the form too", () => {
