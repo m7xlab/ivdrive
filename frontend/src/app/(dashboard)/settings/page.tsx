@@ -66,6 +66,7 @@ import { VehicleListRow } from "./vehicle-list-row";
 import { PasswordInput } from "@/components/password-input";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
+import { MyskodaLoginDialog, type MyskodaCredentials } from "./myskoda-login-dialog";
 
 import { ECB_CURRENCIES } from "@/lib/currency";
 
@@ -397,12 +398,6 @@ export default function SettingsPage() {
 
   const [reauthModalId, setReauthModalId] = useState<string | null>(null);
 
-  const [reauthUsername, setReauthUsername] = useState("");
-
-  const [reauthPassword, setReauthPassword] = useState("");
-
-  const [reauthSpin, setReauthSpin] = useState("");
-
   const [reauthLoading, setReauthLoading] = useState(false);
 
   const [editingInterval, setEditingInterval] = useState<string | null>(null);
@@ -669,7 +664,7 @@ export default function SettingsPage() {
 
 
 
-  const handleReauthVehicle = async (id: string) => {
+  const handleReauthVehicle = async (id: string, creds: MyskodaCredentials) => {
 
     setReauthLoading(true);
 
@@ -677,11 +672,11 @@ export default function SettingsPage() {
 
       await api.reauthenticateVehicle(id, {
 
-        skoda_username: reauthUsername.trim() || undefined,
+        skoda_username: creds.username.trim() || undefined,
 
-        skoda_password: reauthPassword || undefined,
+        skoda_password: creds.password || undefined,
 
-        skoda_spin: reauthSpin.trim() || undefined,
+        skoda_spin: creds.spin.trim() || undefined,
 
       });
 
@@ -1200,12 +1195,7 @@ export default function SettingsPage() {
                 alert={
                   <ConnectionAlert
                     v={v}
-                    onReconnect={() => {
-                      setReauthUsername("");
-                      setReauthPassword("");
-                      setReauthSpin("");
-                      setReauthModalId(v.id);
-                    }}
+                    onReconnect={() => setReauthModalId(v.id)}
                   />
                 }
                 syncForm={
@@ -2434,48 +2424,13 @@ export default function SettingsPage() {
       </div>
 
       {/* Re-authenticate (MyŠkoda login) modal */}
-      <Dialog
+      {/* Owns its fields and drops them once it has closed (review of #280). */}
+      <MyskodaLoginDialog
         open={reauthModalId != null}
+        loading={reauthLoading}
         onClose={() => setReauthModalId(null)}
-        dismissible={!reauthLoading}
-        labelledBy="reauth-title"
-      >
-        <h2 id="reauth-title" className="text-lg font-semibold text-iv-text mb-2 flex items-center gap-2"><KeyRound size={18} className="text-iv-cyan" aria-hidden="true" /> MyŠkoda login</h2>
-        <p className="text-xs text-iv-muted mb-4">
-          Change the email and password used for this car anytime — not only when login fails.
-        </p>
-        <div className="space-y-3 mb-6">
-          <input type="text" aria-label="MyŠkoda email" placeholder="Email (optional)" value={reauthUsername} onChange={(e) => setReauthUsername(e.target.value)} disabled={reauthLoading} className="w-full rounded-lg bg-iv-surface border border-iv-border px-3 py-2 text-sm text-iv-text placeholder:text-iv-muted/60 focus:outline-none focus:border-iv-cyan/50 transition-colors" />
-          <PasswordInput
-            aria-label="MyŠkoda password"
-            placeholder="Password (optional)"
-            value={reauthPassword}
-            onChange={(e) => setReauthPassword(e.target.value)}
-            disabled={reauthLoading}
-            autoComplete="new-password"
-            wrapperClassName="w-full"
-            className="w-full rounded-lg bg-iv-surface border border-iv-border px-3 py-2 text-sm text-iv-text placeholder:text-iv-muted/60 focus:outline-none focus:border-iv-cyan/50 transition-colors"
-          />
-          <PasswordInput
-            aria-label="S-PIN"
-            placeholder="S-PIN (optional)"
-            value={reauthSpin}
-            onChange={(e) => setReauthSpin(e.target.value)}
-            disabled={reauthLoading}
-            autoComplete="off"
-            wrapperClassName="w-full"
-            className="w-full rounded-lg bg-iv-surface border border-iv-border px-3 py-2 text-sm text-iv-text placeholder:text-iv-muted/60 focus:outline-none focus:border-iv-cyan/50 transition-colors"
-          />
-        </div>
-        <div className="flex gap-3">
-          <Button variant="secondary" className="flex-1 rounded-xl" onClick={() => setReauthModalId(null)} disabled={reauthLoading}>
-            Cancel
-          </Button>
-          <Button variant="accent" className="flex-1 rounded-xl" onClick={() => { if (reauthModalId) handleReauthVehicle(reauthModalId); }} loading={reauthLoading}>
-            Re-login
-          </Button>
-        </div>
-      </Dialog>
+        onSubmit={(creds) => { if (reauthModalId) handleReauthVehicle(reauthModalId, creds); }}
+      />
 
       {/* Delete confirmation modal */}
       <Dialog open={deleteModalId != null} onClose={() => setDeleteModalId(null)} labelledBy="settings-delete-vehicle-title">
