@@ -120,6 +120,27 @@ describe("Driving page", () => {
     for (const call of m.getStatistics.mock.calls) expect(call.slice(3)).toEqual([FROM, TO]);
   });
 
+  it("the odometer loads in parallel with the statistics and is not remounted when they arrive", async () => {
+    // Both the summary and the odometer's forecast read getStatistics; hold every call.
+    const pending: Array<(rows: unknown[]) => void> = [];
+    m.getStatistics.mockImplementation(() => new Promise((r) => { pending.push(r); }));
+    m.getOdometer.mockResolvedValue([
+      { captured_at: "2026-12-10T08:00:00Z", mileage_in_km: 1000 },
+      { captured_at: "2026-12-12T08:00:00Z", mileage_in_km: 1070 },
+    ]);
+    await render(<DrivingDashboard vehicleId="v1" dateRange={range} />);
+    // Driving statistics still pending: the odometer section is mounted and already fetching.
+    expect(m.getOdometer).toHaveBeenCalledTimes(1);
+    expect(m.getStatistics).toHaveBeenCalledTimes(2);
+
+    const rows = [dayRow("2026-12-12", 40, 0, 0), dayRow("2026-12-11", 30, 0, 0)];
+    await act(async () => { pending.forEach((r) => r(rows)); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(text()).toContain("Per day");
+    expect(text().indexOf("Per day")).toBeLessThan(text().indexOf("Odometer (km)"));
+    expect(m.getOdometer).toHaveBeenCalledTimes(1);
+  });
+
   it("no drives and no readings: two quiet lines, no empty chart", async () => {
     m.getStatistics.mockResolvedValue([]);
     m.getOdometer.mockResolvedValue([]);
