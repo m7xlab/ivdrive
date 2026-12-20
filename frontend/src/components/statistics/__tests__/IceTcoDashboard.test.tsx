@@ -1,0 +1,75 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+
+const getIceTco = vi.fn();
+
+vi.mock("@/lib/api", () => ({ api: { getIceTco: (...a: unknown[]) => getIceTco(...a) } }));
+vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ user: null }) }));
+
+import { IceTcoDashboard } from "../IceTcoDashboard";
+
+(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+class NoResizeObserver {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
+let host: HTMLDivElement;
+let root: Root;
+const range = { from: new Date("2026-06-01T00:00:00Z"), to: new Date("2026-06-30T23:59:59Z") };
+
+// Synthetic amounts only.
+const tco = (summary: Record<string, unknown>) => ({
+  trips: [{
+    trip_id: 1, start_date: "2026-06-04T10:00:00Z", distance_km: 50, kwh_consumed: 10, ev_cost_eur: 3.5,
+    ice_cost_eur: 6, savings_eur: 2.5, cumulative_ev_cost_eur: 3.5, cumulative_ice_cost_eur: 6,
+  }],
+  summary: {
+    total_trips: 1, total_distance_km: 50, total_ev_cost_eur: 3.5, total_ice_cost_eur: 6, total_savings_eur: 2.5,
+    petrol_price_eur_l: 1.5, ice_l_per_100km: 8, ...summary,
+  },
+});
+
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", NoResizeObserver);
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  vi.unstubAllGlobals();
+  getIceTco.mockReset();
+});
+
+async function bannerFor(summary: Record<string, unknown>): Promise<string> {
+  getIceTco.mockResolvedValue(tco(summary));
+  act(() => root.render(<IceTcoDashboard vehicleId="v1" dateRange={range} />));
+  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  const banner = host.querySelector("[data-ice-tco-rate]");
+  expect(banner).not.toBeNull();
+  return (banner?.textContent ?? "").replace(/\s+/g, " ").trim();
+}
+
+describe("EV vs ICE savings banner says where the electricity price comes from", () => {
+  it("the average paid in the period, with the number of receipts", async () => {
+    const text = await bannerFor({ electricity_price_eur_kwh: 0.35, electricity_price_source: "paid_in_period", priced_sessions: 2, priced_kwh: 20 });
+    expect(text).toMatch(/your average .*0\.350\/kWh from 2 charging receipts vs .*1\.50\/L/);
+  });
+
+  it("the last 90 days when the period has too few prices", async () => {
+    const text = await bannerFor({ electricity_price_eur_kwh: 0.48, electricity_price_source: "paid_last_90_days", priced_sessions: 1, priced_kwh: 10 });
+    expect(text).toMatch(/your last 90 days' average .*0\.480\/kWh from 1 charging receipt vs/);
+  });
+
+  it("the country average, with a pointer to adding prices", async () => {
+    const text = await bannerFor({ electricity_price_eur_kwh: 0.2, electricity_price_source: "country_average", priced_sessions: 0, priced_kwh: 0 });
+    expect(text).toMatch(/country average .*0\.200\/kWh vs .*1\.50\/L: add charging prices to use what you pay/);
+    expect(text).not.toContain("your average");
+  });
+});

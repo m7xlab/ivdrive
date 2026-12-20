@@ -34,6 +34,7 @@ import {
 } from "recharts";
 import { useLocale } from "@/lib/locale";
 import { formatMoney } from "@/lib/currency";
+import { savingsRateNote, type IceTcoRateSummary } from "@/lib/paidRate";
 
 interface IceTcoTrip {
   trip_id: number;
@@ -49,14 +50,12 @@ interface IceTcoTrip {
 
 interface IceTcoResponse {
   trips: IceTcoTrip[];
-  summary: {
+  summary: IceTcoRateSummary & {
     total_trips: number;
     total_distance_km: number;
     total_ev_cost_eur: number;
     total_ice_cost_eur: number;
     total_savings_eur: number;
-    electricity_price_eur_kwh: number;
-    petrol_price_eur_l: number;
   };
 }
 
@@ -129,7 +128,9 @@ export function IceTcoDashboard({ vehicleId, dateRange }: { vehicleId: string; d
         <p className="flex flex-wrap items-baseline justify-center gap-x-2 gap-y-1">
           <PiggyBank size={18} className="self-center text-iv-green" aria-hidden="true" />
           <span className="iv-stat-value text-3xl font-semibold text-iv-green">{formatMoneyFromEur(summary.total_savings_eur)}</span>
-          <span className="text-sm text-iv-muted tabular-nums">saved vs ICE ({formatMoneyFromEur(summary.electricity_price_eur_kwh)}/kWh vs {formatMoneyFromEur(summary.petrol_price_eur_l)}/L)</span>
+          <span className="text-sm text-iv-muted tabular-nums" data-ice-tco-rate={summary.electricity_price_source ?? ""}>
+            saved vs ICE ({savingsRateNote(summary, (v, places) => formatMoneyFromEur(v, places))})
+          </span>
         </p>
       </Panel>
 
