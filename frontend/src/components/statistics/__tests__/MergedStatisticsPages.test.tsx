@@ -251,6 +251,18 @@ describe("Charging curve failure", () => {
     expect(collapsed()).toEqual(["Charging sessions: could not be loaded for this period."]);
     expect(text()).not.toContain("needs a charging session");
   });
+
+  it("statistics answered empty while economics is still in flight: still loading, no failure line (review of #284)", async () => {
+    m.getStatistics.mockResolvedValue([]);
+    let answerEconomics: (v: unknown) => void = () => {};
+    m.getChargingEconomics.mockReturnValue(new Promise((resolve) => { answerEconomics = resolve; }));
+    m.getChargingCurveIntegralsV2.mockResolvedValue(curve);
+    await render(<ChargingDashboard vehicleId="v1" dateRange={range} />);
+    expect(collapsed()).not.toContain("Charging sessions: could not be loaded for this period.");
+    expect(text()).not.toContain("needs a charging session");
+    await act(async () => { answerEconomics(economics([])); });
+    expect(collapsed()).toContain("Charging sessions: needs a charging session in this period");
+  });
 });
 
 const climate = {
