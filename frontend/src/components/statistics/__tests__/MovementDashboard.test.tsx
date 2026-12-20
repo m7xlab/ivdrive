@@ -139,6 +139,20 @@ describe("MovementDashboard layout", { timeout: 30_000 }, () => {
     expect(host.querySelectorAll('[data-testid="budget-bar"] > div')).toHaveLength(2);
   });
 
+  it("a quiet period shows the empty line and no active-time badge (review of #287)", async () => {
+    for (const quiet of [
+      { ...budget, driving_seconds: 0, charging_seconds: 0, ignition_seconds: 40, total_seconds: 40 },
+      { ...budget, driving_seconds: 0, charging_seconds: 0, ignition_seconds: 0, total_seconds: 0 },
+    ]) {
+      act(() => root.unmount());
+      root = createRoot(host);
+      getTimeBudget.mockResolvedValue(quiet);
+      await render();
+      expect(host.textContent).toContain("No driving, charging or ignition time in this period.");
+      expect(host.querySelector('[data-testid="active-time-line"]')).toBeNull();
+    }
+  });
+
   it("lists places by name, coordinates only for an unnamed one, a duplicate by distance, and '1 stay'", async () => {
     await render();
     const list = host.querySelector('[data-testid="top-places"]') as HTMLElement;

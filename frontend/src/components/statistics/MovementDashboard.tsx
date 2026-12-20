@@ -325,7 +325,9 @@ export function MovementDashboard({ vehicleId, dateRange }: MovementDashboardPro
   // when the car was unreachable; the figures' grid follows the count, so every row is full.
   const visibleBuckets = budget ? visibleBudgetCards(budget.cards).map((c) => ({ ...c, ...BUDGET_STYLES[c.key] })) : [];
   const spans = budgetSpanClasses(visibleBuckets.length);
-  const activeTime = budget ? formatSmartDuration(budget.totalSeconds / 60) : null;
+  // The badge follows the same visible set as the body: a quiet period that shows the empty line
+  // never also claims "40 sec active" or "— active" (review of #287).
+  const activeTime = budget && visibleBuckets.length > 0 ? formatSmartDuration(budget.totalSeconds / 60) : null;
 
   return (
     <div className="space-y-6">
