@@ -420,8 +420,12 @@ describe("Trips map over a long period", () => {
     act(() => placeAt(HOME)!.click());
     expect(rows()).toHaveLength(10);
     expect(more()?.textContent).toContain(`(${MANY - 10} remaining)`);
+    // the banner counts the place's trips, not the page shown
+    const banner = () => host.querySelector('[data-testid="trip-place-filter"]')?.textContent;
+    expect(banner()).toContain(`${MANY} trips to or from the place selected on the map`);
     act(() => more()!.click());
     expect(rows()).toHaveLength(20);
+    expect(banner()).toContain(`${MANY} trips to or from the place selected on the map`);
 
     act(() => placeAt(away(2))!.click());
     expect(rows()).toHaveLength(1);

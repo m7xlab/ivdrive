@@ -714,7 +714,7 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
             {placeTripIds && (
               <div className="mb-3 flex items-center justify-between gap-2 rounded-lg border border-iv-cyan/30 bg-iv-cyan/5 px-2.5 py-1.5 text-[11px] text-iv-text" data-testid="trip-place-filter">
-                <span className="tabular-nums">{listTrips.length === 1 ? "1 trip" : `${listTrips.length} trips`} to or from the place selected on the map</span>
+                <span className="tabular-nums">{listSource.length === 1 ? "1 trip" : `${listSource.length} trips`} to or from the place selected on the map</span>
                 <button type="button" onClick={() => setPlaceFilter(null)} className="font-medium text-iv-cyan hover:underline">Show all</button>
               </div>
             )}
