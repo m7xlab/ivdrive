@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { averagePaidRate, savingsRateNote, showSubscriptionSavings } from "../paidRate";
 
-const money = (v: number, places = 2) => `€${v.toFixed(places)}`;
+const money = (v: number | null, places = 2) => (v == null ? "--" : `€${v.toFixed(places)}`);
 
 describe("savingsRateNote", () => {
   const s = { electricity_price_eur_kwh: 0.35, petrol_price_eur_l: 1.5, priced_sessions: 2 };
@@ -9,6 +9,11 @@ describe("savingsRateNote", () => {
     expect(savingsRateNote({ ...s, electricity_price_source: "paid_in_period" }, money)).toBe("your average €0.350/kWh from 2 priced charging sessions vs €1.50/L");
     expect(savingsRateNote({ ...s, electricity_price_source: "paid_last_90_days" }, money)).toBe("your last 90 days' average €0.350/kWh from 2 priced charging sessions vs €1.50/L");
     expect(savingsRateNote({ ...s, electricity_price_source: "country_average" }, money)).toBe("country average €0.350/kWh vs €1.50/L: add charging prices to use what you pay");
+  });
+  it("an unknown price is said as unknown, with no rate figure (review of #290)", () => {
+    expect(savingsRateNote({ ...s, electricity_price_eur_kwh: null, electricity_price_source: "unavailable" }, money)).toBe(
+      "no electricity price known for your country vs €1.50/L: add charging prices to compare",
+    );
   });
   it("an older backend without a source keeps the plain rate", () => {
     expect(savingsRateNote(s, money)).toBe("€0.350/kWh vs €1.50/L");

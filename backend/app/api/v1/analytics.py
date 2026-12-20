@@ -2456,7 +2456,9 @@ async def get_ice_tco(
       the charging sessions in the same from/to window, when there are at least 2 such sessions
       and they cover at least half of the window's charged kWh;
     - paid_last_90_days: otherwise the same average over the 90 days before to_date (or now);
-    - country_average: otherwise the national household price (CountryEconomics), as before.
+    - country_average: otherwise the national household price (CountryEconomics), as before;
+    - unavailable: no paid rate and no country price; the EV cost and savings are then None
+      (unknown, never 0), the ICE side is still computed.
 
     summary.electricity_price_source says which; priced_sessions / priced_kwh are the sessions the
     rate came from (0 for the country average); charged_energy_kwh / paid_eur are the window's own
@@ -2476,7 +2478,8 @@ async def get_ice_tco(
 
     from app.models.fuel_price import FuelPrice, CountryEconomics
 
-    country_price = 0.0
+    # None when the country has no economics row yet: unknown, never 0 €/kWh (review of #290).
+    country_price: float | None = None
     eco_res = await db.execute(
         select(CountryEconomics)
         .where(CountryEconomics.country_code == country_code)
@@ -2520,6 +2523,9 @@ async def get_ice_tco(
     res = await db.execute(stmt)
     trips = res.scalars().all()
 
+    def _r(v: float | None, places: int) -> float | None:
+        return round(v, places) if v is not None else None
+
     results = []
     cum_ev = 0.0
     cum_ice = 0.0
@@ -2528,11 +2534,13 @@ async def get_ice_tco(
         distance = trip.distance_km or 0
         kwh = trip.kwh_consumed or 0
 
-        ev_cost = kwh * elec_price
+        # No paid rate and no country price: the EV cost is unknown, never 0 (review of #290).
+        ev_cost = kwh * elec_price if elec_price is not None else None
         ice_cost = (distance * ice_l_per_100km / 100) * petrol_price
-        savings = ice_cost - ev_cost
+        savings = ice_cost - ev_cost if ev_cost is not None else None
 
-        cum_ev += ev_cost
+        if ev_cost is not None:
+            cum_ev += ev_cost
         cum_ice += ice_cost
 
         results.append({
@@ -2540,10 +2548,10 @@ async def get_ice_tco(
             "start_date": trip.start_date.isoformat() if trip.start_date else None,
             "distance_km": round(distance, 1),
             "kwh_consumed": round(kwh, 2),
-            "ev_cost_eur": round(ev_cost, 3),
+            "ev_cost_eur": _r(ev_cost, 3),
             "ice_cost_eur": round(ice_cost, 3),
-            "savings_eur": round(savings, 3),
-            "cumulative_ev_cost_eur": round(cum_ev, 2),
+            "savings_eur": _r(savings, 3),
+            "cumulative_ev_cost_eur": round(cum_ev, 2) if elec_price is not None else None,
             "cumulative_ice_cost_eur": round(cum_ice, 2),
         })
 
@@ -2552,15 +2560,16 @@ async def get_ice_tco(
         "summary": {
             "total_trips": len(results),
             "total_distance_km": round(sum(t.distance_km or 0 for t in trips), 1),
-            "total_ev_cost_eur": round(cum_ev, 2),
+            "total_ev_cost_eur": round(cum_ev, 2) if elec_price is not None else None,
             "total_ice_cost_eur": round(cum_ice, 2),
-            "total_savings_eur": round(cum_ice - cum_ev, 2),
-            "electricity_price_eur_kwh": round(elec_price, 4),
+            "total_savings_eur": round(cum_ice - cum_ev, 2) if elec_price is not None else None,
+            "electricity_price_eur_kwh": _r(elec_price, 4),
             "petrol_price_eur_l": round(petrol_price, 3),
             "ice_l_per_100km": round(ice_l_per_100km, 1),
-            # Where the electricity rate comes from: paid_in_period | paid_last_90_days | country_average.
+            # Where the electricity rate comes from: paid_in_period | paid_last_90_days | country_average,
+            # or unavailable (no paid rate, no country price): then every EV cost and saving is None.
             "electricity_price_source": rate.source,
-            "country_electricity_price_eur_kwh": round(country_price, 4),
+            "country_electricity_price_eur_kwh": _r(country_price, 4),
             # The sessions the rate is made of (0 / 0.0 for the country average).
             "priced_sessions": rate.basis.rated_sessions if rate.basis else 0,
             "priced_kwh": round(rate.basis.priced_kwh, 2) if rate.basis else 0.0,

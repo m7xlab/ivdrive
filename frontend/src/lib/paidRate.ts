@@ -4,11 +4,13 @@
  * from the API; nothing here is a fallback price.
  */
 
-export type ElectricityPriceSource = "paid_in_period" | "paid_last_90_days" | "country_average";
+/** "unavailable": no paid rate and no country price, so the EV cost is unknown (never 0). */
+export type ElectricityPriceSource = "paid_in_period" | "paid_last_90_days" | "country_average" | "unavailable";
 
 /** The /analytics/ice-tco summary fields the savings banner reads. */
 export interface IceTcoRateSummary {
-  electricity_price_eur_kwh: number;
+  /** null when unavailable. */
+  electricity_price_eur_kwh: number | null;
   petrol_price_eur_l: number;
   /** Absent on an older backend: the banner then says only the rate, as before. */
   electricity_price_source?: ElectricityPriceSource;
@@ -16,7 +18,7 @@ export interface IceTcoRateSummary {
   priced_kwh?: number;
 }
 
-type Money = (amountEur: number, places?: number) => string;
+type Money = (amountEur: number | null, places?: number) => string;
 
 /** The text after "saved vs ICE": the electricity rate, where it comes from, and the petrol price. */
 export function savingsRateNote(s: IceTcoRateSummary, money: Money): string {
@@ -30,6 +32,8 @@ export function savingsRateNote(s: IceTcoRateSummary, money: Money): string {
       return `your average ${rate} from ${priced} vs ${petrol}`;
     case "paid_last_90_days":
       return `your last 90 days' average ${rate} from ${priced} vs ${petrol}`;
+    case "unavailable":
+      return `no electricity price known for your country vs ${petrol}: add charging prices to compare`;
     case "country_average":
       return `country average ${rate} vs ${petrol}: add charging prices to use what you pay`;
     default:

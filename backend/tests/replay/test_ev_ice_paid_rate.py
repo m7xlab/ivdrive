@@ -155,6 +155,39 @@ async def test_zero_kwh_sessions_and_sessions_outside_the_window_are_left_out(re
 
 
 @pytest.mark.asyncio
+async def test_no_country_price_and_no_paid_rate_leaves_the_ev_cost_unknown(replay_sessionmaker, vehicle_id):
+    """No CountryEconomics row: the EV cost is unknown, never priced at 0 €/kWh (review of #290)."""
+    user = await _owner(replay_sessionmaker, vehicle_id)
+    async with replay_sessionmaker() as s:
+        s.add(FuelPrice(country_code="LT", week_date=date(2026, 1, 5), fuel_type="Euro95", price_eur_liter=Decimal(str(PETROL))))
+        await s.commit()
+    await _charges(replay_sessionmaker, vehicle_id, (_at(6, 3), 10.0, None))
+    await _trips(replay_sessionmaker, vehicle_id, (_at(6, 4), 50.0, 10.0))
+
+    out = await _tco(replay_sessionmaker, vehicle_id, user, *JUNE)
+    summ = out["summary"]
+    assert summ["electricity_price_source"] == "unavailable"
+    assert summ["electricity_price_eur_kwh"] is None and summ["country_electricity_price_eur_kwh"] is None
+    assert summ["total_ev_cost_eur"] is None and summ["total_savings_eur"] is None
+    assert summ["total_ice_cost_eur"] == pytest.approx(6.00)          # the ICE side is still known
+    trip = out["trips"][0]
+    assert trip["ev_cost_eur"] is None and trip["savings_eur"] is None and trip["cumulative_ev_cost_eur"] is None
+    assert trip["ice_cost_eur"] == pytest.approx(6.0)
+
+
+@pytest.mark.asyncio
+async def test_no_country_price_still_uses_what_was_paid(replay_sessionmaker, vehicle_id):
+    user = await _owner(replay_sessionmaker, vehicle_id)
+    await _charges(replay_sessionmaker, vehicle_id, (_at(6, 3), 10.0, 4.0), (_at(6, 10), 10.0, 3.0))
+    await _trips(replay_sessionmaker, vehicle_id, (_at(6, 4), 20.0, 4.0))
+
+    summ = (await _tco(replay_sessionmaker, vehicle_id, user, *JUNE))["summary"]
+    assert summ["electricity_price_source"] == "paid_in_period"
+    assert summ["country_electricity_price_eur_kwh"] is None
+    assert summ["total_ev_cost_eur"] == pytest.approx(1.40)
+
+
+@pytest.mark.asyncio
 async def test_charging_page_average_agrees_with_the_ev_vs_ice_rate(replay_sessionmaker, vehicle_id):
     user = await _owner(replay_sessionmaker, vehicle_id)
     await _prices(replay_sessionmaker)

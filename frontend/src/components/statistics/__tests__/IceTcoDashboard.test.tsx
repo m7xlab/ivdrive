@@ -72,4 +72,25 @@ describe("EV vs ICE savings banner says where the electricity price comes from",
     expect(text).toMatch(/country average .*0\.200\/kWh vs .*1\.50\/L: add charging prices to use what you pay/);
     expect(text).not.toContain("your average");
   });
+
+  it("no known price: the saving is unknown, never a full ICE cost saved at 0 €/kWh (review of #290)", async () => {
+    getIceTco.mockResolvedValue({
+      trips: [{
+        trip_id: 1, start_date: "2026-06-04T10:00:00Z", distance_km: 50, kwh_consumed: 10, ev_cost_eur: null,
+        ice_cost_eur: 6, savings_eur: null, cumulative_ev_cost_eur: null, cumulative_ice_cost_eur: 6,
+      }],
+      summary: {
+        total_trips: 1, total_distance_km: 50, total_ev_cost_eur: null, total_ice_cost_eur: 6, total_savings_eur: null,
+        electricity_price_eur_kwh: null, electricity_price_source: "unavailable", petrol_price_eur_l: 1.5,
+        priced_sessions: 0, priced_kwh: 0,
+      },
+    });
+    act(() => root.render(<IceTcoDashboard vehicleId="v1" dateRange={range} />));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    const banner = (host.querySelector("[data-ice-tco-rate]")?.textContent ?? "").replace(/\s+/g, " ");
+    expect(banner).toContain("Savings vs ICE unknown");
+    expect(banner).toMatch(/no electricity price known for your country vs .*1\.50\/L: add charging prices to compare/);
+    expect(banner).not.toContain("saved vs ICE");
+    expect(host.textContent).not.toMatch(/0\.000\/kWh/);
+  });
 });

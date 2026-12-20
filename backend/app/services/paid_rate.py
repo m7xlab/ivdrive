@@ -14,7 +14,8 @@ EV vs ICE picks its electricity rate in this order:
                         least MIN_PRICED_SHARE of the window's charged kWh;
   2. paid_last_90_days - otherwise the same average over the 90 days before the window's end,
                         under the same two conditions;
-  3. country_average  - otherwise the national average household price (CountryEconomics).
+  3. country_average  - otherwise the national average household price (CountryEconomics);
+  4. unavailable      - no country price either: the rate is None (unknown, never 0).
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ from app.services.charging_plans import load_user_plans, plan_costs_for_sessions
 SOURCE_PAID_IN_PERIOD = "paid_in_period"
 SOURCE_PAID_LAST_90_DAYS = "paid_last_90_days"
 SOURCE_COUNTRY_AVERAGE = "country_average"
+SOURCE_UNAVAILABLE = "unavailable"   # no paid rate and no country price: the rate is unknown
 
 # A paid average stands for the window only when it rests on at least two rated sessions and
 # they cover at least half of the energy charged in it. One receipt (a single motorway DC stop)
@@ -120,19 +122,21 @@ def weighted_paid_rate(rows: Iterable[tuple[float | None, float | None]]) -> Pai
 
 @dataclass(frozen=True)
 class ElectricityRate:
-    eur_per_kwh: float
-    source: str                # paid_in_period | paid_last_90_days | country_average
+    eur_per_kwh: float | None  # None only for the unavailable source
+    source: str                # paid_in_period | paid_last_90_days | country_average | unavailable
     basis: PaidRate | None     # the sessions the paid rate came from; None for the country average
 
 
 def choose_electricity_rate(
-    in_period: PaidRate, last_90_days: PaidRate | None, country_eur_per_kwh: float
+    in_period: PaidRate, last_90_days: PaidRate | None, country_eur_per_kwh: float | None
 ) -> ElectricityRate:
-    """The paid average in the window, else over the last 90 days, else the country average."""
+    """The paid average in the window, else over the last 90 days, else the country average, else unknown."""
     if in_period.is_sufficient():
         return ElectricityRate(float(in_period.eur_per_kwh), SOURCE_PAID_IN_PERIOD, in_period)
     if last_90_days is not None and last_90_days.is_sufficient():
         return ElectricityRate(float(last_90_days.eur_per_kwh), SOURCE_PAID_LAST_90_DAYS, last_90_days)
+    if country_eur_per_kwh is None:
+        return ElectricityRate(None, SOURCE_UNAVAILABLE, None)
     return ElectricityRate(float(country_eur_per_kwh), SOURCE_COUNTRY_AVERAGE, None)
 
 
@@ -173,7 +177,7 @@ async def electricity_rate_for_window(
     vehicle_id: UUID,
     start: datetime | None,
     end: datetime | None,
-    country_eur_per_kwh: float,
+    country_eur_per_kwh: float | None,
     now: datetime | None = None,
 ) -> tuple[ElectricityRate, PaidRate]:
     """(the chosen rate, the window's own paid average). The 90 days end at `end`, or now."""

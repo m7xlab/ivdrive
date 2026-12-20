@@ -6,6 +6,7 @@ from app.services.paid_rate import (
     SOURCE_COUNTRY_AVERAGE,
     SOURCE_PAID_IN_PERIOD,
     SOURCE_PAID_LAST_90_DAYS,
+    SOURCE_UNAVAILABLE,
     choose_electricity_rate,
     weighted_paid_rate,
 )
@@ -47,3 +48,11 @@ def test_rate_preference_period_then_90_days_then_country():
     fallback = choose_electricity_rate(one, thin, 0.2)
     assert (fallback.source, fallback.eur_per_kwh, fallback.basis) == (SOURCE_COUNTRY_AVERAGE, 0.2, None)
     assert choose_electricity_rate(one, None, 0.2).source == SOURCE_COUNTRY_AVERAGE
+
+
+def test_no_country_price_is_unknown_not_zero():
+    one = weighted_paid_rate([(10.0, 4.0)])
+    unknown = choose_electricity_rate(one, None, None)
+    assert (unknown.source, unknown.eur_per_kwh, unknown.basis) == (SOURCE_UNAVAILABLE, None, None)
+    good = weighted_paid_rate([(10.0, 4.0), (10.0, 3.0)])
+    assert choose_electricity_rate(good, None, None).source == SOURCE_PAID_IN_PERIOD

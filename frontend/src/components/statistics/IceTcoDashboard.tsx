@@ -41,10 +41,11 @@ interface IceTcoTrip {
   start_date: string | null;
   distance_km: number;
   kwh_consumed: number;
-  ev_cost_eur: number;
+  // null when no electricity price is known (source "unavailable"): unknown, never 0.
+  ev_cost_eur: number | null;
   ice_cost_eur: number;
-  savings_eur: number;
-  cumulative_ev_cost_eur: number;
+  savings_eur: number | null;
+  cumulative_ev_cost_eur: number | null;
   cumulative_ice_cost_eur: number;
 }
 
@@ -53,9 +54,9 @@ interface IceTcoResponse {
   summary: IceTcoRateSummary & {
     total_trips: number;
     total_distance_km: number;
-    total_ev_cost_eur: number;
+    total_ev_cost_eur: number | null;
     total_ice_cost_eur: number;
-    total_savings_eur: number;
+    total_savings_eur: number | null;
   };
 }
 
@@ -101,15 +102,15 @@ export function IceTcoDashboard({ vehicleId, dateRange }: { vehicleId: string; d
   // Cumulative chart data
   const cumulativeData = data.trips.map((t) => ({
     date: t.start_date ? new Date(t.start_date).toLocaleDateString() : "?",
-    "EV Cumulative": fromEur(t.cumulative_ev_cost_eur) ?? 0,
+    "EV Cumulative": fromEur(t.cumulative_ev_cost_eur),
     "ICE Cumulative": fromEur(t.cumulative_ice_cost_eur) ?? 0,
   }));
 
   // Per-trip savings
   const savingsData = data.trips.slice(-30).map((t) => ({
     date: t.start_date ? new Date(t.start_date).toLocaleDateString() : "?",
-    savings: fromEur(t.savings_eur) ?? 0,
-    ev: fromEur(t.ev_cost_eur) ?? 0,
+    savings: fromEur(t.savings_eur),
+    ev: fromEur(t.ev_cost_eur),
     ice: fromEur(t.ice_cost_eur) ?? 0,
   }));
 
@@ -119,7 +120,7 @@ export function IceTcoDashboard({ vehicleId, dateRange }: { vehicleId: string; d
       <StatGrid cols={4}>
         <StatCard label="Trips Analyzed" icon={Route} value={summary.total_trips} />
         <StatCard label="Total Distance" icon={MapPin} value={formatDistance(summary.total_distance_km, 1)} />
-        <StatCard label="EV Cost" icon={Zap} tone="driving" value={formatMoneyFromEur(summary.total_ev_cost_eur)} />
+        <StatCard label="EV Cost" icon={Zap} tone="driving" value={summary.total_ev_cost_eur != null ? formatMoneyFromEur(summary.total_ev_cost_eur) : null} />
         <StatCard label="ICE Cost" icon={Fuel} tone="danger" accent="text-iv-red" value={formatMoneyFromEur(summary.total_ice_cost_eur)} />
       </StatGrid>
 
@@ -127,9 +128,12 @@ export function IceTcoDashboard({ vehicleId, dateRange }: { vehicleId: string; d
       <Panel padding="compact" className="text-center">
         <p className="flex flex-wrap items-baseline justify-center gap-x-2 gap-y-1">
           <PiggyBank size={18} className="self-center text-iv-green" aria-hidden="true" />
-          <span className="iv-stat-value text-3xl font-semibold text-iv-green">{formatMoneyFromEur(summary.total_savings_eur)}</span>
+          {summary.total_savings_eur != null && (
+            <span className="iv-stat-value text-3xl font-semibold text-iv-green">{formatMoneyFromEur(summary.total_savings_eur)}</span>
+          )}
           <span className="text-sm text-iv-muted tabular-nums" data-ice-tco-rate={summary.electricity_price_source ?? ""}>
-            saved vs ICE ({savingsRateNote(summary, (v, places) => formatMoneyFromEur(v, places))})
+            {summary.total_savings_eur != null ? "saved vs ICE " : "Savings vs ICE unknown "}
+            ({savingsRateNote(summary, (v, places) => formatMoneyFromEur(v, places))})
           </span>
         </p>
       </Panel>
