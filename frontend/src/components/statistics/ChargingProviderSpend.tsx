@@ -251,51 +251,54 @@ export function ChargingProviderSpend({ byProvider, periods, periodUnit }: Charg
         </p>
       </Panel>
 
-      <div className={stacked.length > 0 ? "grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]" : undefined}>
-        <Panel title="Share of spend" icon={PieChartIcon} iconClassName="text-iv-green">
-          {donut}
-          <ul className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
-            {pieData.map((d) => (
-              <li key={d.key} className="flex min-w-0 items-center gap-1.5 text-iv-muted">
-                <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: rowColor(d.key) }} aria-hidden />
-                <span className="truncate">{d.name}</span>
-                <span className="ml-auto tabular-nums text-iv-text">{totalSpend > 0 ? ((d.value / totalSpend) * 100).toFixed(0) : 0}%</span>
-              </li>
-            ))}
-          </ul>
-        </Panel>
-        {stacked.length > 0 && (
-          <Panel title="Spend over time by provider" icon={BarChart3} iconClassName="text-iv-green">
-            <div className="h-[300px] w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={stacked} margin={chartMargin()}>
-                  <CartesianGrid {...chartGrid} />
-                  <XAxis dataKey="label" {...chartAxis} />
-                  <YAxis {...chartValueAxis} width={56} tickFormatter={(v: number) => formatMoneyFromEur(v, 0)} />
-                  <Tooltip
-                    {...chartBarTooltip}
-                    formatter={(value: number, name: string) => [formatMoneyFromEur(value), name]}
-                  />
-                  <Legend {...chartLegend} formatter={(value: string) => <span className="text-iv-muted">{value}</span>} />
-                  {series.map((s, i) => (
-                    <Bar
-                      key={s.key}
-                      dataKey={seriesDataKey(s.key)}
-                      name={s.name}
-                      stackId="spend"
-                      fill={rowColor(s.key)}
-                      stroke="var(--iv-charcoal)"
-                      strokeWidth={1}
-                      radius={i === series.length - 1 ? BAR_RADIUS : undefined}
-                      {...seriesMotion(reducedMotion)}
-                    />
-                  ))}
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
+      {/* Shares need money: with only 0-cost prices (free chargers) the table alone says it all. */}
+      {totalSpend > 0 && (
+        <div className={stacked.length > 0 ? "grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]" : undefined}>
+          <Panel title="Share of spend" icon={PieChartIcon} iconClassName="text-iv-green">
+            {donut}
+            <ul className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
+              {pieData.map((d) => (
+                <li key={d.key} className="flex min-w-0 items-center gap-1.5 text-iv-muted">
+                  <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: rowColor(d.key) }} aria-hidden />
+                  <span className="truncate">{d.name}</span>
+                  <span className="ml-auto tabular-nums text-iv-text">{totalSpend > 0 ? ((d.value / totalSpend) * 100).toFixed(0) : 0}%</span>
+                </li>
+              ))}
+            </ul>
           </Panel>
-        )}
-      </div>
+          {stacked.length > 0 && (
+            <Panel title="Spend over time by provider" icon={BarChart3} iconClassName="text-iv-green">
+              <div className="h-[300px] w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={stacked} margin={chartMargin()}>
+                    <CartesianGrid {...chartGrid} />
+                    <XAxis dataKey="label" {...chartAxis} />
+                    <YAxis {...chartValueAxis} width={56} tickFormatter={(v: number) => formatMoneyFromEur(v, 0)} />
+                    <Tooltip
+                      {...chartBarTooltip}
+                      formatter={(value: number, name: string) => [formatMoneyFromEur(value), name]}
+                    />
+                    <Legend {...chartLegend} formatter={(value: string) => <span className="text-iv-muted">{value}</span>} />
+                    {series.map((s, i) => (
+                      <Bar
+                        key={s.key}
+                        dataKey={seriesDataKey(s.key)}
+                        name={s.name}
+                        stackId="spend"
+                        fill={rowColor(s.key)}
+                        stroke="var(--iv-charcoal)"
+                        strokeWidth={1}
+                        radius={i === series.length - 1 ? BAR_RADIUS : undefined}
+                        {...seriesMotion(reducedMotion)}
+                      />
+                    ))}
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </Panel>
+          )}
+        </div>
+      )}
     </div>
   );
 }

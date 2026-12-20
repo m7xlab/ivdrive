@@ -144,6 +144,17 @@ describe("Spend by provider", () => {
     expect(host.querySelector('[data-section-collapsed="Spend by provider"]')?.textContent).toContain("needs a paid amount");
   });
 
+  it("free charging (priced at 0) still shows the table, without empty share charts (review of #288)", async () => {
+    await renderWith(withProviders([
+      provider("ProviderF", { total_paid: 0, priced_sessions: 4, avg_eur_per_kwh: 0, min_eur_per_kwh: 0, max_eur_per_kwh: 0 }),
+    ]));
+    const section = host.querySelector("[data-provider-spend]");
+    expect(section).not.toBeNull();
+    expect(section!.querySelector('[data-provider-row="ProviderF"]')?.textContent).toContain("€0.00");
+    expect(section!.textContent).not.toContain("Share of spend");
+    expect(host.querySelector('[data-section-collapsed="Spend by provider"]')).toBeNull();
+  });
+
   it("the place table collapses to one line when every place is Unknown", async () => {
     await renderWith(withProviders(
       [provider("ProviderA")],

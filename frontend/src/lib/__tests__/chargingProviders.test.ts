@@ -47,6 +47,11 @@ describe("providerSpendState", () => {
     expect(providerSpendState([prov("ProviderA", { total_paid: 0, priced_sessions: 0 })]).kind).toBe("no-prices");
     expect(providerSpendState([prov("ProviderA"), prov(UNSPECIFIED_PROVIDER_KEY)]).kind).toBe("ready");
   });
+
+  it("a real paid figure of 0 (free charger) is a price, not missing data (review of #288)", () => {
+    const free = prov("ProviderF", { total_paid: 0, priced_sessions: 3, avg_eur_per_kwh: 0, min_eur_per_kwh: 0, max_eur_per_kwh: 0 });
+    expect(providerSpendState([free]).kind).toBe("ready");
+  });
 });
 
 describe("shares and coverage", () => {

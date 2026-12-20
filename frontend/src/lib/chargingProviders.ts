@@ -52,7 +52,8 @@ export function providerSpendState(rows: ProviderTotals[] | undefined): Provider
   if (list.length === 0) return { kind: "empty" };
   const named = list.filter((r) => r.provider_key !== UNSPECIFIED_PROVIDER_KEY);
   if (named.length === 0) return { kind: "no-providers" };
-  if (named.every((r) => r.total_paid <= 0)) return { kind: "no-prices" };
+  // Coverage, not the amount: a real paid figure of 0 (a free charger, a 0 €/kWh plan) is a price.
+  if (named.every((r) => r.priced_sessions <= 0)) return { kind: "no-prices" };
   return { kind: "ready" };
 }
 
