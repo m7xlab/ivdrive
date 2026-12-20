@@ -28,6 +28,8 @@ import { isLiveWindow, usePolledData } from "@/lib/hooks/use-polled-data";
 import { energyBreakdown, type EnergyBreakdown, type PlanState, type SessionEnergy } from "@/lib/chargingBreakdown";
 import { keepLastGood, type LastGoodSlot } from "@/lib/lastGood";
 import { SectionCollapsed, SectionFailed } from "./StatSection";
+import { allPlacesUnknown, type ProviderPeriod, type ProviderTotals } from "@/lib/chargingProviders";
+import { ChargingProviderSpend } from "./ChargingProviderSpend";
 
 export interface ChargingStatisticsDashboardProps {
   vehicleId: string;
@@ -93,6 +95,10 @@ interface Economics {
     overage_rate_eur: number | null;
     sessions_count: number;
   }>;
+  // Spend per charging provider (name variants grouped) and per period for the stacked chart.
+  by_provider?: ProviderTotals[];
+  provider_periods?: ProviderPeriod[];
+  provider_period_unit?: string;
 }
 
 const PLAN_COLORS = [CHART_COLORS.charging, CHART_COLORS.driving, "#f59e0b", "#818cf8", "#fb7185", CHART_COLORS.neutral];
@@ -246,6 +252,8 @@ export function ChargingStatisticsDashboard({
   const pieTotal = breakdown.kind === "plans" ? breakdown.totalKwh : 0;
   const usage = economics?.subscription_usage ?? [];
   const byPlace = economics?.by_place ?? [];
+  // Every session at an Unknown place: one quiet line instead of a one-row "Unknown" table.
+  const placesAllUnknown = allPlacesUnknown(byPlace);
   const split = economics?.kwh_split;
   const splitTotal = split ? split.priced_kwh + split.estimated_kwh + split.unpriced_kwh : 0;
   const splitRows = split
@@ -299,6 +307,12 @@ export function ChargingStatisticsDashboard({
           context="vs public walk-up rate"
         />
       </StatGrid>
+
+      <ChargingProviderSpend
+        byProvider={economics?.by_provider}
+        periods={economics?.provider_periods}
+        periodUnit={economics?.provider_period_unit}
+      />
 
       {pieData.length > 0 && (
         <Panel title="Energy by charging plan" icon={PieChart} iconClassName="text-iv-green">
@@ -391,7 +405,15 @@ export function ChargingStatisticsDashboard({
         </Panel>
       )}
 
-      {byPlace.length > 0 && (
+      {placesAllUnknown ? (
+        <p data-places-unknown="" className="px-1 text-sm text-iv-muted">
+          Link sessions to charging places in{" "}
+          <Link href="/settings" className="text-iv-green underline-offset-2 hover:underline">
+            Settings → Energy
+          </Link>{" "}
+          to see cost by place.
+        </p>
+      ) : byPlace.length > 0 && (
         <Panel title="Cost by charging place" icon={MapPin} iconClassName="text-iv-green" padding="none" className="pt-5 sm:pt-6 [&>header]:px-5 sm:[&>header]:px-6">
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
