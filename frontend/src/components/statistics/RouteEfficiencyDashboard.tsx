@@ -2,8 +2,9 @@
 
 import { useState, useEffect } from "react";
 import { api } from "@/lib/api";
-import { Map, Route } from "lucide-react";
+import { Map } from "lucide-react";
 import { Panel, PanelLoading } from "@/components/ui/Panel";
+import { SectionCollapsed, SectionFailed } from "./StatSection";
 import { axisLabel, chartAxis, chartBarTooltip, chartGrid, chartValueAxis, seriesMotion } from "@/lib/chartTheme";
 import { usePrefersReducedMotion } from "@/lib/hooks/use-reduced-motion";
 import {
@@ -62,15 +63,16 @@ export function RouteEfficiencyDashboard({ vehicleId, dateRange }: { vehicleId: 
   }, [vehicleId, dateRange]);
 
   if (loading) {
-    return <PanelLoading className="mt-6" />;
+    return <PanelLoading />;
   }
 
-  if (!data || data.routes.length === 0) {
-    return (
-      <Panel title="Route Efficiency Profiling" icon={Route} iconClassName="text-iv-muted" className="mt-6">
-        <p className="text-sm text-iv-muted">Not enough trips with location data for route analysis.</p>
-      </Panel>
-    );
+  // The request failed (data never arrived): say so instead of claiming the period lacks data.
+  if (!data) {
+    return <SectionFailed title="Route efficiency" />;
+  }
+
+  if (data.routes.length === 0) {
+    return <SectionCollapsed title="Route efficiency" needs="repeated trips between the same places in this period" />;
   }
 
   // Truncate route label to first line (street name only), cap length
@@ -98,7 +100,7 @@ export function RouteEfficiencyDashboard({ vehicleId, dateRange }: { vehicleId: 
   };
 
   return (
-    <div className="space-y-6 mt-6">
+    <div className="space-y-6">
       <Panel
         title="Route Efficiency Profiling"
         icon={Map}

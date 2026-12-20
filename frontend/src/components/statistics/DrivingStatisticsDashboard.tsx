@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { format, parseISO } from "date-fns";
 import { Route, Zap, BatteryCharging, Timer, History, CalendarDays, BarChart3 } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
@@ -8,7 +8,8 @@ import { api } from "@/lib/api";
 import type { TimelineRange } from "./StatisticsShell";
 import { calculateStatisticsLimit } from "@/lib/periodLimit";
 import { useLocale } from "@/lib/locale";
-import { Panel, PanelBadge, PanelEmpty, PanelLoading } from "@/components/ui/Panel";
+import { Panel, PanelBadge, PanelLoading } from "@/components/ui/Panel";
+import { SectionCollapsed, SectionFailed } from "./StatSection";
 import { StatCard, StatGrid } from "@/components/ui/StatCard";
 import type { StatTone } from "@/lib/statStyle";
 import { cn } from "@/lib/cn";
@@ -32,6 +33,8 @@ export interface DrivingStatisticsDashboardProps {
   vehicleId: string;
   dateRange: TimelineRange;
   period?: "day" | "week" | "month" | "year";
+  /** Drawn after the daily chart and before the history table (the Driving page puts the odometer here). */
+  odometer?: ReactNode;
 }
 
 interface StatisticsRow {
@@ -170,6 +173,7 @@ export function DrivingStatisticsDashboard({
   vehicleId,
   dateRange,
   period = "day",
+  odometer,
 }: DrivingStatisticsDashboardProps) {
   const { formatDistance } = useLocale();
 
@@ -188,20 +192,12 @@ export function DrivingStatisticsDashboard({
   const { data, loading } = usePolledData(`${vehicleId}|${period}|${fromISO}|${toISO}`, fetchData, isLiveWindow(toISO));
   const rows = data ?? [];
 
-  if (loading) {
-    return <PanelLoading />;
-  }
-
-  const latestData = rows.length > 0 ? rows[0] : null;
-  const historicalData = rows.length > 1 ? rows.slice(1) : [];
-
-  if (!latestData) {
-    return <PanelEmpty icon={CalendarDays}>No data for the selected period.</PanelEmpty>;
-  }
-
-  const bars = drivingChartRows(rows, period === "day" ? { from: dateRange.from, to: dateRange.to } : undefined);
-
-  const latestStats = [
+  const latestData = !loading && rows.length > 0 ? rows[0] : null;
+  const historicalData = latestData && rows.length > 1 ? rows.slice(1) : [];
+  const bars = latestData
+    ? drivingChartRows(rows, period === "day" ? { from: dateRange.from, to: dateRange.to } : undefined)
+    : [];
+  const latestStats = latestData ? [
     {
       label: "Distance",
       value: formatDistance(latestData.total_distance_km, 1),
@@ -230,35 +226,47 @@ export function DrivingStatisticsDashboard({
       icon: Timer,
       tone: "charging" as StatTone,
     },
-  ];
+  ] : [];
 
+  // One layout for every state, so the odometer keeps its place (and stays mounted, fetching in
+  // parallel) while the statistics load, fail or come back empty (review of #284).
   return (
     <div className="space-y-6">
-      {/* Latest period */}
-      <Panel
-        title={formatPeriodLabel(latestData.period, period)}
-        icon={CalendarDays}
-        meta={<PanelBadge>Latest</PanelBadge>}
-      >
-        <StatGrid cols={4}>
-          {latestStats.map((stat) => (
-            <StatCard
-              key={stat.label}
-              label={stat.label}
-              icon={stat.icon}
-              tone={stat.tone}
-              accent="text-iv-text"
-              value={stat.value}
-              context={stat.subValue}
-            />
-          ))}
-        </StatGrid>
-      </Panel>
+      {loading ? (
+        <PanelLoading />
+      ) : !latestData ? (
+        data == null ? (
+          <SectionFailed title="Driving summary" />
+        ) : (
+          <SectionCollapsed title="Driving summary" needs="at least one drive in this period" />
+        )
+      ) : (
+        <Panel
+          title={formatPeriodLabel(latestData.period, period)}
+          icon={CalendarDays}
+          meta={<PanelBadge>Latest</PanelBadge>}
+        >
+          <StatGrid cols={4}>
+            {latestStats.map((stat) => (
+              <StatCard
+                key={stat.label}
+                label={stat.label}
+                icon={stat.icon}
+                tone={stat.tone}
+                accent="text-iv-text"
+                value={stat.value}
+                context={stat.subValue}
+              />
+            ))}
+          </StatGrid>
+        </Panel>
+      )}
 
-      {bars.length > 1 && <DailyDrivingChart bars={bars} period={period} />}
+      {bars.length > 1 ? <DailyDrivingChart bars={bars} period={period} /> : null}
 
-      {/* Historical Data */}
-      {historicalData.length > 0 && (
+      {odometer}
+
+      {historicalData.length > 0 ? (
         <Panel title="Historical Data" icon={History} padding="default">
           <div className="-mx-2 overflow-x-auto">
             <table className="w-full min-w-[32rem] text-sm">
@@ -286,7 +294,7 @@ export function DrivingStatisticsDashboard({
             </table>
           </div>
         </Panel>
-      )}
+      ) : null}
     </div>
   );
 }

@@ -15,6 +15,7 @@ import {
 } from "recharts";
 
 import { Panel, PanelLoading } from "@/components/ui/Panel";
+import { SectionCollapsed, SectionFailed } from "./StatSection";
 import {
   axisLabel,
   BAR_RADIUS,
@@ -73,17 +74,16 @@ export function HVACIsolationDashboard({ vehicleId, dateRange }: { vehicleId: st
   }, [vehicleId, fromISO, toISO]);
 
   if (loading) {
-    return <PanelLoading className="mt-6" />;
+    return <PanelLoading />;
   }
 
-  if (!data || data.metrics.length === 0) {
-    return (
-      <Panel title="HVAC & Auxiliary Power Isolation" icon={ThermometerSnowflake} iconClassName="text-iv-muted" className="mt-6">
-        <p className="text-sm text-iv-muted">
-          Not enough trips to calculate HVAC costs across temperature brackets.
-        </p>
-      </Panel>
-    );
+  // The request failed (data never arrived): say so instead of claiming the period lacks data.
+  if (!data) {
+    return <SectionFailed title="HVAC isolation" />;
+  }
+
+  if (data.metrics.length === 0) {
+    return <SectionCollapsed title="HVAC isolation" needs="trips in both cold and mild weather at similar speeds in this period" />;
   }
 
   // Format data for Recharts
@@ -97,7 +97,7 @@ export function HVACIsolationDashboard({ vehicleId, dateRange }: { vehicleId: st
   }));
 
   return (
-    <div className="space-y-6 mt-6">
+    <div className="space-y-6">
       <Panel title="HVAC & Auxiliary Power Isolation" icon={ThermometerSnowflake} subtitle={data.summary}>
         <div className="h-80 w-full">
           <ResponsiveContainer width="100%" height="100%">

@@ -87,6 +87,6 @@ describe("MileageKMDashboard live refresh", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
     await act(async () => { fail(new Error("network")); await vi.advanceTimersByTimeAsync(0); });
     expect(host.querySelector(".recharts-responsive-container")).toBe(chart);
-    expect(host.textContent).not.toContain("No odometer data");
+    expect(host.querySelector("[data-section-collapsed]")).toBeNull();
   });
 });

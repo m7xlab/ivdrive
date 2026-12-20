@@ -27,6 +27,7 @@ import { usePrefersReducedMotion } from "@/lib/hooks/use-reduced-motion";
 import { isLiveWindow, usePolledData } from "@/lib/hooks/use-polled-data";
 import { energyBreakdown, type EnergyBreakdown, type PlanState, type SessionEnergy } from "@/lib/chargingBreakdown";
 import { keepLastGood, type LastGoodSlot } from "@/lib/lastGood";
+import { SectionCollapsed, SectionFailed } from "./StatSection";
 
 export interface ChargingStatisticsDashboardProps {
   vehicleId: string;
@@ -259,6 +260,19 @@ export function ChargingStatisticsDashboard({
     return <PanelLoading />;
   }
 
+  // Nothing charged in the period and no session from the economics endpoint: one quiet line
+  // instead of four "—" tiles and an empty chart.
+  const hasSessions = totalCharges > 0 || totalEnergy > 0 || (economics?.sessions?.length ?? 0) > 0 || (economics?.by_plan?.length ?? 0) > 0;
+  // A failed load is said as such, never as "no session": the statistics call failed (no data at
+  // all), or nothing was charged and the economics call failed too (keepLastGood gives null).
+  if (data == null || (!hasSessions && economics == null)) {
+    return <SectionFailed title="Charging sessions" />;
+  }
+  if (!hasSessions) {
+    return <SectionCollapsed title="Charging sessions" needs="a charging session in this period" />;
+  }
+  const hasPeriodEnergy = chartData.some((d) => d.energy_kwh > 0);
+
   return (
     <div className="space-y-6">
       <p className="text-sm text-iv-muted">
@@ -476,10 +490,8 @@ export function ChargingStatisticsDashboard({
         </Panel>
       )}
 
-      <Panel title="Energy charged by period" icon={BarChart3} iconClassName="text-iv-green">
-        {chartData.length === 0 ? (
-          <div className="py-8 text-center text-sm text-iv-muted">No charging data in the selected period.</div>
-        ) : (
+      {hasPeriodEnergy ? (
+        <Panel title="Energy charged by period" icon={BarChart3} iconClassName="text-iv-green">
           <div className="h-[280px] w-full">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={chartData} margin={chartMargin({ yLabel: true })}>
@@ -494,8 +506,10 @@ export function ChargingStatisticsDashboard({
               </BarChart>
             </ResponsiveContainer>
           </div>
-        )}
-      </Panel>
+        </Panel>
+      ) : (
+        <SectionCollapsed title="Energy charged by period" needs="a charge with metered energy in this period" />
+      )}
     </div>
   );
 }

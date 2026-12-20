@@ -16,7 +16,8 @@ import { api } from "@/lib/api";
 import { calculateStatisticsLimit } from "@/lib/periodLimit";
 import type { TimelineRange } from "./StatisticsShell";
 import { useLocale } from "@/lib/locale";
-import { Panel, PanelEmpty, PanelLoading } from "@/components/ui/Panel";
+import { Panel, PanelLoading } from "@/components/ui/Panel";
+import { SectionCollapsed, SectionFailed } from "./StatSection";
 import { CHART_COLORS, chartAxis, chartGrid, chartTooltip, chartValueAxis, lineSeries, seriesMotion } from "@/lib/chartTheme";
 import { usePrefersReducedMotion } from "@/lib/hooks/use-reduced-motion";
 import { isLiveWindow, usePolledData } from "@/lib/hooks/use-polled-data";
@@ -76,8 +77,12 @@ export function MileageKMDashboard({ vehicleId, dateRange }: MileageKMDashboardP
     windowCalendarDays(dateRange.from, dateRange.to),
   );
 
+  if (data == null) {
+    return <SectionFailed title="Odometer" />;
+  }
+
   if (series.readings === 0) {
-    return <PanelEmpty icon={Gauge}>No odometer data for this period.</PanelEmpty>;
+    return <SectionCollapsed title="Odometer" needs="odometer readings in this period" />;
   }
 
   const horizon = series.horizonDays;
@@ -90,7 +95,7 @@ export function MileageKMDashboard({ vehicleId, dateRange }: MileageKMDashboardP
 
   return (
     <div className="space-y-6">
-      <Panel title={`Mileage (${distanceLabel})`} icon={Gauge}>
+      <Panel title={`Odometer (${distanceLabel})`} icon={Gauge}>
         <div className="h-[320px]">
           <ResponsiveContainer width="100%" height="100%">
             <LineChart

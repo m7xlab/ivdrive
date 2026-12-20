@@ -27,7 +27,6 @@ import {
   ReferenceArea,
   CartesianGrid,
   ComposedChart,
-  Legend,
 } from "recharts";
 import { api } from "@/lib/api";
 import { Panel, PanelBadge, SectionHeading } from "@/components/ui/Panel";
@@ -37,13 +36,12 @@ import {
   CHART_COLORS,
   chartAxis,
   chartGrid,
-  chartLegend,
   chartTooltip,
   chartValueAxis,
   seriesMotion,
 } from "@/lib/chartTheme";
 import { usePrefersReducedMotion } from "@/lib/hooks/use-reduced-motion";
-import { Clock, ThermometerSnowflake, Bolt, MapPin, Cloud } from "lucide-react";
+import { Clock, Bolt, MapPin, Cloud } from "lucide-react";
 import { cn } from "@/lib/cn";
 import type { TimelineRange } from "./StatisticsShell";
 import { formatSmartDuration } from "@/lib/format";
@@ -64,16 +62,6 @@ interface PulseData {
   is_online: boolean;
   charging_power_kw: number;
   remaining_charge_time_min: number;
-}
-
-// ─── Winter Efficiency ──────────────────────────────────────────────
-interface ClimatePenaltyRow {
-  temperature: number;
-  states: Record<string, { avg_kwh_100km: number | null; trip_count: number }>;
-}
-interface ClimatePenaltyData {
-  by_temperature: ClimatePenaltyRow[];
-  summary: string;
 }
 
 // ─── Series colours (shared chart theme) ────────────────────────────
@@ -314,7 +302,6 @@ export function CarOverviewDashboard({
   const [batteryTemp, setBatteryTemp] = useState<Array<{ time: string; battery_temperature: number }>>([]);
   const [outsideTemp, setOutsideTemp] = useState<Array<{ time: string; outside_temp_celsius: number }>>([]);
   const [pulse, setPulse] = useState<PulseData | null>(null);
-  const [climatePenalty, setClimatePenalty] = useState<ClimatePenaltyData | null>(null);
 
   const abortControllerRef = useRef<AbortController | null>(null);
 
@@ -344,9 +331,8 @@ export function CarOverviewDashboard({
           api.getElectricConsumption(vehicleId, 10000, fromISO, toISOVal, controller.signal),
           api.getVampireDrain(vehicleId, controller.signal),
           api.getAnalyticsPulse(vehicleId),
-          api.getClimatePenalty(vehicleId, { fromDate: fromISO, toDate: toISOVal }),
         ]);
-        const [b, r, c, bands, range100, wltp, eff, lStep, rStep, oTemp, bTemp, elecCons, vd, pulseData, climPen] = results.map((res) => res.status === "fulfilled" ? res.value : null);
+        const [b, r, c, bands, range100, wltp, eff, lStep, rStep, oTemp, bTemp, elecCons, vd, pulseData] = results.map((res) => res.status === "fulfilled" ? res.value : null);
         setBattery(b ?? []);
         setRange(r ?? []);
         setCharging(c ?? []);
@@ -361,7 +347,6 @@ export function CarOverviewDashboard({
         setBatteryTemp(bTemp ?? []);
         setVampireDrain(vd ?? null);
         setPulse(pulseData ?? null);
-        setClimatePenalty(climPen ?? null);
       } finally {
         clearTimeout(timeoutId);
         setLoading(false);
@@ -1244,55 +1229,6 @@ export function CarOverviewDashboard({
             </div>
           </div>
         </div>
-      </Panel>
-
-      {/* Period summary (existing stats table + bar charts when available) */}
-      {/* ── Climate Penalty (the Panel title is the section label) ── */}
-      <Panel
-        title="Climate Penalty"
-        icon={ThermometerSnowflake}
-        subtitle={climatePenalty?.summary || "Analyzing climate data..."}
-      >
-        {climatePenalty?.by_temperature && climatePenalty.by_temperature.length > 0 ? (
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart
-                data={climatePenalty.by_temperature.map(row => ({
-                  temperature: row.temperature,
-                  HEATING: row.states.HEATING?.avg_kwh_100km != null ? kwhPer100kmToDisplay(row.states.HEATING.avg_kwh_100km, unitSystem) : null,
-                  COOLING: row.states.COOLING?.avg_kwh_100km != null ? kwhPer100kmToDisplay(row.states.COOLING.avg_kwh_100km, unitSystem) : null,
-                  OFF: row.states.OFF?.avg_kwh_100km != null ? kwhPer100kmToDisplay(row.states.OFF.avg_kwh_100km, unitSystem) : null,
-                }))}
-                margin={{ top: 8, right: 8, left: 8, bottom: 16 }}
-              >
-                <XAxis
-                  {...chartAxis}
-                  dataKey="temperature"
-                  tickFormatter={(v) => toTempNumber(Number(v)).toFixed(0)}
-                  label={axisLabel(`Outside ${tempLabel(unitSystem)}`, "x")}
-                />
-                <YAxis
-                  {...chartValueAxis}
-                  tickFormatter={(v) => Number(v).toFixed(0)}
-                  domain={["auto", "auto"]}
-                  label={axisLabel(consumptionLabel, "y")}
-                  width={64}
-                />
-                <CartesianGrid {...chartGrid} />
-                <Tooltip
-                  {...chartTooltip}
-                  labelFormatter={(label) => formatTemp(Number(label))}
-                />
-                <Legend {...chartLegend} />
-                <Line {...motion} type="monotone" dataKey="HEATING" stroke={CHART_COLORS.heating} strokeWidth={2} dot={{ r: 2 }} connectNulls name="Heating" />
-                <Line {...motion} type="monotone" dataKey="COOLING" stroke={CHART_COLORS.cooling} strokeWidth={2} dot={{ r: 2 }} connectNulls name="Cooling" />
-                <Line {...motion} type="monotone" dataKey="OFF" stroke={CHART_COLORS.charging} strokeWidth={2} strokeDasharray="4 4" dot={{ r: 1 }} connectNulls name="Climate Off" />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-        ) : (
-          <EmptyChart>No climate penalty data available for this period.</EmptyChart>
-        )}
       </Panel>
 
       {/* ── Vampire Drain (the Panel title is the section label) ── */}

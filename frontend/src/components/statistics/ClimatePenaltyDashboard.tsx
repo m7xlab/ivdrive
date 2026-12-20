@@ -14,7 +14,8 @@ import {
   ResponsiveContainer,
 } from "recharts";
 
-import { Panel, PanelEmpty, PanelLoading } from "@/components/ui/Panel";
+import { Panel, PanelLoading } from "@/components/ui/Panel";
+import { SectionCollapsed, SectionFailed } from "./StatSection";
 import { StatCard, StatGrid } from "@/components/ui/StatCard";
 import {
   axisLabel,
@@ -88,15 +89,16 @@ export function ClimatePenaltyDashboard({
   }, [vehicleId, fromISO, toISO]);
 
   if (loading) {
-    return <PanelLoading className="mt-6" />;
+    return <PanelLoading />;
   }
 
+  // The request failed (data never arrived): say so instead of claiming the period lacks data.
   if (!data) {
-    return (
-      <PanelEmpty icon={Thermometer} className="mt-6">
-        No climate penalty data available.
-      </PanelEmpty>
-    );
+    return <SectionFailed title="Climate penalty" />;
+  }
+
+  if (data.trips_heating + data.trips_cooling + data.trips_off === 0) {
+    return <SectionCollapsed title="Climate penalty" needs="trips with a recorded climate state and outside temperature in this period" />;
   }
 
   const fmt = (v: number | null | undefined) =>
@@ -114,7 +116,7 @@ export function ClimatePenaltyDashboard({
   const dataSufficient = data.trips_heating >= data.min_trips_threshold || data.trips_cooling >= data.min_trips_threshold;
 
   return (
-    <div className="space-y-6 mt-6">
+    <div className="space-y-6">
       {/* Summary */}
       <Panel title="Climate Penalty Breakdown" icon={Thermometer}>
         <p className="text-sm text-iv-text leading-relaxed">{data.summary}</p>
@@ -215,7 +217,7 @@ export function ClimatePenaltyDashboard({
           )}
         </Panel>
       ) : (
-        <PanelEmpty>No trips with matching climate state data in the selected period.</PanelEmpty>
+        <SectionCollapsed title="Consumption by outside temperature" needs="trips with an outside temperature reading in this period" />
       )}
     </div>
   );
