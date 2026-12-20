@@ -205,3 +205,140 @@ def provider_periods(rows: Iterable[ProviderSession], unit: str, tz: tzinfo | No
         }
         for (start, key), vals in sorted(cells.items())
     ]
+
+
+# ── Clean names on write and the user's own provider list ─────────────────────────────────────────
+# A name is stored trimmed with inner whitespace collapsed, an empty one as NULL, and a name that
+# groups with one the user already has (same provider_key) as that user's most used spelling. Always
+# per user: another user's spelling is never looked at.
+
+
+def clean_provider_name(name: str | None) -> str | None:
+    """Trim and collapse inner whitespace; an empty or blank name is None (no provider)."""
+    if name is None:
+        return None
+    return _display(name) or None
+
+
+@dataclass
+class UserProvider:
+    """One provider group of one user: its canonical (most used) spelling and how it is used."""
+    key: str
+    name: str
+    sessions_count: int
+    last_used: datetime | None
+    spellings: dict[str, int]
+
+
+def _ts(when: datetime | None) -> float:
+    return when.timestamp() if when is not None else float("-inf")
+
+
+def group_user_providers(rows: Iterable[tuple[str | None, int, datetime | None]]) -> list[UserProvider]:
+    """(provider_name, sessions, last session start) rows -> provider groups, most used first.
+
+    The canonical spelling is the one with the most sessions; a tie goes to the most recently used,
+    then to the alphabetically first, so the answer is stable. Sessions without a provider, and names
+    made only of punctuation, are left out (nothing to snap to).
+    """
+    spellings: dict[str, Counter] = {}
+    last_by_name: dict[str, datetime] = {}
+    for raw, count, last in rows:
+        name = clean_provider_name(raw)
+        if name is None:
+            continue
+        key = provider_key(name)
+        if key == UNSPECIFIED_KEY:
+            continue
+        spellings.setdefault(key, Counter())[name] += int(count)
+        if last is not None and (name not in last_by_name or last > last_by_name[name]):
+            last_by_name[name] = last
+    out: list[UserProvider] = []
+    for key, counts in spellings.items():
+        canonical = min(counts, key=lambda n: (-counts[n], -_ts(last_by_name.get(n)), n))
+        lasts = [last_by_name[n] for n in counts if n in last_by_name]
+        out.append(UserProvider(key=key, name=canonical, sessions_count=sum(counts.values()),
+                                last_used=max(lasts) if lasts else None, spellings=dict(counts)))
+    out.sort(key=lambda p: (-p.sessions_count, -_ts(p.last_used), p.name.casefold()))
+    return out
+
+
+async def load_user_providers(db, user_id, exclude_session_id: int | None = None) -> list[UserProvider]:
+    """The provider groups of one user across all of their vehicles, most used first."""
+    from sqlalchemy import func, select
+
+    from app.models.telemetry import ChargingSession
+    from app.models.vehicle import UserVehicle
+
+    stmt = (
+        select(ChargingSession.provider_name, func.count(), func.max(ChargingSession.session_start))
+        .join(UserVehicle, UserVehicle.id == ChargingSession.user_vehicle_id)
+        .where(UserVehicle.user_id == user_id, ChargingSession.provider_name.is_not(None))
+        .group_by(ChargingSession.provider_name)
+    )
+    if exclude_session_id is not None:
+        stmt = stmt.where(ChargingSession.id != exclude_session_id)
+    rows = (await db.execute(stmt)).all()
+    return group_user_providers((r[0], r[1], r[2]) for r in rows)
+
+
+def snap_to_existing(name: str | None, providers: Iterable[UserProvider]) -> str | None:
+    """The cleaned name, or the user's canonical spelling when it groups with one they already use."""
+    cleaned = clean_provider_name(name)
+    if cleaned is None:
+        return None
+    key = provider_key(cleaned)
+    return next((p.name for p in providers if p.key == key), cleaned)
+
+
+async def normalise_provider_name(db, user_id, name: str | None, exclude_session_id: int | None = None) -> str | None:
+    """What to store for a provider the user typed: cleaned, empty -> None, snapped to their spelling.
+
+    `exclude_session_id` leaves the session being edited out of the counts, so its own old spelling
+    does not decide what it is renamed to.
+    """
+    cleaned = clean_provider_name(name)
+    if cleaned is None:
+        return None
+    return snap_to_existing(cleaned, await load_user_providers(db, user_id, exclude_session_id))
+
+
+async def merge_user_providers(db, user_id, source: str, target: str) -> tuple[str, int]:
+    """Rename every session of one user's provider group `source` to `target`. Returns (name, rows).
+
+    The group is found by key, so every spelling of `source` moves. When `target` is a spelling of the
+    same group, it is a rename and kept exactly as given; otherwise it snaps to the user's spelling of
+    the target group. Only this user's sessions are touched. The caller commits.
+    """
+    from sqlalchemy import select, update
+
+    from app.models.telemetry import ChargingSession
+    from app.models.vehicle import UserVehicle
+
+    src, dst = clean_provider_name(source), clean_provider_name(target)
+    if src is None or dst is None:
+        raise ValueError("Both providers need a name")
+    src_key = provider_key(src)
+    if src_key == UNSPECIFIED_KEY or provider_key(dst) == UNSPECIFIED_KEY:
+        raise ValueError("Both providers need a name")
+    providers = await load_user_providers(db, user_id)
+    group = next((p for p in providers if p.key == src_key), None)
+    if group is None:
+        raise LookupError("Provider not found")
+    name = dst if provider_key(dst) == src_key else snap_to_existing(dst, providers)
+    # The raw stored values whose cleaned spelling is in the group (rows the migration has not cleaned yet too).
+    raw = (await db.execute(
+        select(ChargingSession.provider_name)
+        .join(UserVehicle, UserVehicle.id == ChargingSession.user_vehicle_id)
+        .where(UserVehicle.user_id == user_id, ChargingSession.provider_name.is_not(None))
+        .distinct()
+    )).scalars().all()
+    members = [r for r in raw if clean_provider_name(r) in group.spellings]
+    vehicle_ids = select(UserVehicle.id).where(UserVehicle.user_id == user_id).scalar_subquery()
+    result = await db.execute(
+        update(ChargingSession)
+        .where(ChargingSession.user_vehicle_id.in_(vehicle_ids), ChargingSession.provider_name.in_(members))
+        .values(provider_name=name)
+        .execution_options(synchronize_session=False)
+    )
+    return name, int(result.rowcount or 0)

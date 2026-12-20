@@ -49,6 +49,27 @@ class ChargingSessionPlaceSet(BaseModel):
     geofence_id: uuid.UUID | None = None
 
 
+class ChargingProviderItem(BaseModel):
+    """One charging provider of the user: canonical (most used) spelling, sessions, last session start.
+    `provider_key` groups spelling variants; `spellings` maps each stored spelling to its sessions."""
+    provider_key: str
+    name: str
+    sessions_count: int
+    last_used: datetime | None = None
+    spellings: dict[str, int] = {}
+
+
+class ChargingProviderMerge(BaseModel):
+    """Move every session of provider `source` (all its spellings) to `target`, for this user only."""
+    source: str = Field(min_length=1, max_length=100)
+    target: str = Field(min_length=1, max_length=100)
+
+
+class ChargingProviderMergeResult(BaseModel):
+    name: str
+    sessions_updated: int
+
+
 class ChargingSessionCreate(BaseModel):
     session_start: datetime
     session_end: datetime | None = None

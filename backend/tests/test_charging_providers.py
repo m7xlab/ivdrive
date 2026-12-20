@@ -16,6 +16,33 @@ from app.services.charging_providers import (
 )
 
 
+def test_clean_provider_name_trims_collapses_and_empties_to_none():
+    from app.services.charging_providers import clean_provider_name
+
+    assert clean_provider_name("  Provider \t  A \n") == "Provider A"
+    assert clean_provider_name("ProviderA ") == "ProviderA"
+    assert clean_provider_name("") is None
+    assert clean_provider_name("   ") is None
+    assert clean_provider_name(None) is None
+
+
+def test_user_providers_pick_the_most_used_spelling_then_the_latest():
+    from app.services.charging_providers import group_user_providers, snap_to_existing
+
+    jan, feb, mar = (datetime(2026, m, 1, tzinfo=timezone.utc) for m in (1, 2, 3))
+    groups = group_user_providers([
+        ("ProviderA", 3, jan), ("Provider A ", 1, mar), ("provider a", 1, feb),
+        ("Home", 2, feb), ("home", 2, mar),           # tie: the later one wins
+        ("ProviderB", 4, jan),
+        (None, 9, mar), ("", 9, mar), ("-", 1, mar),   # nothing to snap to
+    ])
+    assert [(g.name, g.sessions_count) for g in groups] == [("ProviderA", 5), ("home", 4), ("ProviderB", 4)]
+    assert groups[0].last_used == mar and groups[0].spellings == {"ProviderA": 3, "Provider A": 1, "provider a": 1}
+    assert snap_to_existing(" provider   A", groups) == "ProviderA"
+    assert snap_to_existing("ProviderC ", groups) == "ProviderC"
+    assert snap_to_existing("  ", groups) is None
+
+
 def _s(name, kwh, paid, kind="AC", day=1, month=3):
     return ProviderSession(provider_name=name, energy_kwh=kwh, paid_eur=paid, charging_type=kind,
                            session_start=datetime(2026, month, day, 10, tzinfo=timezone.utc))

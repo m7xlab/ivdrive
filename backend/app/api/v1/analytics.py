@@ -29,6 +29,7 @@ from app.models.charging_plan import UserChargingPlan
 from app.schemas.charging_plan import SuggestCostResponse
 from app.services.charging_providers import (
     ProviderSession,
+    normalise_provider_name,
     period_unit_for,
     provider_periods,
     provider_totals,
@@ -189,7 +190,7 @@ async def create_charging_session(
         end_level=payload.end_level,
         energy_kwh=payload.energy_kwh,
         actual_cost_eur=payload.actual_cost_eur,
-        provider_name=payload.provider_name,
+        provider_name=await normalise_provider_name(db, user.id, payload.provider_name),
         charging_type=payload.charging_type,
     )
     db.add(row)
@@ -253,7 +254,10 @@ async def update_charging_session(
     if payload.energy_kwh is not None:
         session_obj.energy_kwh = payload.energy_kwh
     if payload.provider_name is not None:
-        session_obj.provider_name = payload.provider_name
+        # Trimmed, "" -> NULL (clears it), and snapped to the user's own spelling of the same provider.
+        session_obj.provider_name = await normalise_provider_name(
+            db, user.id, payload.provider_name, exclude_session_id=session_obj.id
+        )
     if "charging_plan_id" in payload.model_fields_set:
         if payload.charging_plan_id is not None:
             plan_res = await db.execute(
