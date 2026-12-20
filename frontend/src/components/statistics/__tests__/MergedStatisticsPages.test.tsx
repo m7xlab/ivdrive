@@ -167,6 +167,18 @@ describe("Charging page", () => {
   });
 });
 
+describe("Charging curve failure", () => {
+  it("a failed curve request says it could not load, not that a DC session is missing", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    m.getStatistics.mockResolvedValue([dayRow("2026-12-12", 0, 40, 1)]);
+    m.getChargingEconomics.mockResolvedValue(economics([]));
+    m.getChargingCurveIntegralsV2.mockRejectedValue(new Error("503"));
+    await render(<ChargingDashboard vehicleId="v1" dateRange={range} />);
+    expect(collapsed()).toEqual(["Charging curve: could not be loaded for this period."]);
+    vi.mocked(console.error).mockRestore();
+  });
+});
+
 const climate = {
   vehicle_id: "v1", baseline_kwh_100km: 16, heating_avg_kwh_100km: 20, cooling_avg_kwh_100km: null,
   heating_penalty_kwh_100km: 4, cooling_penalty_kwh_100km: null, trips_heating: 6, trips_cooling: 0, trips_off: 4,
@@ -198,6 +210,17 @@ describe("Climate page", () => {
     expect(m.getClimatePenalty).toHaveBeenCalledWith("v1", { fromDate: FROM, toDate: TO });
     expect(m.getHVACIsolation).toHaveBeenCalledWith("v1", { fromDate: FROM, toDate: TO });
     expect(m.getPredictiveSoc).toHaveBeenCalledWith("v1", FROM, TO);
+  });
+
+  it("trips with a climate state but no temperature rows keep the penalty figures; only the chart collapses", async () => {
+    m.getClimatePenalty.mockResolvedValue({ ...climate, by_temperature: [] });
+    m.getHVACIsolation.mockResolvedValue({ summary: "", metrics: [] });
+    m.getPredictiveSoc.mockResolvedValue(predictive({}));
+    await render(<ClimateDashboard vehicleId="v1" dateRange={range} />);
+    expect(text()).toContain("Climate Penalty Breakdown");
+    expect(text()).toContain("Heating Penalty");
+    expect(text()).not.toContain("Consumption by Outside Temperature & HVAC State");
+    expect(collapsed()[0]).toBe("Consumption by outside temperature: needs trips with an outside temperature reading in this period");
   });
 
   it("empty period: three quiet lines", async () => {

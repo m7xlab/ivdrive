@@ -71,6 +71,7 @@ const powerName = (name: string) => (name === "avg_power_kw" ? "Avg Power (kW)" 
 export function ChargingCurveSection({ vehicleId, dateRange }: { vehicleId: string; dateRange: { from: Date; to: Date } }) {
   const [data, setData] = useState<ChargingCurveResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const reducedMotion = usePrefersReducedMotion();
   const fromISO = dateRange.from.toISOString();
   const toISO = dateRange.to.toISOString();
@@ -81,10 +82,16 @@ export function ChargingCurveSection({ vehicleId, dateRange }: { vehicleId: stri
       setLoading(true);
       try {
         const res = await api.getChargingCurveIntegralsV2(vehicleId, { fromDate: fromISO, toDate: toISO });
-        if (!cancelled) setData(res);
+        if (!cancelled) {
+          setData(res);
+          setFailed(false);
+        }
       } catch (err) {
         console.error("Failed to fetch charging curve", err);
-        if (!cancelled) setData(null);
+        if (!cancelled) {
+          setData(null);
+          setFailed(true);
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -97,6 +104,14 @@ export function ChargingCurveSection({ vehicleId, dateRange }: { vehicleId: stri
 
   if (loading) {
     return <PanelLoading />;
+  }
+
+  if (failed) {
+    return (
+      <p data-section-collapsed="Charging curve" className="px-1 text-sm text-iv-muted">
+        Charging curve: could not be loaded for this period.
+      </p>
+    );
   }
 
   if (!data || isSectionEmpty(data, data.curve)) {

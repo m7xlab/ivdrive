@@ -92,7 +92,7 @@ export function ClimatePenaltyDashboard({
     return <PanelLoading />;
   }
 
-  if (!data || data.trips_heating + data.trips_cooling + data.trips_off === 0 || data.by_temperature.length === 0) {
+  if (!data || data.trips_heating + data.trips_cooling + data.trips_off === 0) {
     return <SectionCollapsed title="Climate penalty" needs="trips with a recorded climate state and outside temperature in this period" />;
   }
 
@@ -157,59 +157,63 @@ export function ClimatePenaltyDashboard({
       </StatGrid>
 
       {/* Chart */}
-      <Panel title="Consumption by Outside Temperature & HVAC State" icon={LineChartIcon}>
-        <div className="h-80 w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={chartData} margin={chartMargin({ yLabel: true, xLabel: true })}>
-              <CartesianGrid {...chartGrid} />
-              <XAxis
-                dataKey="temperature"
-                {...chartAxis}
-                label={axisLabel(usesFahrenheit ? "Outside °F" : "Outside °C", "x")}
-              />
-              <YAxis {...chartValueAxis} label={axisLabel(consumptionLabel, "y")} />
-              <Tooltip {...chartTooltip} />
-              <Legend {...chartLegend} />
-              <Line
-                type="monotone"
-                dataKey="HEATING"
-                stroke={CHART_COLORS.heating}
-                strokeWidth={2.5}
-                dot={{ r: 3 }}
-                connectNulls
-                name="Heating active"
-                {...motion}
-              />
-              <Line
-                type="monotone"
-                dataKey="COOLING"
-                stroke={CHART_COLORS.cooling}
-                strokeWidth={2.5}
-                dot={{ r: 3 }}
-                connectNulls
-                name="Cooling active"
-                {...motion}
-              />
-              <Line
-                type="monotone"
-                dataKey="OFF"
-                stroke={CHART_COLORS.charging}
-                strokeWidth={2}
-                dot={{ r: 2 }}
-                strokeDasharray="4 4"
-                connectNulls
-                name="Climate off (baseline)"
-                {...motion}
-              />
-            </LineChart>
-          </ResponsiveContainer>
-        </div>
-        {!dataSufficient && (
-          <p className="text-xs text-iv-muted italic mt-3">
-            Penalty numbers suppressed when sample size is small — more trips with active climate will give a reliable number.
-          </p>
-        )}
-      </Panel>
+      {chartData.length > 0 ? (
+        <Panel title="Consumption by Outside Temperature & HVAC State" icon={LineChartIcon}>
+          <div className="h-80 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={chartData} margin={chartMargin({ yLabel: true, xLabel: true })}>
+                <CartesianGrid {...chartGrid} />
+                <XAxis
+                  dataKey="temperature"
+                  {...chartAxis}
+                  label={axisLabel(usesFahrenheit ? "Outside °F" : "Outside °C", "x")}
+                />
+                <YAxis {...chartValueAxis} label={axisLabel(consumptionLabel, "y")} />
+                <Tooltip {...chartTooltip} />
+                <Legend {...chartLegend} />
+                <Line
+                  type="monotone"
+                  dataKey="HEATING"
+                  stroke={CHART_COLORS.heating}
+                  strokeWidth={2.5}
+                  dot={{ r: 3 }}
+                  connectNulls
+                  name="Heating active"
+                  {...motion}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="COOLING"
+                  stroke={CHART_COLORS.cooling}
+                  strokeWidth={2.5}
+                  dot={{ r: 3 }}
+                  connectNulls
+                  name="Cooling active"
+                  {...motion}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="OFF"
+                  stroke={CHART_COLORS.charging}
+                  strokeWidth={2}
+                  dot={{ r: 2 }}
+                  strokeDasharray="4 4"
+                  connectNulls
+                  name="Climate off (baseline)"
+                  {...motion}
+                />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+          {!dataSufficient && (
+            <p className="text-xs text-iv-muted italic mt-3">
+              Penalty numbers suppressed when sample size is small — more trips with active climate will give a reliable number.
+            </p>
+          )}
+        </Panel>
+      ) : (
+        <SectionCollapsed title="Consumption by outside temperature" needs="trips with an outside temperature reading in this period" />
+      )}
     </div>
   );
 }
