@@ -106,18 +106,27 @@ function MapAutoBounds({ points, enabled }: { points: LatLng[]; enabled: boolean
   return null;
 }
 
-/** Reports the map's zoom (now and after every zoom), so places can merge or split to fit it. */
-function MapZoomWatcher({ onZoom }: { onZoom: (zoom: number) => void }) {
+/**
+ * The places, merged for the map's current zoom so they split as it zooms in. It owns the zoom, so a
+ * zoom re-renders only this layer, not the dashboard and its list.
+ */
+function ZoomedPlacesLayer({ geometries, dimmed, onSelect }: {
+  geometries: Map<number, TripGeometry>;
+  dimmed: boolean;
+  onSelect: (place: TripPlace) => void;
+}) {
   const map = useMap();
+  const [zoom, setZoom] = useState(() => map.getZoom());
   useEffect(() => {
-    const update = () => onZoom(map.getZoom());
+    const update = () => setZoom(map.getZoom());
     update();
     map.on("zoomend", update);
     return () => {
       map.off("zoomend", update);
     };
-  }, [map, onZoom]);
-  return null;
+  }, [map]);
+  const places = useMemo(() => aggregatePlaces(geometries, zoom), [geometries, zoom]);
+  return <PlacesLayer places={places} dimmed={dimmed} onSelect={onSelect} />;
 }
 
 function MapController({ activeTripId, geometries }: { activeTripId: number | null; geometries: Map<number, TripGeometry> }) {
@@ -348,14 +357,6 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
 
 
-  const visibleTrips = useMemo(() => {
-
-    if (dateRange) return displayTrips;
-
-    return displayTrips.slice(0, visibleCount);
-
-  }, [displayTrips, visibleCount, dateRange]);
-
 
 
   const summary = useMemo(() => {
@@ -417,20 +418,23 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
   const canReplay = motion === "full" && selectedGeometry != null && selectedGeometry.kind !== "endpoints";
   // A long period draws places and recorded routes, not a line per trip (tripPlaces).
   const mapMode = tripMapMode(displayTrips.length);
-  const [mapZoom, setMapZoom] = useState(13);
-  const places = useMemo(
-    () => (mapMode === "places" ? aggregatePlaces(geometries, mapZoom) : []),
-    [mapMode, geometries, mapZoom],
-  );
   // Trips at a clicked place, for the list. Tied to the trips it was made from: a new period (or a
   // reload after an edit) drops it.
   const [placeFilter, setPlaceFilter] = useState<{ ids: Set<number>; from: TripAnalyticsItem[] } | null>(null);
   const placeTripIds = mapMode === "places" && placeFilter && placeFilter.from === displayTrips ? placeFilter.ids : null;
-  const listTrips = useMemo(
-    () => (placeTripIds ? displayTrips.filter((t) => placeTripIds.has(t.trip_id)) : visibleTrips),
-    [visibleTrips, displayTrips, placeTripIds],
+  const listSource = useMemo(
+    () => (placeTripIds ? displayTrips.filter((t) => placeTripIds.has(t.trip_id)) : displayTrips),
+    [displayTrips, placeTripIds],
   );
-  const selectPlace = (place: TripPlace) => setPlaceFilter({ ids: new Set(place.tripIds), from: displayTrips });
+  // The month view pages its list (Show More), filtered or not; a statistics period lists it whole.
+  const listTrips = useMemo(
+    () => (dateRange ? listSource : listSource.slice(0, visibleCount)),
+    [listSource, visibleCount, dateRange],
+  );
+  const selectPlace = (place: TripPlace) => {
+    setPlaceFilter({ ids: new Set(place.tripIds), from: displayTrips });
+    setVisibleCount(10);
+  };
   const mapPoints = useMemo(() => {
     const pts: LatLng[] = [];
     for (const g of geometries.values()) pts.push(...geometryPoints(g));
@@ -632,7 +636,7 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
               })}
 
               {mapMode === "places" && (
-                <PlacesLayer places={places} dimmed={selectedId != null} onSelect={selectPlace} />
+                <ZoomedPlacesLayer geometries={geometries} dimmed={selectedId != null} onSelect={selectPlace} />
               )}
 
               {mapMode === "lines" && displayTrips.map(trip => {
@@ -656,7 +660,6 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
               <MapController activeTripId={selectedId} geometries={geometries} />
 
-              <MapZoomWatcher onZoom={setMapZoom} />
 
             </MapContainer>
 
@@ -808,7 +811,7 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
 
 
-              {!dateRange && !placeTripIds && selectedMonth !== null && visibleCount < displayTrips.length && (
+              {!dateRange && selectedMonth !== null && visibleCount < listSource.length && (
 
                 <button type="button"
 
@@ -818,7 +821,7 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
                 >
 
-                  Show More ({displayTrips.length - visibleCount} remaining)
+                  Show More ({listSource.length - visibleCount} remaining)
 
                 </button>
 
