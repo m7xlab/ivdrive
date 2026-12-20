@@ -1,3 +1,4 @@
+import { format, parseISO } from "date-fns";
 /**
  * Spend by charging provider (Charging statistics page).
  *
@@ -194,4 +195,19 @@ export function dcSavings(rows: ProviderTotals[]): { name: string; eurPerKwh: nu
 export function allPlacesUnknown(byPlace: Array<{ geofence_id: string | null }> | undefined): boolean {
   const list = byPlace ?? [];
   return list.length > 0 && list.every((p) => p.geofence_id == null);
+}
+
+/** Axis label for one spend bucket. A week is named by its ISO week and ISO week-numbering year, so
+ *  the week starting Mon 29 Dec 2025 is "W1 2026", not "W1 2025" (review of #288). */
+export function periodLabel(iso: string, unit: string | undefined): string {
+  try {
+    const d = parseISO(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    if (unit === "year") return format(d, "yyyy");
+    if (unit === "month") return format(d, "MMM yyyy");
+    if (unit === "week") return `W${format(d, "I")} ${format(d, "RRRR")}`;
+    return format(d, "d MMM");
+  } catch {
+    return iso;
+  }
 }

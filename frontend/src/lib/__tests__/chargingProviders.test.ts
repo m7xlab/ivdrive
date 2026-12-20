@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  periodLabel,
   acDcMix,
   allPlacesUnknown,
   dcSavings,
@@ -176,5 +177,18 @@ describe("allPlacesUnknown", () => {
     expect(allPlacesUnknown([{ geofence_id: null }, { geofence_id: "g1" }])).toBe(false);
     expect(allPlacesUnknown([])).toBe(false);
     expect(allPlacesUnknown(undefined)).toBe(false);
+  });
+});
+
+describe("periodLabel", () => {
+  it("names a week by its ISO week-numbering year across the new year (review of #288)", () => {
+    expect(periodLabel("2025-12-29", "week")).toBe("W1 2026");
+    expect(periodLabel("2026-12-21", "week")).toBe("W52 2026");
+  });
+  it("labels days, months and years, and leaves an unparseable value as it is", () => {
+    expect(periodLabel("2026-03-05", "day")).toBe("5 Mar");
+    expect(periodLabel("2026-03-01", "month")).toBe("Mar 2026");
+    expect(periodLabel("2026-01-01", "year")).toBe("2026");
+    expect(periodLabel("not-a-date", "week")).toBe("not-a-date");
   });
 });

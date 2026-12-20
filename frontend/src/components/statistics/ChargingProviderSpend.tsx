@@ -1,6 +1,5 @@
 "use client";
 
-import { format, parseISO } from "date-fns";
 import { BarChart3, PieChart as PieChartIcon, Receipt, Sparkles } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Panel } from "@/components/ui/Panel";
@@ -31,8 +30,7 @@ import {
   UNSPECIFIED_PROVIDER_KEY,
   type ProviderInsight,
   type ProviderPeriod,
-  type ProviderTotals,
-} from "@/lib/chargingProviders";
+  type ProviderTotals, periodLabel } from "@/lib/chargingProviders";
 import { SectionCollapsed } from "./StatSection";
 
 /**
@@ -56,17 +54,6 @@ export interface ChargingProviderSpendProps {
   periodUnit: string | undefined;
 }
 
-function periodLabel(iso: string, unit: string | undefined): string {
-  try {
-    const d = parseISO(iso);
-    if (unit === "year") return format(d, "yyyy");
-    if (unit === "month") return format(d, "MMM yyyy");
-    if (unit === "week") return `W${format(d, "I")} ${format(d, "yyyy")}`;
-    return format(d, "d MMM");
-  } catch {
-    return iso;
-  }
-}
 
 function Chip({ children }: { children: React.ReactNode }) {
   return (
