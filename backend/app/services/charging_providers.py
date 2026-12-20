@@ -89,6 +89,7 @@ class _Bucket:
     total_paid: float = 0.0
     priced_sessions: int = 0
     priced_kwh: float = 0.0
+    rated_sessions: int = 0         # priced sessions with kWh > 0: the ones a €/kWh is made of
     rate_paid: float = 0.0          # paid of the priced sessions with kWh > 0 (numerator of the avg)
     min_rate: float | None = None
     max_rate: float | None = None
@@ -141,6 +142,7 @@ def provider_totals(rows: Iterable[ProviderSession]) -> list[dict]:
         if energy <= 0:
             continue  # no €/kWh from a session without energy
         b.priced_kwh += energy
+        b.rated_sessions += 1
         b.rate_paid += paid
         rate = paid / energy
         b.min_rate = rate if b.min_rate is None else min(b.min_rate, rate)
@@ -165,6 +167,7 @@ def provider_totals(rows: Iterable[ProviderSession]) -> list[dict]:
             "total_paid": round(b.total_paid, 2),
             "priced_sessions": b.priced_sessions,
             "priced_kwh": round(b.priced_kwh, 2),
+            "rated_sessions": b.rated_sessions,
             "avg_eur_per_kwh": round(b.rate_paid / b.priced_kwh, 4) if b.priced_kwh > 0 else None,
             "min_eur_per_kwh": round(b.min_rate, 4) if b.min_rate is not None else None,
             "max_eur_per_kwh": round(b.max_rate, 4) if b.max_rate is not None else None,

@@ -50,6 +50,8 @@ def test_zero_kwh_session_is_skipped_for_the_rate_but_kept_in_the_spend():
     rows = [_s("ProviderB", 0, 2.0, "DC"), _s("ProviderB", 20, 10.0, "DC")]
     [b] = provider_totals(rows)
     assert (b["priced_sessions"], b["total_paid"], b["priced_kwh"]) == (2, 12.0, 20.0)
+    # Only the session with energy is a rate sample (review of #288): rate guards use rated_sessions.
+    assert b["rated_sessions"] == 1
     assert b["avg_eur_per_kwh"] == b["min_eur_per_kwh"] == b["max_eur_per_kwh"] == 0.5
     assert (b["dc_priced_kwh"], b["dc_paid"], b["dc_priced_sessions"]) == (20.0, 10.0, 1)
 

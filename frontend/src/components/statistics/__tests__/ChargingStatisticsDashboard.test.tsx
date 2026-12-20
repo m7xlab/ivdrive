@@ -85,7 +85,7 @@ describe("Charging Stats energy panel", () => {
 // Synthetic providers and amounts only.
 const provider = (key: string, over: Record<string, unknown> = {}) => ({
   provider_key: key, provider_name: key === "__unspecified__" ? "Unspecified" : key,
-  sessions_count: 4, total_kwh: 80, total_paid: 20, priced_sessions: 4, priced_kwh: 80,
+  sessions_count: 4, total_kwh: 80, total_paid: 20, priced_sessions: 4, rated_sessions: 4, priced_kwh: 80,
   avg_eur_per_kwh: 0.25, min_eur_per_kwh: 0.2, max_eur_per_kwh: 0.3,
   ac_kwh: 80, dc_kwh: 0, unknown_type_kwh: 0, dc_priced_kwh: 0, dc_paid: 0, dc_priced_sessions: 0,
   first_seen: null, last_seen: null, ...over,
@@ -106,9 +106,9 @@ describe("Spend by provider", () => {
   it("ranks providers with spend, share, prices, coverage and chips", async () => {
     await renderWith(withProviders(
       [
-        provider("ProviderA", { total_paid: 60, sessions_count: 6, avg_eur_per_kwh: 0.5, min_eur_per_kwh: 0.4, max_eur_per_kwh: 0.6, ac_kwh: 0, dc_kwh: 120, priced_sessions: 5 }),
+        provider("ProviderA", { total_paid: 60, sessions_count: 6, avg_eur_per_kwh: 0.5, min_eur_per_kwh: 0.4, max_eur_per_kwh: 0.6, ac_kwh: 0, dc_kwh: 120, priced_sessions: 5, rated_sessions: 5 }),
         provider("Home", { total_paid: 20, avg_eur_per_kwh: 0.2, min_eur_per_kwh: 0.2, max_eur_per_kwh: 0.2 }),
-        provider("__unspecified__", { total_paid: 0, priced_sessions: 0, sessions_count: 2, avg_eur_per_kwh: null, min_eur_per_kwh: null, max_eur_per_kwh: null }),
+        provider("__unspecified__", { total_paid: 0, priced_sessions: 0, rated_sessions: 0, sessions_count: 2, avg_eur_per_kwh: null, min_eur_per_kwh: null, max_eur_per_kwh: null }),
       ],
       [],
       [

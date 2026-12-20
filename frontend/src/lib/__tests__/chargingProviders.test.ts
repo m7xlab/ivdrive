@@ -25,6 +25,7 @@ function prov(key: string, over: Partial<ProviderTotals> = {}): ProviderTotals {
     total_kwh: 40,
     total_paid: 10,
     priced_sessions: 2,
+    rated_sessions: 2,
     priced_kwh: 40,
     avg_eur_per_kwh: 0.25,
     min_eur_per_kwh: 0.2,
@@ -142,7 +143,16 @@ describe("insight chips", () => {
   it("a rate from a single priced session is not called the cheapest", () => {
     const chips = providerInsights([
       prov("ProviderA", { avg_eur_per_kwh: 0.5 }),
-      prov("ProviderB", { avg_eur_per_kwh: 0.1, priced_sessions: 1 }),
+      prov("ProviderB", { avg_eur_per_kwh: 0.1, priced_sessions: 1, rated_sessions: 1 }),
+    ]);
+    expect(chips.find((c) => c.kind === "cheapest")).toBeUndefined();
+  });
+
+  it("a 0 kWh priced session does not count towards the rate minimum (review of #288)", () => {
+    // Two priced sessions, but only one with energy: the rate is one sample, so no "cheapest" chip.
+    const chips = providerInsights([
+      prov("ProviderA", { avg_eur_per_kwh: 0.5 }),
+      prov("ProviderB", { avg_eur_per_kwh: 0.1, priced_sessions: 2, rated_sessions: 1 }),
     ]);
     expect(chips.find((c) => c.kind === "cheapest")).toBeUndefined();
   });

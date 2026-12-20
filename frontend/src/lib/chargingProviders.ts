@@ -18,6 +18,8 @@ export interface ProviderTotals {
   total_kwh: number;
   total_paid: number;
   priced_sessions: number;
+  /** Priced sessions with energy: what a €/kWh is made of (review of #288). */
+  rated_sessions: number;
   priced_kwh: number;
   avg_eur_per_kwh: number | null;
   min_eur_per_kwh: number | null;
@@ -151,7 +153,7 @@ export function providerInsights(rows: ProviderTotals[]): ProviderInsight[] {
   const named = rows.filter((r) => r.provider_key !== UNSPECIFIED_PROVIDER_KEY);
   const out: ProviderInsight[] = [];
 
-  const rated = named.filter((r) => r.avg_eur_per_kwh != null && r.priced_kwh > 0 && r.priced_sessions >= MIN_RATE_SESSIONS);
+  const rated = named.filter((r) => r.avg_eur_per_kwh != null && r.priced_kwh > 0 && r.rated_sessions >= MIN_RATE_SESSIONS);
   if (rated.length >= 2) {
     const cheapest = rated.reduce((a, b) => ((b.avg_eur_per_kwh ?? Infinity) < (a.avg_eur_per_kwh ?? Infinity) ? b : a));
     out.push({ kind: "cheapest", name: cheapest.provider_name, eurPerKwh: cheapest.avg_eur_per_kwh as number });

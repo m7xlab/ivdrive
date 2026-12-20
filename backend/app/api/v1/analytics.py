@@ -2130,6 +2130,9 @@ class ChargingEconomicsProviderTotals(BaseModel):
     total_kwh: float
     total_paid: float
     priced_sessions: int
+    # Priced sessions with energy: the sessions a €/kWh is computed from. Guards on a rate use this,
+    # not priced_sessions, which also counts 0 kWh sessions (review of #288).
+    rated_sessions: int = 0
     priced_kwh: float
     avg_eur_per_kwh: float | None = None
     min_eur_per_kwh: float | None = None
