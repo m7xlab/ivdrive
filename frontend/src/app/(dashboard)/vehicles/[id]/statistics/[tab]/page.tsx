@@ -1,8 +1,10 @@
 import { ReactNode } from "react";
 import { redirect } from "next/navigation";
+import { periodQuerySuffix } from "@/lib/statsPeriod";
 
 interface PageProps {
   params: Promise<{ id: string; tab: string }>;
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }
 
 const VALID_TABS = [
@@ -31,16 +33,18 @@ const TAB_ALIASES: Record<string, string> = {
   "arrival-soc": "predictive-soc",
 };
 
-export default async function VehicleStatisticsTabPage({ params }: PageProps): Promise<ReactNode> {
+export default async function VehicleStatisticsTabPage({ params, searchParams }: PageProps): Promise<ReactNode> {
   const { id, tab } = await params;
   const canonical = TAB_ALIASES[tab] ?? tab;
+  // Redirects keep a chosen period (?from=&to=), so a shared alias link opens on it.
+  const period = periodQuerySuffix(await searchParams);
 
   if (!(VALID_TABS as readonly string[]).includes(canonical)) {
-    redirect(`/vehicles/${id}/statistics`);
+    redirect(`/vehicles/${id}/statistics${period}`);
   }
 
   if (canonical !== tab) {
-    redirect(`/vehicles/${id}/statistics/${canonical}`);
+    redirect(`/vehicles/${id}/statistics/${canonical}${period}`);
   }
 
   const { StatisticsShell } = await import("@/components/statistics/StatisticsShell");
