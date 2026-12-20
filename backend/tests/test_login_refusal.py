@@ -292,3 +292,27 @@ async def test_an_identifier_after_reference_is_not_a_reference_and_long_headers
     assert e.value.reference is None and "TMBZZZ1Z2A3B4C5D6" not in str(e.value)
     stored = e.value.diagnostics["header_ids"]["x-correlation-id"]
     assert "abcdefghij" not in stored and len(stored) <= 120
+
+
+
+@pytest.mark.asyncio
+async def test_percent_double_encoded_and_tag_split_identifiers_are_masked(monkeypatch):
+    """Review of #279: an address the edge page echoes percent-encoded or double-encoded, and an address
+    or token split by inline tags, are masked like plain ones, in the body and in header values."""
+    body = ("<p>Access Denied</p><p>login_hint=felho%40example.com a=felho&amp;#64;example.com "
+            "b=felho%2540example.com c=felho<b>@</b>example.com d=abcdefghij<i>klmnopqrstuv</i>wx</p>"
+            "<p>Reference&#32;#18.6f3c1002.1734612345.2a9b3c4d</p>")
+    _exchange_answers(monkeypatch, 403, body=body,
+                      headers={"content-type": "text/html", "x-correlation-id": "felho%40example.com"})
+    client = SkodaAuthClient()
+    try:
+        with pytest.raises(g.LoginRefusedError) as e:
+            await client._exchange_code("code", "v" * 64)
+    finally:
+        await client.close()
+    d = e.value.diagnostics
+    for leaked in ("felho", "example", "%40", "&#64;", "klmnopqrstuv"):
+        assert leaked not in d["body"], leaked
+    assert d["body"].count("[email]") == 4
+    assert d["header_ids"]["x-correlation-id"] == "[email]"
+    assert e.value.reference == "18.6f3c1002.1734612345.2a9b3c4d"

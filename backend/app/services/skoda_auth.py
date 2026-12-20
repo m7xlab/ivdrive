@@ -8,7 +8,7 @@ import os
 import re
 from base64 import urlsafe_b64encode
 from html.parser import HTMLParser
-from urllib.parse import parse_qs, urljoin, urlparse
+from urllib.parse import parse_qs, unquote, urljoin, urlparse
 
 import httpx
 
@@ -28,6 +28,24 @@ _LONG_TOKEN_RE = re.compile(r"[A-Za-z0-9_\-+/=]{20,}|\b[A-HJ-NPR-Z0-9]{17}\b|\b\
 def _mask(text: str) -> str:
     return _LONG_TOKEN_RE.sub("[…]", _EMAIL_RE.sub("[email]", text))
 _TAG_RE = re.compile(r"<[^>]+>")
+# Block tags separate words; any other tag (inline <b>, <span>, unknown) is dropped without a space, so
+# an identifier split by inline markup ("felho<b>@</b>…") stays whole for the mask (review of #279).
+_BLOCK_TAG_RE = re.compile(
+    r"</?(?:p|br|div|h[1-6]|li|ul|ol|tr|td|th|table|title|head|body|html|hr|section|header|footer|pre|blockquote)\b[^>]*>",
+    re.IGNORECASE,
+)
+
+
+def _decode(text: str) -> str:
+    """Undo percent-encoding and HTML entities, nested ones included ("felho&amp;#64;…",
+    "felho%2540…"), until nothing changes, so an encoded address or code reaches the mask as plain
+    text (review of #279). Bounded: an edge page never nests more than a couple of levels."""
+    for _ in range(4):
+        decoded = html.unescape(unquote(text))
+        if decoded == text:
+            break
+        text = decoded
+    return text
 
 
 def refusal_diagnostics(resp: httpx.Response) -> dict:
@@ -38,14 +56,14 @@ def refusal_diagnostics(resp: httpx.Response) -> dict:
     160 characters of the body as text, with e-mail addresses and long token-like strings masked.
     """
     headers = {k.lower(): v for k, v in resp.headers.items()}
-    # Edge pages print entities ("Reference&#32;#18…", "a&#64;b.com"): unescape before parsing and
-    # masking, or the reference is missed and an encoded address is kept (review of #279).
-    body = html.unescape(resp.text or "")
-    text = " ".join(_TAG_RE.sub(" ", body).split())
+    # Edge pages print entities ("Reference&#32;#18…", "a&#64;b.com") and quote URLs percent-encoded:
+    # decode before parsing and masking, or the reference is missed and an encoded address is kept.
+    body = _decode(resp.text or "")
+    text = " ".join(_TAG_RE.sub("", _BLOCK_TAG_RE.sub(" ", body)).split())
     ref_match = _REF_RE.search(text)
     snippet = _mask(text)[:160]
     # Header values are masked too: an edge may echo request data there (review of #279).
-    ids = {k: _mask(v)[:120] for k, v in headers.items()   # mask first, then cut (review of #279)
+    ids = {k: _mask(_decode(v))[:120] for k, v in headers.items()   # mask first, then cut (review of #279)
            if ("request-id" in k or "reference" in k or "correlation" in k or k.startswith("x-akamai")) and v}
     return {
         "status": resp.status_code,
