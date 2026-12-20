@@ -2451,7 +2451,8 @@ export default function SettingsPage() {
       {/* Delete Account Modal */}
       <Dialog
         open={showDeleteAccountModal}
-        onClose={() => { setShowDeleteAccountModal(false); setDeleteAccountConfirmText(""); }}
+        onClose={() => setShowDeleteAccountModal(false)}
+        onExited={() => setDeleteAccountConfirmText("")}
         dismissible={!accountDeleting}
         labelledBy="delete-account-title"
       >
@@ -2471,7 +2472,7 @@ export default function SettingsPage() {
           className={inputClasses + " mb-6"}
         />
         <div className="flex gap-3">
-          <Button variant="secondary" className="flex-1 rounded-xl" onClick={() => { setShowDeleteAccountModal(false); setDeleteAccountConfirmText(""); }} disabled={accountDeleting}>
+          <Button variant="secondary" className="flex-1 rounded-xl" onClick={() => setShowDeleteAccountModal(false)} disabled={accountDeleting}>
             Cancel
           </Button>
           <Button variant="danger" className="flex-1 rounded-xl" onClick={handleDeleteAccount} loading={accountDeleting}

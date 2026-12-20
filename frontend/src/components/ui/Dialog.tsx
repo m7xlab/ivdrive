@@ -41,12 +41,14 @@ export function trapTab(e: Pick<KeyboardEvent, "shiftKey" | "preventDefault">, p
   const first = items[0];
   const last = items[items.length - 1];
   const inside = active != null && panel.contains(active);
+  // Plain focus() (no preventScroll): in a scrolling panel the wrap target may be out of view,
+  // and the browser scrolls it in just as far as needed, like a normal Tab would.
   if (e.shiftKey && (!inside || active === first || active === panel)) {
     e.preventDefault();
-    last.focus({ preventScroll: true });
+    last.focus();
   } else if (!e.shiftKey && (!inside || active === last)) {
     e.preventDefault();
-    first.focus({ preventScroll: true });
+    first.focus();
   }
 }
 

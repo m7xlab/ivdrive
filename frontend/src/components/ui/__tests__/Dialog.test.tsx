@@ -192,6 +192,26 @@ describe("Dialog", () => {
     expect(outerClose).toHaveBeenCalledTimes(1);
   });
 
+  it("a wrapped Tab lets the browser scroll the target into view (review of #280)", () => {
+    act(() =>
+      root.render(
+        <Dialog open onClose={() => {}} label="Help">
+          <button type="button" id="top">Close</button>
+          <a href="#keys" id="bottom">Open MyŠkoda API keys</a>
+        </Dialog>,
+      ),
+    );
+    const focusSpy = vi.spyOn(HTMLElement.prototype, "focus");
+    (host.querySelector("#bottom") as HTMLElement).focus();
+    focusSpy.mockClear();
+    act(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })); });
+    expect(document.activeElement?.id).toBe("top");
+    expect(focusSpy).toHaveBeenCalledTimes(1);
+    // No { preventScroll: true }: a target scrolled out of a tall panel comes into view.
+    expect(focusSpy.mock.calls[0][0]).toBeUndefined();
+    focusSpy.mockRestore();
+  });
+
   it("does not trap Tab once closed", () => {
     render(true);
     render(false);
