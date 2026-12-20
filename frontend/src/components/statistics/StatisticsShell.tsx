@@ -2,9 +2,8 @@
 
 import { useState, useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import * as Tabs from "@radix-ui/react-tabs";
-import { subDays, startOfDay, endOfDay } from "date-fns";
 import {
   ArrowLeft,
   BatteryCharging,
@@ -26,6 +25,17 @@ import {
 } from "lucide-react";
 import { DateRangePicker, type DateRangeValue } from "@/components/ui/DateRangePicker";
 import { TabGroupBar, type TabDef } from "./TabGroupBar";
+import {
+  parsePeriod,
+  periodStorageKey,
+  resolvePeriod,
+  samePeriod,
+  serializePeriod,
+  serializeStoredPeriod,
+  withPeriodQuery,
+  withoutPeriodQuery,
+  type StatsPeriod,
+} from "@/lib/statsPeriod";
 
 import { CarOverviewDashboard } from "./CarOverviewDashboard";
 import { TripsDashboard } from "./TripsDashboard";
@@ -89,6 +99,23 @@ function isKnownTab(tab: string | undefined): tab is string {
   return !!tab && ALL_TABS.some((t) => t.id === tab);
 }
 
+function readStoredPeriod(vehicleId: string): string | null {
+  try {
+    return window.sessionStorage.getItem(periodStorageKey(vehicleId));
+  } catch {
+    // Storage can be disabled (private mode, blocked cookies); the URL still carries the period.
+    return null;
+  }
+}
+
+function rememberPeriod(vehicleId: string, period: StatsPeriod): void {
+  try {
+    window.sessionStorage.setItem(periodStorageKey(vehicleId), serializeStoredPeriod(period));
+  } catch {
+    // See readStoredPeriod.
+  }
+}
+
 export function StatisticsShell({
   vehicleId,
   initialTab,
@@ -97,15 +124,35 @@ export function StatisticsShell({
   initialTab?: string;
 }) {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const search = searchParams?.toString() ?? "";
+  const urlFrom = searchParams?.get("from") ?? null;
+  const urlTo = searchParams?.get("to") ?? null;
   const [activeTab, setActiveTab] = useState<string>(
     isKnownTab(initialTab) ? initialTab : "car-overview",
   );
-  const [dateRange, setDateRange] = useState<DateRangeValue | null>(null);
+  // `chosen`: the period was picked or arrived by URL or storage. The default (last 7 days) is
+  // not chosen: it stays out of the URL and storage, so it is "the last 7 days" again next time.
+  const [selection, setSelection] = useState<{ period: StatsPeriod; chosen: boolean } | null>(null);
+  const dateRange: DateRangeValue | null = selection?.period ?? null;
+  const chosen = selection?.chosen ?? false;
 
+  // One period per vehicle for every tab. Resolved after mount (sessionStorage and "now" exist
+  // only in the browser), so the server render and the first client render match. Runs again
+  // when back/forward changes the period in the URL.
   useEffect(() => {
-    const now = new Date();
-    setDateRange({ from: startOfDay(subDays(now, 7)), to: endOfDay(now) });
-  }, []);
+    const { period, source } = resolvePeriod({
+      urlFrom,
+      urlTo,
+      stored: readStoredPeriod(vehicleId),
+      now: new Date(),
+    });
+    if (source === "url") rememberPeriod(vehicleId, period);
+    const isChosen = source !== "default";
+    setSelection((prev) =>
+      prev && prev.chosen === isChosen && samePeriod(prev.period, period) ? prev : { period, chosen: isChosen },
+    );
+  }, [vehicleId, urlFrom, urlTo]);
 
   useEffect(() => {
     if (isKnownTab(initialTab)) {
@@ -117,9 +164,26 @@ export function StatisticsShell({
     (tabId: string) => {
       if (!isKnownTab(tabId) || tabId === activeTab) return;
       setActiveTab(tabId);
-      router.replace(`/vehicles/${vehicleId}/statistics/${tabId}`, { scroll: false });
+      // Each tab is its own route, so the shell remounts: a chosen period has to travel in the URL.
+      const query = dateRange && chosen ? withPeriodQuery(search, dateRange) : withoutPeriodQuery(search);
+      router.replace(`/vehicles/${vehicleId}/statistics/${tabId}${query ? `?${query}` : ""}`, { scroll: false });
     },
-    [activeTab, router, vehicleId],
+    [activeTab, chosen, dateRange, router, search, vehicleId],
+  );
+
+  const changePeriod = useCallback(
+    (next: DateRangeValue) => {
+      // Same validation as a link: whole local days, at most MAX_PERIOD_DAYS.
+      const { from, to } = serializePeriod(next);
+      const period = parsePeriod(from, to);
+      if (!period) return;
+      setSelection({ period, chosen: true });
+      rememberPeriod(vehicleId, period);
+      router.replace(`/vehicles/${vehicleId}/statistics/${activeTab}?${withPeriodQuery(search, period)}`, {
+        scroll: false,
+      });
+    },
+    [activeTab, router, search, vehicleId],
   );
 
   useEffect(() => {
@@ -184,7 +248,7 @@ export function StatisticsShell({
         <span className="iv-stat-label text-iv-muted whitespace-nowrap hidden sm:inline-block">
           Period
         </span>
-        <DateRangePicker value={dateRange} onChange={setDateRange} />
+        <DateRangePicker value={dateRange} onChange={changePeriod} />
       </div>
 
       {/* Keyed by tab: the new view fades in once when it is selected (not on data refreshes). */}
