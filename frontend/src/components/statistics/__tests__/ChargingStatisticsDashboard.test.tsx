@@ -206,6 +206,10 @@ describe("Average price and subscription savings tiles", () => {
     expect(tile?.textContent).toMatch(/0\.329/);
     expect(tile?.textContent).toContain("/kWh");
     expect(tile?.textContent).toContain("from 2 of 3 sessions");
+    // The tooltip names the EV vs ICE coverage rule instead of claiming that page always uses it (review of #290).
+    const how = tile?.querySelector("[title]")?.getAttribute("title") ?? "";
+    expect(how).toContain("weighted by kWh");
+    expect(how).toContain("when at least 2 priced sessions cover half the period's energy");
   });
 
   it("says how to get a price when no session has one", async () => {

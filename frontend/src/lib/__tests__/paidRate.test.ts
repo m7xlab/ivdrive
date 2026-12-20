@@ -6,8 +6,8 @@ const money = (v: number, places = 2) => `€${v.toFixed(places)}`;
 describe("savingsRateNote", () => {
   const s = { electricity_price_eur_kwh: 0.35, petrol_price_eur_l: 1.5, priced_sessions: 2 };
   it("names the source of the rate", () => {
-    expect(savingsRateNote({ ...s, electricity_price_source: "paid_in_period" }, money)).toBe("your average €0.350/kWh from 2 charging receipts vs €1.50/L");
-    expect(savingsRateNote({ ...s, electricity_price_source: "paid_last_90_days" }, money)).toBe("your last 90 days' average €0.350/kWh from 2 charging receipts vs €1.50/L");
+    expect(savingsRateNote({ ...s, electricity_price_source: "paid_in_period" }, money)).toBe("your average €0.350/kWh from 2 priced charging sessions vs €1.50/L");
+    expect(savingsRateNote({ ...s, electricity_price_source: "paid_last_90_days" }, money)).toBe("your last 90 days' average €0.350/kWh from 2 priced charging sessions vs €1.50/L");
     expect(savingsRateNote({ ...s, electricity_price_source: "country_average" }, money)).toBe("country average €0.350/kWh vs €1.50/L: add charging prices to use what you pay");
   });
   it("an older backend without a source keeps the plain rate", () => {

@@ -57,14 +57,14 @@ async function bannerFor(summary: Record<string, unknown>): Promise<string> {
 }
 
 describe("EV vs ICE savings banner says where the electricity price comes from", () => {
-  it("the average paid in the period, with the number of receipts", async () => {
+  it("the average paid in the period, with the number of priced sessions", async () => {
     const text = await bannerFor({ electricity_price_eur_kwh: 0.35, electricity_price_source: "paid_in_period", priced_sessions: 2, priced_kwh: 20 });
-    expect(text).toMatch(/your average .*0\.350\/kWh from 2 charging receipts vs .*1\.50\/L/);
+    expect(text).toMatch(/your average .*0\.350\/kWh from 2 priced charging sessions vs .*1\.50\/L/);
   });
 
   it("the last 90 days when the period has too few prices", async () => {
     const text = await bannerFor({ electricity_price_eur_kwh: 0.48, electricity_price_source: "paid_last_90_days", priced_sessions: 1, priced_kwh: 10 });
-    expect(text).toMatch(/your last 90 days' average .*0\.480\/kWh from 1 charging receipt vs/);
+    expect(text).toMatch(/your last 90 days' average .*0\.480\/kWh from 1 priced charging session vs/);
   });
 
   it("the country average, with a pointer to adding prices", async () => {

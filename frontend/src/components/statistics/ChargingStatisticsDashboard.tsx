@@ -319,7 +319,7 @@ export function ChargingStatisticsDashboard({
           value={avg.rate != null ? formatMoneyFromEur(avg.rate, 3) : null}
           unit={avg.rate != null ? "/kWh" : undefined}
           context={avg.rate != null ? `from ${avg.rated} of ${avg.sessions} sessions` : "add a receipt or plan cost to a charge"}
-          how="Total paid ÷ kWh over the sessions with a receipt or plan cost and energy: weighted by kWh, not a mean of the provider rates. EV vs ICE prices your driving at this rate."
+          how="Total paid ÷ kWh over the sessions with a receipt or plan cost and energy: weighted by kWh, not a mean of the provider rates. EV vs ICE prices your driving at this rate when at least 2 priced sessions cover half the period's energy; otherwise it says which price it uses."
           countUp={false}
           data-testid="charging-average-price"
         />

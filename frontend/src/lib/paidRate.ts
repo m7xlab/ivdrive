@@ -23,12 +23,13 @@ export function savingsRateNote(s: IceTcoRateSummary, money: Money): string {
   const rate = `${money(s.electricity_price_eur_kwh, 3)}/kWh`;
   const petrol = `${money(s.petrol_price_eur_l)}/L`;
   const n = s.priced_sessions ?? 0;
-  const receipts = `${n} charging receipt${n === 1 ? "" : "s"}`;
+  // A receipt or a plan cost: both are what was paid, so "priced", never "receipts" (review of #290).
+  const priced = `${n} priced charging session${n === 1 ? "" : "s"}`;
   switch (s.electricity_price_source) {
     case "paid_in_period":
-      return `your average ${rate} from ${receipts} vs ${petrol}`;
+      return `your average ${rate} from ${priced} vs ${petrol}`;
     case "paid_last_90_days":
-      return `your last 90 days' average ${rate} from ${receipts} vs ${petrol}`;
+      return `your last 90 days' average ${rate} from ${priced} vs ${petrol}`;
     case "country_average":
       return `country average ${rate} vs ${petrol}: add charging prices to use what you pay`;
     default:
