@@ -157,6 +157,41 @@ describe("Dialog", () => {
     behind.remove();
   });
 
+  it("with two dialogs open, only the topmost reacts to Escape and Tab (review of #280)", () => {
+    const outerClose = vi.fn();
+    const innerClose = vi.fn();
+    const both = (innerOpen: boolean) =>
+      act(() =>
+        root.render(
+          <>
+            <Dialog open onClose={outerClose} label="Edit trip">
+              <button type="button" id="outer-a">Save</button>
+              <button type="button" id="outer-b">Delete</button>
+            </Dialog>
+            <Dialog open={innerOpen} onClose={innerClose} label="Confirm">
+              <button type="button" id="inner-a">Cancel</button>
+              <button type="button" id="inner-b">Confirm</button>
+            </Dialog>
+          </>,
+        ),
+      );
+    const key = (k: string) => act(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); });
+
+    both(false);
+    both(true); // the confirm opens on top of the trip editor
+    key("Escape");
+    expect(innerClose).toHaveBeenCalledTimes(1);
+    expect(outerClose).not.toHaveBeenCalled(); // what was typed in the editor survives
+
+    (host.querySelector("#inner-b") as HTMLButtonElement).focus();
+    key("Tab");
+    expect(document.activeElement?.id).toBe("inner-a"); // wrapped inside the top dialog only
+
+    both(false); // the confirm closes: the editor is topmost again
+    key("Escape");
+    expect(outerClose).toHaveBeenCalledTimes(1);
+  });
+
   it("does not trap Tab once closed", () => {
     render(true);
     render(false);

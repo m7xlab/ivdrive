@@ -10,6 +10,12 @@ import { exitDurationMs } from "@/lib/motion/preference";
 /** Exit length; must match `.iv-dialog[data-state="closed"]` in globals.css. */
 export const DIALOG_EXIT_MS = 160;
 
+/**
+ * Open dialogs in the order they opened. Only the last one (topmost) reacts to Escape and traps
+ * Tab, so one Escape closes one dialog, e.g. a confirm opened from inside another dialog.
+ */
+const OPEN_DIALOGS: object[] = [];
+
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -102,11 +108,27 @@ export function Dialog({
     }
   }, [mounted, onExited]);
 
-  // While open: Escape closes (when allowed) and Tab stays inside the panel. aria-modal tells
-  // assistive tech the page behind is hidden, so keyboard focus must not walk into it either.
+  // Join the stack of open dialogs for as long as this one is open (its own effect, keyed on
+  // `open` only, so a new onClose identity never reorders the stack).
+  const tokenRef = useRef<object>({});
   useEffect(() => {
     if (!open) return;
+    const token = tokenRef.current;
+    OPEN_DIALOGS.push(token);
+    return () => {
+      const i = OPEN_DIALOGS.lastIndexOf(token);
+      if (i >= 0) OPEN_DIALOGS.splice(i, 1);
+    };
+  }, [open]);
+
+  // While open and topmost: Escape closes (when allowed) and Tab stays inside the panel.
+  // aria-modal tells assistive tech the page behind is hidden, so keyboard focus must not walk
+  // into it either. A dialog under another one (a confirm opened from a dialog) ignores both.
+  useEffect(() => {
+    if (!open) return;
+    const token = tokenRef.current;
     const onKey = (e: globalThis.KeyboardEvent) => {
+      if (OPEN_DIALOGS[OPEN_DIALOGS.length - 1] !== token) return;
       if (e.key === "Escape" && canClose) {
         e.stopPropagation();
         onClose?.();
