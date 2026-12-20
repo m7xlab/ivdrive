@@ -56,6 +56,26 @@ describe("feedback motion", () => {
     expect(toasts()).toHaveLength(0);
   });
 
+  it("dismissing a toast cancels its lifetime timer; nothing stays armed (review of #280)", () => {
+    act(() => api.toast.success("Saved"));
+    expect(vi.getTimerCount()).toBe(1); // the 4.5 s lifetime
+    act(() => (host.querySelector('button[aria-label="Dismiss"]') as HTMLButtonElement).click());
+    expect(vi.getTimerCount()).toBe(1); // only the exit now
+    act(() => { vi.advanceTimersByTime(200); });
+    expect(toasts()).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("unmounting the provider clears every pending toast timer (review of #280)", () => {
+    act(() => api.toast.info("One"));
+    act(() => api.toast.info("Two"));
+    act(() => (host.querySelector('button[aria-label="Dismiss"]') as HTMLButtonElement).click());
+    expect(vi.getTimerCount()).toBe(2);
+    act(() => root.unmount());
+    expect(vi.getTimerCount()).toBe(0);
+    root = createRoot(host); // afterEach unmounts again
+  });
+
   it("toasts expire by themselves through the same exit", () => {
     act(() => api.toast.info("Hello"));
     act(() => { vi.advanceTimersByTime(4500); });

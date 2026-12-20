@@ -10,6 +10,40 @@ import { exitDurationMs } from "@/lib/motion/preference";
 /** Exit length; must match `.iv-dialog[data-state="closed"]` in globals.css. */
 export const DIALOG_EXIT_MS = 160;
 
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** Elements Tab can reach inside `panel`, in document order (hidden ones skipped). */
+export function focusableIn(panel: HTMLElement): HTMLElement[] {
+  return Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+    (el) => !el.closest("[inert]") && el.getAttribute("aria-hidden") !== "true" && !el.closest('[aria-hidden="true"]'),
+  );
+}
+
+/**
+ * Keeps Tab / Shift+Tab inside the panel: from the last element Tab wraps to the first, from the
+ * first (or the panel itself) Shift+Tab wraps to the last, and focus that has escaped is pulled back.
+ */
+export function trapTab(e: Pick<KeyboardEvent, "shiftKey" | "preventDefault">, panel: HTMLElement): void {
+  const items = focusableIn(panel);
+  const active = document.activeElement as HTMLElement | null;
+  if (items.length === 0) {
+    e.preventDefault();
+    panel.focus({ preventScroll: true });
+    return;
+  }
+  const first = items[0];
+  const last = items[items.length - 1];
+  const inside = active != null && panel.contains(active);
+  if (e.shiftKey && (!inside || active === first || active === panel)) {
+    e.preventDefault();
+    last.focus({ preventScroll: true });
+  } else if (!e.shiftKey && (!inside || active === last)) {
+    e.preventDefault();
+    first.focus({ preventScroll: true });
+  }
+}
+
 export interface DialogProps {
   open: boolean;
   /** Backdrop click and Escape call this. Omit (or set `dismissible={false}`) to block both. */
@@ -32,7 +66,8 @@ export interface DialogProps {
  * spring, and leaves along the same path (scale back to 0.96 and fade) instead of vanishing.
  * Closing keeps it mounted for the exit; reopening mid-exit turns it around from where it is.
  * The closing layer ignores the pointer, so the page is usable at once. Escape closes; focus
- * moves into the panel on open and back to the opener on close. Reduced motion: opacity only.
+ * moves into the panel on open, Tab cycles inside it, and focus returns to the opener on close.
+ * Reduced motion: opacity only.
  */
 export function Dialog({
   open,
@@ -49,14 +84,17 @@ export function Dialog({
   const panelRef = useRef<HTMLDivElement>(null);
   const canClose = dismissible && onClose != null;
 
-  // Escape to close, only while open (not during the exit).
+  // While open: Escape closes (when allowed) and Tab stays inside the panel. aria-modal tells
+  // assistive tech the page behind is hidden, so keyboard focus must not walk into it either.
   useEffect(() => {
-    if (!open || !canClose) return;
+    if (!open) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && canClose) {
         e.stopPropagation();
         onClose?.();
+        return;
       }
+      if (e.key === "Tab" && panelRef.current) trapTab(e, panelRef.current);
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);

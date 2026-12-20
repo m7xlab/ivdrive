@@ -15,7 +15,7 @@
  */
 
 import {
-  createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode,
+  createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode,
 } from "react";
 import {
   AlertTriangle, CheckCircle2, Info, XCircle, X,
@@ -87,25 +87,52 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  // Every pending timer per toast (lifetime, exit). A toast's timers are cleared when it is
+  // removed, and all of them when the provider unmounts, so none fires for a gone toast.
+  const timersRef = useRef(new Map<number, Set<ReturnType<typeof setTimeout>>>());
+  const schedule = useCallback((id: number, fn: () => void, ms: number) => {
+    const timers = timersRef.current;
+    const handle = setTimeout(() => {
+      timers.get(id)?.delete(handle);
+      fn();
+    }, ms);
+    if (!timers.has(id)) timers.set(id, new Set());
+    timers.get(id)!.add(handle);
+  }, []);
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      for (const set of timers.values()) for (const h of set) clearTimeout(h);
+      timers.clear();
+    };
+  }, []);
+
   const remove = useCallback((id: number) => {
+    const set = timersRef.current.get(id);
+    if (set) for (const h of set) clearTimeout(h);
+    timersRef.current.delete(id);
     setToasts((t) => t.filter((x) => x.id !== id));
   }, []);
 
-  // Dismiss = play the exit, then remove. Without motion it is removed at once.
+  // Dismiss = play the exit, then remove. Without motion it is removed at once. A second dismiss
+  // (the lifetime timer after a click) is ignored because the click already cleared that timer.
   const dismiss = useCallback((id: number) => {
     if (toastExitMs <= 0) {
       remove(id);
       return;
     }
+    const set = timersRef.current.get(id);
+    if (set) for (const h of set) clearTimeout(h);
+    timersRef.current.delete(id);
     setToasts((t) => t.map((x) => (x.id === id ? { ...x, leaving: true } : x)));
-    setTimeout(() => remove(id), toastExitMs);
-  }, [remove, toastExitMs]);
+    schedule(id, () => remove(id), toastExitMs);
+  }, [remove, schedule, toastExitMs]);
 
   const show = useCallback((type: ToastType, message: ReactNode) => {
     const id = ++idRef.current;
     setToasts((t) => [...t, { id, type, message }]);
-    setTimeout(() => dismiss(id), TOAST_LIFETIME_MS);
-  }, [dismiss]);
+    schedule(id, () => dismiss(id), TOAST_LIFETIME_MS);
+  }, [dismiss, schedule]);
 
   const toastApi: ToastApi = useMemo(() => ({
     show,

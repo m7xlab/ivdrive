@@ -107,6 +107,50 @@ describe("Dialog", () => {
     expect(busy).not.toHaveBeenCalled();
   });
 
+  it("keeps Tab inside the panel while open (review of #280)", () => {
+    const behind = document.createElement("button");
+    behind.textContent = "Delete (page behind)";
+    document.body.appendChild(behind);
+    act(() =>
+      root.render(
+        <Dialog open onClose={() => {}} labelledBy="t">
+          <h2 id="t">Delete Vehicle</h2>
+          <button type="button" id="first">Cancel</button>
+          <button type="button" id="last">Delete</button>
+        </Dialog>,
+      ),
+    );
+    const tab = (shiftKey = false) => {
+      const ev = new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true });
+      act(() => { document.dispatchEvent(ev); });
+      return ev.defaultPrevented;
+    };
+    const first = host.querySelector("#first") as HTMLButtonElement;
+    const last = host.querySelector("#last") as HTMLButtonElement;
+
+    last.focus();
+    expect(tab()).toBe(true);
+    expect(document.activeElement).toBe(first); // wraps forward
+    expect(tab(true)).toBe(true);
+    expect(document.activeElement).toBe(last); // wraps backward
+    // Between the ends the browser moves focus itself.
+    first.focus();
+    expect(tab()).toBe(false);
+    // Focus that escaped to the page behind is pulled back in.
+    behind.focus();
+    expect(tab()).toBe(true);
+    expect(document.activeElement).toBe(first);
+    behind.remove();
+  });
+
+  it("does not trap Tab once closed", () => {
+    render(true);
+    render(false);
+    const ev = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    act(() => { document.dispatchEvent(ev); });
+    expect(ev.defaultPrevented).toBe(false);
+  });
+
   it("moves focus into the dialog and back to the opener on close", () => {
     const opener = document.createElement("button");
     document.body.appendChild(opener);
