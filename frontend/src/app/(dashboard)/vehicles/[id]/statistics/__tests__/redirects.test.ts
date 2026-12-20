@@ -46,7 +46,13 @@ describe("statistics redirects keep the period", () => {
   });
 
   it("an alias tab forwards from/to to its canonical tab", async () => {
-    expect(await tab("elevation", period)).toBe("/vehicles/veh-test-1/statistics/elevation-penalty?from=2025-12-20&to=2026-12-20");
+    expect(await tab("elevation", period)).toBe("/vehicles/veh-test-1/statistics/efficiency?from=2025-12-20&to=2026-12-20");
+  });
+
+  it("a page merged into another forwards from/to to the page that now holds it", async () => {
+    expect(await tab("mileage", period)).toBe("/vehicles/veh-test-1/statistics/driving?from=2025-12-20&to=2026-12-20");
+    expect(await tab("charging-curve-integrals", period)).toBe("/vehicles/veh-test-1/statistics/charging?from=2025-12-20&to=2026-12-20");
+    expect(await tab("hvac-isolation")).toBe("/vehicles/veh-test-1/statistics/climate");
   });
 
   it("an unknown tab forwards from/to to the bare route", async () => {

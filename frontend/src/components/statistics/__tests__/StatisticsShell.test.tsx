@@ -126,8 +126,8 @@ describe("StatisticsShell period", { timeout: 30_000 }, () => {
     });
     expect(shownRange()).toBe("2025-12-20..2026-12-20");
 
-    clickTab("driving-stats");
-    expect(lastUrl()).toBe(`/vehicles/${VEHICLE}/statistics/driving-stats?from=2025-12-20&to=2026-12-20`);
+    clickTab("driving");
+    expect(lastUrl()).toBe(`/vehicles/${VEHICLE}/statistics/driving?from=2025-12-20&to=2026-12-20`);
   });
 
   it("opening Advanced again without a query restores the stored period", () => {
@@ -142,7 +142,7 @@ describe("StatisticsShell period", { timeout: 30_000 }, () => {
   it("the URL range beats the stored one, and is remembered", () => {
     window.sessionStorage.setItem(periodStorageKey(VEHICLE), JSON.stringify({ from: "2026-11-01", to: "2026-11-30" }));
     currentSearch = "from=2026-06-01&to=2026-06-30";
-    render("mileage");
+    render("driving");
     expect(shownRange()).toBe("2026-06-01..2026-06-30");
     expect(JSON.parse(window.sessionStorage.getItem(periodStorageKey(VEHICLE))!)).toEqual({
       from: "2026-06-01",
