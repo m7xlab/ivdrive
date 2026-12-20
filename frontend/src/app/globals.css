@@ -320,6 +320,55 @@ body {
 @keyframes iv-fade { from { opacity: 0; } to { opacity: 1; } }
 .iv-fade { animation: iv-fade 0.22s ease-out; }
 
+/* Features & Capabilities console (vehicle/CapabilitiesConsole). The component sets
+   data-motion from the tri-state preference and, under full motion, --iv-delay per key.
+   - Keys rise in one after another (iv-enter), 18 ms apart, capped at ~430 ms in total.
+   - Each LED powers on once as its key lands: a brief bright overshoot, then steady.
+     Amber LEDs breathe twice more and stop; nothing blinks for good.
+   - Hover lifts a key by 1 px, a press sinks it to 0.98; transform and opacity only.
+   The glow is a static box-shadow; it scales and fades with the LED, never animates itself. */
+.iv-led { box-shadow: 0 0 6px 1px color-mix(in srgb, var(--iv-green) 65%, transparent); }
+.iv-led[data-tone="amber"] { box-shadow: 0 0 6px 1px color-mix(in srgb, var(--iv-warning) 65%, transparent); }
+@keyframes iv-led-on {
+  0%   { opacity: 0; transform: scale(0.4); }
+  55%  { opacity: 1; transform: scale(1.35); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes iv-led-breathe {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.45; }
+}
+.iv-console-tile {
+  transition:
+    transform var(--iv-spring-ms) var(--iv-spring),
+    border-color 150ms ease-out;
+}
+@media (hover: hover) {
+  .iv-console-tile:hover { transform: translateY(-1px); }
+}
+.iv-console-tile:active {
+  transform: scale(0.98);
+  transition-duration: var(--iv-press-ms), 150ms;
+  transition-timing-function: ease-out;
+}
+.iv-console[data-motion="full"] .iv-console-tile {
+  animation: iv-enter var(--iv-spring-ms) var(--iv-spring) backwards;
+  animation-delay: var(--iv-delay, 0ms);
+}
+.iv-console[data-motion="full"] .iv-led {
+  animation: iv-led-on 560ms var(--iv-spring) backwards;
+  animation-delay: calc(var(--iv-delay, 0ms) + 200ms);
+}
+.iv-console[data-motion="full"] .iv-led[data-tone="amber"] {
+  animation:
+    iv-led-on 560ms var(--iv-spring) backwards,
+    iv-led-breathe 1.6s ease-in-out 2;
+  animation-delay:
+    calc(var(--iv-delay, 0ms) + 200ms),
+    calc(var(--iv-delay, 0ms) + 760ms);
+}
+.iv-console[data-motion="reduce"] .iv-console-tile { animation: iv-fade 120ms ease-out backwards; }
+
 /* Reduced motion: nothing scales, slides, rises or shimmers; what remains is a short fade. */
 @media (prefers-reduced-motion: reduce) {
   .iv-press,
@@ -338,6 +387,14 @@ body {
   .iv-toast-in,
   .iv-fade { animation: none; }
   .iv-skeleton { animation: none; background-position: 50% 0; }
+  .iv-console .iv-console-tile,
+  .iv-console .iv-console-tile:hover,
+  .iv-console .iv-console-tile:active {
+    transform: none;
+    transition: border-color 150ms ease-out;
+  }
+  .iv-console[data-motion] .iv-console-tile { animation: iv-fade 120ms ease-out backwards; animation-delay: 0ms; }
+  .iv-console[data-motion] .iv-led { animation: none; }
   .iv-dialog,
   .iv-dialog[data-state="closed"],
   .iv-toast,
