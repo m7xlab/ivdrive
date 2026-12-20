@@ -153,6 +153,27 @@ describe("MovementDashboard layout", { timeout: 30_000 }, () => {
     }
   });
 
+  it("a failed or empty time-budget load says so, never 'no time' (review of #287)", async () => {
+    for (const load of [() => Promise.reject(new Error("offline")), () => Promise.resolve(null)]) {
+      act(() => root.unmount());
+      root = createRoot(host);
+      getTimeBudget.mockImplementation(load);
+      await render();
+      expect(host.querySelector('[data-testid="budget-unavailable"]')?.textContent).toBe("The time budget could not be loaded for this period.");
+      expect(host.textContent).not.toContain("No driving, charging or ignition time");
+      expect(host.querySelector('[data-testid="active-time-line"]')).toBeNull();
+    }
+  });
+
+  it("a failed load on a period change drops the previous period's figures (review of #287)", async () => {
+    await render();
+    expect(host.querySelectorAll('[data-testid="budget-figure"]')).toHaveLength(3);
+    getTimeBudget.mockRejectedValue(new Error("offline"));
+    await render({ from: new Date("2026-12-07T00:00:00Z"), to: new Date("2026-12-13T23:59:59Z") });
+    expect(host.querySelectorAll('[data-testid="budget-figure"]')).toHaveLength(0);
+    expect(host.querySelector('[data-testid="budget-unavailable"]')).not.toBeNull();
+  });
+
   it("lists places by name, coordinates only for an unnamed one, a duplicate by distance, and '1 stay'", async () => {
     await render();
     const list = host.querySelector('[data-testid="top-places"]') as HTMLElement;

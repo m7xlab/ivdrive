@@ -245,7 +245,9 @@ export function MovementDashboard({ vehicleId, dateRange }: MovementDashboardPro
   useEffect(() => {
     setLoadingBudget(true);
     api.getTimeBudget(vehicleId, fromISO, toISO)
-      .then(setTimeBudget)
+      .then((tb) => setTimeBudget(tb ?? null))
+      // A failed load is unknown, not zero, and not the previous period's figures (review of #287).
+      .catch(() => setTimeBudget(null))
       .finally(() => setLoadingBudget(false));
   }, [vehicleId, fromISO, toISO]);
 
@@ -342,6 +344,8 @@ export function MovementDashboard({ vehicleId, dateRange }: MovementDashboardPro
           <div className="flex items-center gap-2 text-iv-muted text-sm py-4" role="status">
             <Loader2 size={16} className="animate-spin motion-reduce:animate-none" /> Loading…
           </div>
+        ) : !budget ? (
+          <p className="py-2 text-sm text-iv-muted" data-testid="budget-unavailable">The time budget could not be loaded for this period.</p>
         ) : visibleBuckets.length === 0 ? (
           <p className="py-2 text-sm text-iv-muted">No driving, charging or ignition time in this period.</p>
         ) : (
