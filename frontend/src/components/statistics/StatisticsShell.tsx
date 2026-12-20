@@ -33,6 +33,7 @@ import {
   serializePeriod,
   serializeStoredPeriod,
   withPeriodQuery,
+  withoutPeriodQuery,
   type StatsPeriod,
 } from "@/lib/statsPeriod";
 
@@ -130,7 +131,11 @@ export function StatisticsShell({
   const [activeTab, setActiveTab] = useState<string>(
     isKnownTab(initialTab) ? initialTab : "car-overview",
   );
-  const [dateRange, setDateRange] = useState<DateRangeValue | null>(null);
+  // `chosen`: the period was picked or arrived by URL or storage. The default (last 7 days) is
+  // not chosen: it stays out of the URL and storage, so it is "the last 7 days" again next time.
+  const [selection, setSelection] = useState<{ period: StatsPeriod; chosen: boolean } | null>(null);
+  const dateRange: DateRangeValue | null = selection?.period ?? null;
+  const chosen = selection?.chosen ?? false;
 
   // One period per vehicle for every tab. Resolved after mount (sessionStorage and "now" exist
   // only in the browser), so the server render and the first client render match. Runs again
@@ -143,7 +148,10 @@ export function StatisticsShell({
       now: new Date(),
     });
     if (source === "url") rememberPeriod(vehicleId, period);
-    setDateRange((prev) => (samePeriod(prev, period) ? prev : period));
+    const isChosen = source !== "default";
+    setSelection((prev) =>
+      prev && prev.chosen === isChosen && samePeriod(prev.period, period) ? prev : { period, chosen: isChosen },
+    );
   }, [vehicleId, urlFrom, urlTo]);
 
   useEffect(() => {
@@ -156,11 +164,11 @@ export function StatisticsShell({
     (tabId: string) => {
       if (!isKnownTab(tabId) || tabId === activeTab) return;
       setActiveTab(tabId);
-      // Each tab is its own route, so the shell remounts: the period has to travel in the URL.
-      const query = dateRange ? withPeriodQuery(search, dateRange) : search;
+      // Each tab is its own route, so the shell remounts: a chosen period has to travel in the URL.
+      const query = dateRange && chosen ? withPeriodQuery(search, dateRange) : withoutPeriodQuery(search);
       router.replace(`/vehicles/${vehicleId}/statistics/${tabId}${query ? `?${query}` : ""}`, { scroll: false });
     },
-    [activeTab, dateRange, router, search, vehicleId],
+    [activeTab, chosen, dateRange, router, search, vehicleId],
   );
 
   const changePeriod = useCallback(
@@ -169,7 +177,7 @@ export function StatisticsShell({
       const { from, to } = serializePeriod(next);
       const period = parsePeriod(from, to);
       if (!period) return;
-      setDateRange(period);
+      setSelection({ period, chosen: true });
       rememberPeriod(vehicleId, period);
       router.replace(`/vehicles/${vehicleId}/statistics/${activeTab}?${withPeriodQuery(search, period)}`, {
         scroll: false,

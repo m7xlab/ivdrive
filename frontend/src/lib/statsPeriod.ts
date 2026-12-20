@@ -145,6 +145,14 @@ export function withPeriodQuery(search: string, period: StatsPeriod): string {
   return params.toString();
 }
 
+/** `search` without `from`/`to`, other parameters kept; no leading `?`. */
+export function withoutPeriodQuery(search: string): string {
+  const params = new URLSearchParams(search);
+  params.delete("from");
+  params.delete("to");
+  return params.toString();
+}
+
 /**
  * `?from=..&to=..` copied from a request's search params, for server redirects between
  * statistics URLs (alias tab names, the bare /statistics route). Only the two period keys

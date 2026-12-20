@@ -13,6 +13,7 @@ import {
   serializePeriod,
   serializeStoredPeriod,
   withPeriodQuery,
+  withoutPeriodQuery,
 } from "../statsPeriod";
 
 // Local-date behaviour depends on the zone; run in one with DST and restore afterwards. Set at
@@ -185,6 +186,11 @@ describe("query helpers", () => {
     expect(q.get("x")).toBe("1");
     expect(q.get("from")).toBe("2026-01-01");
     expect(q.get("to")).toBe("2026-12-20");
+  });
+
+  it("withoutPeriodQuery drops from/to and keeps other parameters", () => {
+    expect(withoutPeriodQuery("x=1&from=2026-01-01&to=2026-12-20")).toBe("x=1");
+    expect(withoutPeriodQuery("")).toBe("");
   });
 
   it("periodQuerySuffix forwards only single from/to values", () => {

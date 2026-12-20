@@ -156,6 +156,28 @@ describe("StatisticsShell period", { timeout: 30_000 }, () => {
     expect(shownRange()).toBe("2026-12-13..2026-12-20");
   });
 
+  it("an unchosen default does not travel or get remembered, so it stays the last 7 days", () => {
+    render("car-overview");
+    expect(shownRange()).toBe("2026-12-13..2026-12-20");
+
+    clickTab("movement");
+    expect(lastUrl()).toBe(`/vehicles/${VEHICLE}/statistics/movement`);
+    expect(window.sessionStorage.getItem(periodStorageKey(VEHICLE))).toBeNull();
+
+    // Days later, back through the Advanced button: a fresh last 7 days, not the frozen old week.
+    vi.setSystemTime(new Date(2026, 11, 24, 9, 0));
+    remount("movement");
+    expect(shownRange()).toBe("2026-12-17..2026-12-24");
+  });
+
+  it("an invalid URL range falls back to the default and is dropped on the next tab switch", () => {
+    currentSearch = "from=2026-12-20&to=2026-12-01";
+    render("car-overview");
+    expect(shownRange()).toBe("2026-12-13..2026-12-20");
+    clickTab("trips");
+    expect(lastUrl()).toBe(`/vehicles/${VEHICLE}/statistics/trips`);
+  });
+
   it("an invalid URL range falls back to the default", () => {
     currentSearch = "from=2026-12-20&to=2026-12-01";
     render("car-overview");
