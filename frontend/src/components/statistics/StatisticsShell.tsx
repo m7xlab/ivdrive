@@ -6,22 +6,16 @@ import { useRouter, useSearchParams } from "next/navigation";
 import * as Tabs from "@radix-ui/react-tabs";
 import {
   ArrowLeft,
-  BatteryCharging,
   BatteryMedium,
   Car,
   Fuel,
   Gauge,
   LayoutDashboard,
   Map as MapIcon,
-  Milestone,
-  Mountain,
   Plug,
-  Route,
-  Snowflake,
   Target,
   Thermometer,
-  TrendingDown,
-  Wind,
+  TrendingUp,
 } from "lucide-react";
 import { DateRangePicker, type DateRangeValue } from "@/components/ui/DateRangePicker";
 import { TabGroupBar, type TabDef } from "./TabGroupBar";
@@ -40,18 +34,12 @@ import {
 import { CarOverviewDashboard } from "./CarOverviewDashboard";
 import { TripsDashboard } from "./TripsDashboard";
 import { MovementDashboard } from "./MovementDashboard";
-import { DrivingStatisticsDashboard } from "./DrivingStatisticsDashboard";
-import { ChargingStatisticsDashboard } from "./ChargingStatisticsDashboard";
-import { MileageKMDashboard } from "./MileageKMDashboard";
-import { ChargingCurveDashboard } from "./ChargingCurveDashboard";
-import { HVACIsolationDashboard } from "./HVACIsolationDashboard";
-import { ClimatePenaltyDashboard } from "./ClimatePenaltyDashboard";
-import { ChargingCurveIntegralsDashboard } from "./ChargingCurveIntegralsDashboard";
-import { ElevationPenaltyDashboard } from "./ElevationPenaltyDashboard";
-import { SpeedTempMatrixDashboard } from "./SpeedTempMatrixDashboard";
+import { DrivingDashboard } from "./DrivingDashboard";
+import { ChargingDashboard } from "./ChargingDashboard";
 import { BatterySoHDashboard } from "./BatterySoHDashboard";
+import { ClimateDashboard } from "./ClimateDashboard";
+import { EfficiencyDashboard } from "./EfficiencyDashboard";
 import { IceTcoDashboard } from "./IceTcoDashboard";
-import { RouteEfficiencyDashboard } from "./RouteEfficiencyDashboard";
 import { PredictiveSocDashboard } from "./PredictiveSocDashboard";
 
 export interface TimelineRange {
@@ -66,14 +54,12 @@ const TAB_GROUPS: { id: string; label: string; hint: string; tabs: TabDef[] }[] 
     label: "Daily",
     hint: "What you check after a drive",
     tabs: [
-      { id: "car-overview", label: "Car Overview", icon: LayoutDashboard },
+      { id: "car-overview", label: "Overview", icon: LayoutDashboard },
       { id: "trips", label: "Trips", icon: MapIcon },
       { id: "movement", label: "Movement", icon: Car },
-      { id: "driving-stats", label: "Driving Stats", icon: Gauge },
-      { id: "charging-stats", label: "Charging Stats", icon: Plug },
-      { id: "mileage", label: "Mileage", icon: Milestone },
-      { id: "battery-soh", label: "Battery SoH", icon: BatteryMedium },
-      { id: "predictive-soc", label: "Arrival SoC", icon: Target },
+      { id: "driving", label: "Driving", icon: Gauge },
+      { id: "charging", label: "Charging", icon: Plug },
+      { id: "battery-soh", label: "Battery", icon: BatteryMedium },
     ],
   },
   {
@@ -81,19 +67,15 @@ const TAB_GROUPS: { id: string; label: string; hint: string; tabs: TabDef[] }[] 
     label: "Analysis",
     hint: "Deeper breakdowns",
     tabs: [
-      { id: "charging-curve", label: "Charging Curve", icon: TrendingDown },
-      { id: "charging-curve-integrals", label: "Curve Int.", icon: BatteryCharging },
-      { id: "hvac-isolation", label: "HVAC Isolation", icon: Wind },
-      { id: "climate-penalty", label: "Climate Penalty", icon: Snowflake },
-      { id: "elevation-penalty", label: "Elevation", icon: Mountain },
-      { id: "speed-temp-matrix", label: "Speed × Temp", icon: Thermometer },
-      { id: "ice-tco", label: "ICE vs EV", icon: Fuel },
-      { id: "route-efficiency", label: "Route Efficiency", icon: Route },
+      { id: "climate", label: "Climate", icon: Thermometer },
+      { id: "efficiency", label: "Efficiency", icon: TrendingUp },
+      { id: "ice-tco", label: "EV vs ICE", icon: Fuel },
+      { id: "predictive-soc", label: "Arrival SoC", icon: Target },
     ],
   },
 ];
 
-const ALL_TABS = TAB_GROUPS.flatMap((g) => g.tabs);
+export const ALL_TABS = TAB_GROUPS.flatMap((g) => g.tabs);
 
 function isKnownTab(tab: string | undefined): tab is string {
   return !!tab && ALL_TABS.some((t) => t.id === tab);
@@ -263,44 +245,26 @@ export function StatisticsShell({
           <Tabs.Content value="movement">
             <MovementDashboard vehicleId={vehicleId} dateRange={range} />
           </Tabs.Content>
-          <Tabs.Content value="driving-stats">
-            <DrivingStatisticsDashboard vehicleId={vehicleId} dateRange={range} />
+          <Tabs.Content value="driving">
+            <DrivingDashboard vehicleId={vehicleId} dateRange={dateRange} />
           </Tabs.Content>
-          <Tabs.Content value="charging-stats">
-            <ChargingStatisticsDashboard vehicleId={vehicleId} dateRange={range} />
+          <Tabs.Content value="charging">
+            <ChargingDashboard vehicleId={vehicleId} dateRange={dateRange} />
           </Tabs.Content>
-          <Tabs.Content value="charging-curve">
-            <ChargingCurveDashboard vehicleId={vehicleId} dateRange={range} />
+          <Tabs.Content value="battery-soh">
+            <BatterySoHDashboard vehicleId={vehicleId} dateRange={dateRange} />
           </Tabs.Content>
-          <Tabs.Content value="hvac-isolation">
-            <HVACIsolationDashboard vehicleId={vehicleId} dateRange={range} />
+          <Tabs.Content value="climate">
+            <ClimateDashboard vehicleId={vehicleId} dateRange={dateRange} />
           </Tabs.Content>
-          <Tabs.Content value="climate-penalty">
-            <ClimatePenaltyDashboard vehicleId={vehicleId} dateRange={range} />
-          </Tabs.Content>
-          <Tabs.Content value="charging-curve-integrals">
-            <ChargingCurveIntegralsDashboard vehicleId={vehicleId} dateRange={range} />
-          </Tabs.Content>
-          <Tabs.Content value="elevation-penalty">
-            <ElevationPenaltyDashboard vehicleId={vehicleId} dateRange={dateRange} />
-          </Tabs.Content>
-          <Tabs.Content value="speed-temp-matrix">
-            <SpeedTempMatrixDashboard vehicleId={vehicleId} dateRange={range} />
+          <Tabs.Content value="efficiency">
+            <EfficiencyDashboard vehicleId={vehicleId} dateRange={dateRange} />
           </Tabs.Content>
           <Tabs.Content value="ice-tco">
             <IceTcoDashboard vehicleId={vehicleId} dateRange={dateRange} />
           </Tabs.Content>
-          <Tabs.Content value="route-efficiency">
-            <RouteEfficiencyDashboard vehicleId={vehicleId} dateRange={dateRange} />
-          </Tabs.Content>
           <Tabs.Content value="predictive-soc">
             <PredictiveSocDashboard vehicleId={vehicleId} dateRange={dateRange} />
-          </Tabs.Content>
-          <Tabs.Content value="mileage">
-            <MileageKMDashboard vehicleId={vehicleId} dateRange={range} />
-          </Tabs.Content>
-          <Tabs.Content value="battery-soh">
-            <BatterySoHDashboard vehicleId={vehicleId} dateRange={dateRange} />
           </Tabs.Content>
         </Tabs.Root>
       </div>

@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { api } from "@/lib/api";
 import { BarChart3, Mountain, Route, TrendingDown, TrendingUp } from "lucide-react";
 import { Panel, PanelLoading } from "@/components/ui/Panel";
+import { SectionCollapsed } from "./StatSection";
 import { StatCard, StatGrid } from "@/components/ui/StatCard";
 import {
   axisLabel,
@@ -82,15 +83,11 @@ export function ElevationPenaltyDashboard({ vehicleId, dateRange }: { vehicleId:
   }, [vehicleId, dateRange]);
 
   if (loading) {
-    return <PanelLoading className="mt-6" />;
+    return <PanelLoading />;
   }
 
   if (!data || data.trips.length === 0) {
-    return (
-      <Panel title="Elevation Penalty & Regen" icon={Mountain} iconClassName="text-iv-muted" className="mt-6">
-        <p className="text-sm text-iv-muted">Not enough trips with elevation data for analysis.</p>
-      </Panel>
-    );
+    return <SectionCollapsed title="Elevation" needs="trips with start and end elevation in this period" />;
   }
 
   const chartData = data.trips.map((t) => ({
@@ -105,7 +102,7 @@ export function ElevationPenaltyDashboard({ vehicleId, dateRange }: { vehicleId:
   const s = data.summary;
 
   return (
-    <div className="space-y-6 mt-6">
+    <div className="space-y-6">
       {/* Summary cards */}
       <StatGrid cols={4}>
         <StatCard label="Trips Analyzed" icon={Route} value={s.total_trips} />

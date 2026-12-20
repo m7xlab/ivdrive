@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { format, parseISO } from "date-fns";
 import { Route, Zap, BatteryCharging, Timer, History, CalendarDays, BarChart3 } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
@@ -8,7 +8,8 @@ import { api } from "@/lib/api";
 import type { TimelineRange } from "./StatisticsShell";
 import { calculateStatisticsLimit } from "@/lib/periodLimit";
 import { useLocale } from "@/lib/locale";
-import { Panel, PanelBadge, PanelEmpty, PanelLoading } from "@/components/ui/Panel";
+import { Panel, PanelBadge, PanelLoading } from "@/components/ui/Panel";
+import { SectionCollapsed } from "./StatSection";
 import { StatCard, StatGrid } from "@/components/ui/StatCard";
 import type { StatTone } from "@/lib/statStyle";
 import { cn } from "@/lib/cn";
@@ -32,6 +33,8 @@ export interface DrivingStatisticsDashboardProps {
   vehicleId: string;
   dateRange: TimelineRange;
   period?: "day" | "week" | "month" | "year";
+  /** Drawn after the daily chart and before the history table (the Driving page puts the odometer here). */
+  odometer?: ReactNode;
 }
 
 interface StatisticsRow {
@@ -170,6 +173,7 @@ export function DrivingStatisticsDashboard({
   vehicleId,
   dateRange,
   period = "day",
+  odometer,
 }: DrivingStatisticsDashboardProps) {
   const { formatDistance } = useLocale();
 
@@ -196,7 +200,12 @@ export function DrivingStatisticsDashboard({
   const historicalData = rows.length > 1 ? rows.slice(1) : [];
 
   if (!latestData) {
-    return <PanelEmpty icon={CalendarDays}>No data for the selected period.</PanelEmpty>;
+    return (
+      <div className="space-y-6">
+        <SectionCollapsed title="Driving summary" needs="at least one drive in this period" />
+        {odometer}
+      </div>
+    );
   }
 
   const bars = drivingChartRows(rows, period === "day" ? { from: dateRange.from, to: dateRange.to } : undefined);
@@ -256,6 +265,8 @@ export function DrivingStatisticsDashboard({
       </Panel>
 
       {bars.length > 1 && <DailyDrivingChart bars={bars} period={period} />}
+
+      {odometer}
 
       {/* Historical Data */}
       {historicalData.length > 0 && (

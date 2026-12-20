@@ -4,6 +4,7 @@ import { useState, useEffect, Component, ReactNode } from "react";
 import { api } from "@/lib/api";
 import { Gauge, AlertTriangle } from "lucide-react";
 import { Panel, PanelLoading } from "@/components/ui/Panel";
+import { SectionCollapsed } from "./StatSection";
 import {
   axisLabel,
   BAR_RADIUS,
@@ -67,6 +68,8 @@ class ChartErrorBoundary extends Component<{ children: ReactNode }, EBState> {
 import { useLocale } from "@/lib/locale";
 import type { DateRangeValue } from "@/components/ui/DateRangePicker";
 
+const SPEED_TEMP_NEEDS = "trips with a measured consumption and outside temperature in this period";
+
 export function SpeedTempMatrixDashboard({ vehicleId, dateRange }: { vehicleId: string; dateRange?: DateRangeValue }) {
   const [data, setData] = useState<SpeedTempMatrixResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -93,15 +96,11 @@ export function SpeedTempMatrixDashboard({ vehicleId, dateRange }: { vehicleId: 
   }, [vehicleId, dateRange]);
 
   if (loading) {
-    return <PanelLoading className="mt-6" />;
+    return <PanelLoading />;
   }
 
   if (!data || data.grid.length === 0) {
-    return (
-      <Panel title="Ideal Cruising Speed Matrix" icon={Gauge} iconClassName="text-iv-muted" className="mt-6">
-        <p className="text-sm text-iv-muted">Not enough trip data for speed/temperature matrix.</p>
-      </Panel>
-    );
+    return <SectionCollapsed title="Speed × temperature" needs={SPEED_TEMP_NEEDS} />;
   }
 
   // Flatten grid for bar chart view
@@ -117,11 +116,7 @@ export function SpeedTempMatrixDashboard({ vehicleId, dateRange }: { vehicleId: 
 
   // Guard against empty chartData (prevents NaN in getColor)
   if (chartData.length === 0) {
-    return (
-      <Panel title="Ideal Cruising Speed Matrix" icon={Gauge} iconClassName="text-iv-muted" className="mt-6">
-        <p className="text-sm text-iv-muted">Not enough trip data for speed/temperature matrix.</p>
-      </Panel>
-    );
+    return <SectionCollapsed title="Speed × temperature" needs={SPEED_TEMP_NEEDS} />;
   }
 
   // Get min/max for color scaling
@@ -147,7 +142,7 @@ export function SpeedTempMatrixDashboard({ vehicleId, dateRange }: { vehicleId: 
   };
 
   return (
-    <div className="space-y-6 mt-6">
+    <div className="space-y-6">
       <Panel
         title="Ideal Cruising Speed Matrix"
         icon={Gauge}

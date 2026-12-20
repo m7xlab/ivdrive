@@ -2,31 +2,10 @@
 
 import { useState, useEffect } from "react";
 import { api } from "@/lib/api";
-import { Battery, Target, ArrowRight, Thermometer } from "lucide-react";
+import { Battery, Target, ArrowRight } from "lucide-react";
 import { Panel, PanelLoading } from "@/components/ui/Panel";
 import { StatInline } from "@/components/ui/StatCard";
-import {
-  axisLabel,
-  BAR_RADIUS,
-  CHART_COLORS,
-  chartAxis,
-  chartBarTooltip,
-  chartGrid,
-  chartMargin,
-  chartValueAxis,
-  seriesMotion,
-} from "@/lib/chartTheme";
-import { usePrefersReducedMotion } from "@/lib/hooks/use-reduced-motion";
-import {
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-  BarChart,
-  Bar,
-  Cell,
-} from "recharts";
+import { CHART_COLORS } from "@/lib/chartTheme";
 
 interface PredictiveSocResponse {
   current_soc_pct: number;
@@ -48,13 +27,11 @@ interface PredictiveSocResponse {
 
 import { TimelineRange } from "./StatisticsShell";
 import { useLocale } from "@/lib/locale";
-import { cToF, usesFahrenheit } from "@/lib/units";
 
 export function PredictiveSocDashboard({ vehicleId, dateRange }: { vehicleId: string; dateRange: TimelineRange }) {
-  const { formatDistance, formatTemp, formatConsumption, consumptionLabel, kwhPer100ToDisplay, unitSystem } = useLocale();
+  const { formatDistance, formatTemp, formatConsumption } = useLocale();
   const [data, setData] = useState<PredictiveSocResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const reducedMotion = usePrefersReducedMotion();
 
   useEffect(() => {
     const fetchData = async () => {
@@ -90,13 +67,6 @@ export function PredictiveSocDashboard({ vehicleId, dateRange }: { vehicleId: st
     data.confidence_pct >= 45 ? CHART_COLORS.warning :
     CHART_COLORS.danger;
 
-  const tf = (c: number) => usesFahrenheit(unitSystem) ? `${Math.round(cToF(c))}°F` : `${c}°C`;
-  const tempConsumptionData = [
-    { temp: `<${tf(5)}`, label: "Cold", consumption: data.consumption_by_temp.cold != null ? kwhPer100ToDisplay(data.consumption_by_temp.cold) : null, color: "var(--iv-blue, #60a5fa)" },
-    { temp: `${tf(5)}-${tf(15)}`, label: "Mild", consumption: data.consumption_by_temp.mild != null ? kwhPer100ToDisplay(data.consumption_by_temp.mild) : null, color: "var(--iv-cyan)" },
-    { temp: `${tf(15)}-${tf(25)}`, label: "Optimal", consumption: data.consumption_by_temp.optimal != null ? kwhPer100ToDisplay(data.consumption_by_temp.optimal) : null, color: "var(--iv-green)" },
-    { temp: `>${tf(25)}`, label: "Hot", consumption: data.consumption_by_temp.hot != null ? kwhPer100ToDisplay(data.consumption_by_temp.hot) : null, color: "var(--iv-red)" },
-  ].filter((t) => t.consumption !== null && t.consumption !== undefined);
 
   return (
     <div className="space-y-6 mt-6">
@@ -157,30 +127,6 @@ export function PredictiveSocDashboard({ vehicleId, dateRange }: { vehicleId: st
           </div>
         </div>
       </Panel>
-
-      {/* Consumption by temperature chart */}
-      {tempConsumptionData.length > 0 && (
-        <Panel title="Consumption by Temperature" icon={Thermometer} iconClassName="text-iv-cyan">
-          <div className="h-56 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={tempConsumptionData} margin={chartMargin({ yLabel: true })}>
-                <CartesianGrid {...chartGrid} />
-                <XAxis dataKey="temp" {...chartAxis} />
-                <YAxis {...chartValueAxis} label={axisLabel(consumptionLabel, "y")} />
-                <Tooltip
-                  {...chartBarTooltip}
-                  formatter={(value: number) => [`${Number(value).toFixed(1)} ${consumptionLabel}`, "Consumption"]}
-                />
-                <Bar dataKey="consumption" radius={BAR_RADIUS} {...seriesMotion(reducedMotion)}>
-                  {tempConsumptionData.map((entry, index) => (
-                    <Cell key={`cell-${index}`} fill={entry.color} />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </Panel>
-      )}
     </div>
   );
 }

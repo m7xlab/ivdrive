@@ -14,7 +14,8 @@ import {
   ResponsiveContainer,
 } from "recharts";
 
-import { Panel, PanelEmpty, PanelLoading } from "@/components/ui/Panel";
+import { Panel, PanelLoading } from "@/components/ui/Panel";
+import { SectionCollapsed } from "./StatSection";
 import { StatCard, StatGrid } from "@/components/ui/StatCard";
 import {
   axisLabel,
@@ -88,15 +89,11 @@ export function ClimatePenaltyDashboard({
   }, [vehicleId, fromISO, toISO]);
 
   if (loading) {
-    return <PanelLoading className="mt-6" />;
+    return <PanelLoading />;
   }
 
-  if (!data) {
-    return (
-      <PanelEmpty icon={Thermometer} className="mt-6">
-        No climate penalty data available.
-      </PanelEmpty>
-    );
+  if (!data || data.trips_heating + data.trips_cooling + data.trips_off === 0 || data.by_temperature.length === 0) {
+    return <SectionCollapsed title="Climate penalty" needs="trips with a recorded climate state and outside temperature in this period" />;
   }
 
   const fmt = (v: number | null | undefined) =>
@@ -114,7 +111,7 @@ export function ClimatePenaltyDashboard({
   const dataSufficient = data.trips_heating >= data.min_trips_threshold || data.trips_cooling >= data.min_trips_threshold;
 
   return (
-    <div className="space-y-6 mt-6">
+    <div className="space-y-6">
       {/* Summary */}
       <Panel title="Climate Penalty Breakdown" icon={Thermometer}>
         <p className="text-sm text-iv-text leading-relaxed">{data.summary}</p>
@@ -160,63 +157,59 @@ export function ClimatePenaltyDashboard({
       </StatGrid>
 
       {/* Chart */}
-      {chartData.length > 0 ? (
-        <Panel title="Consumption by Outside Temperature & HVAC State" icon={LineChartIcon}>
-          <div className="h-80 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={chartData} margin={chartMargin({ yLabel: true, xLabel: true })}>
-                <CartesianGrid {...chartGrid} />
-                <XAxis
-                  dataKey="temperature"
-                  {...chartAxis}
-                  label={axisLabel(usesFahrenheit ? "Outside °F" : "Outside °C", "x")}
-                />
-                <YAxis {...chartValueAxis} label={axisLabel(consumptionLabel, "y")} />
-                <Tooltip {...chartTooltip} />
-                <Legend {...chartLegend} />
-                <Line
-                  type="monotone"
-                  dataKey="HEATING"
-                  stroke={CHART_COLORS.heating}
-                  strokeWidth={2.5}
-                  dot={{ r: 3 }}
-                  connectNulls
-                  name="Heating active"
-                  {...motion}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="COOLING"
-                  stroke={CHART_COLORS.cooling}
-                  strokeWidth={2.5}
-                  dot={{ r: 3 }}
-                  connectNulls
-                  name="Cooling active"
-                  {...motion}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="OFF"
-                  stroke={CHART_COLORS.charging}
-                  strokeWidth={2}
-                  dot={{ r: 2 }}
-                  strokeDasharray="4 4"
-                  connectNulls
-                  name="Climate off (baseline)"
-                  {...motion}
-                />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-          {!dataSufficient && (
-            <p className="text-xs text-iv-muted italic mt-3">
-              Penalty numbers suppressed when sample size is small — more trips with active climate will give a reliable number.
-            </p>
-          )}
-        </Panel>
-      ) : (
-        <PanelEmpty>No trips with matching climate state data in the selected period.</PanelEmpty>
-      )}
+      <Panel title="Consumption by Outside Temperature & HVAC State" icon={LineChartIcon}>
+        <div className="h-80 w-full">
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={chartData} margin={chartMargin({ yLabel: true, xLabel: true })}>
+              <CartesianGrid {...chartGrid} />
+              <XAxis
+                dataKey="temperature"
+                {...chartAxis}
+                label={axisLabel(usesFahrenheit ? "Outside °F" : "Outside °C", "x")}
+              />
+              <YAxis {...chartValueAxis} label={axisLabel(consumptionLabel, "y")} />
+              <Tooltip {...chartTooltip} />
+              <Legend {...chartLegend} />
+              <Line
+                type="monotone"
+                dataKey="HEATING"
+                stroke={CHART_COLORS.heating}
+                strokeWidth={2.5}
+                dot={{ r: 3 }}
+                connectNulls
+                name="Heating active"
+                {...motion}
+              />
+              <Line
+                type="monotone"
+                dataKey="COOLING"
+                stroke={CHART_COLORS.cooling}
+                strokeWidth={2.5}
+                dot={{ r: 3 }}
+                connectNulls
+                name="Cooling active"
+                {...motion}
+              />
+              <Line
+                type="monotone"
+                dataKey="OFF"
+                stroke={CHART_COLORS.charging}
+                strokeWidth={2}
+                dot={{ r: 2 }}
+                strokeDasharray="4 4"
+                connectNulls
+                name="Climate off (baseline)"
+                {...motion}
+              />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+        {!dataSufficient && (
+          <p className="text-xs text-iv-muted italic mt-3">
+            Penalty numbers suppressed when sample size is small — more trips with active climate will give a reliable number.
+          </p>
+        )}
+      </Panel>
     </div>
   );
 }
