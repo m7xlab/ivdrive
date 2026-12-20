@@ -7,6 +7,7 @@ import {
   priceCoverage,
   providerInsights,
   providerSpendState,
+  seriesDataKey,
   spendShares,
   stackedSpendRows,
   topProviderSeries,
@@ -97,8 +98,24 @@ describe("top 5 + Other", () => {
       topKeys,
     );
     expect(out).toEqual([
-      { period: "2026-01-01", [OTHER_PROVIDER_KEY]: 3.75 },
-      { period: "2026-02-01", P1: 5 },
+      { period: "2026-01-01", [seriesDataKey(OTHER_PROVIDER_KEY)]: 3.75 },
+      { period: "2026-02-01", [seriesDataKey("P1")]: 5 },
+    ]);
+  });
+
+  it('a provider typed as "Period" or "Label" cannot overwrite the row\'s own fields (review of #288)', () => {
+    const { topKeys } = topProviderSeries([prov("period", { total_paid: 9 }), prov("label", { total_paid: 8 })]);
+    const out = stackedSpendRows(
+      [
+        { period: "2026-03-01", provider_key: "period", total_paid: 4, total_kwh: 10 },
+        { period: "2026-03-01", provider_key: "label", total_paid: 3, total_kwh: 10 },
+        { period: "2026-01-01", provider_key: "period", total_paid: 2, total_kwh: 10 },
+      ],
+      topKeys,
+    );
+    expect(out).toEqual([
+      { period: "2026-01-01", [seriesDataKey("period")]: 2 },
+      { period: "2026-03-01", [seriesDataKey("period")]: 4, [seriesDataKey("label")]: 3 },
     ]);
   });
 });

@@ -22,6 +22,7 @@ import {
   acDcMix,
   OTHER_PROVIDER_KEY,
   priceCoverage,
+  seriesDataKey,
   providerInsights,
   providerSpendState,
   spendShares,
@@ -279,7 +280,7 @@ export function ChargingProviderSpend({ byProvider, periods, periodUnit }: Charg
                   {series.map((s, i) => (
                     <Bar
                       key={s.key}
-                      dataKey={s.key}
+                      dataKey={seriesDataKey(s.key)}
                       name={s.name}
                       stackId="spend"
                       fill={rowColor(s.key)}

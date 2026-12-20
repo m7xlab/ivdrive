@@ -99,7 +99,15 @@ export function topProviderSeries(rows: ProviderTotals[], n = 5): { series: Seri
   return { series, topKeys };
 }
 
-/** One chart row per period: { period, [provider_key | "__other__"]: spend }. Oldest first. */
+/**
+ * The chart-row field for a series. Provider keys come from user-typed names, so they are prefixed
+ * and can never overwrite the row's own fields ("period", "label"), whatever the user typed.
+ */
+export function seriesDataKey(key: string): string {
+  return `s_${key}`;
+}
+
+/** One chart row per period: { period, [seriesDataKey(provider_key | "__other__")]: spend }. Oldest first. */
 export function stackedSpendRows(
   periods: ProviderPeriod[] | undefined,
   topKeys: Set<string>,
@@ -108,7 +116,7 @@ export function stackedSpendRows(
   for (const p of periods ?? []) {
     if (!(p.total_paid > 0)) continue;
     const row = byPeriod.get(p.period) ?? { period: p.period };
-    const key = topKeys.has(p.provider_key) ? p.provider_key : OTHER_PROVIDER_KEY;
+    const key = seriesDataKey(topKeys.has(p.provider_key) ? p.provider_key : OTHER_PROVIDER_KEY);
     row[key] = Math.round(((Number(row[key]) || 0) + p.total_paid) * 100) / 100;
     byPeriod.set(p.period, row);
   }
