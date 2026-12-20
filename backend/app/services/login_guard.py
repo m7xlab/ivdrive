@@ -74,7 +74,19 @@ class LoginAccountNotFoundError(LoginError):
 
 class LoginRefusedError(LoginError):
     """Škoda's login service refused the token exchange (HTTP 403 "Access Denied"). The password was not
-    judged: nothing here says it is wrong, so callers must not tell the user it is."""
+    judged: nothing here says it is wrong, so callers must not tell the user it is.
+
+    ``diagnostics`` carries a sanitized summary of the 403 response (content type, server, edge
+    reference, a short body snippet) so one attempt is enough to tell an edge/WAF block from an
+    account refusal (#246). ``reference`` is the edge reference id when the response had one."""
+
+    def __init__(self, message: str, diagnostics: dict | None = None):
+        super().__init__(message)
+        self.diagnostics = diagnostics or {}
+
+    @property
+    def reference(self) -> str | None:
+        return self.diagnostics.get("reference")
 
 
 # ── storage: Valkey, or this process when Valkey is unreachable ────────────────────────────

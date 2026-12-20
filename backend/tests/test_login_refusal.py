@@ -25,13 +25,13 @@ def _memory_state(monkeypatch):
     return clock
 
 
-def _exchange_answers(monkeypatch, status, body="Access Denied"):
+def _exchange_answers(monkeypatch, status, body="Access Denied", headers=None):
     """The real _exchange_code against a Škoda that answers `status` (as in the issue: 403 text/plain)."""
     sent = []
 
     async def post(self, url, **kw):
         sent.append(url)
-        return httpx.Response(status, text=body, headers={"content-type": "text/plain"},
+        return httpx.Response(status, text=body, headers=headers or {"content-type": "text/plain"},
                               request=httpx.Request("POST", url))
     monkeypatch.setattr(httpx.AsyncClient, "post", post)
     return sent
@@ -191,3 +191,128 @@ async def test_a_refused_vehicle_makes_no_further_request_while_it_waits(monkeyp
 ])
 def test_source_choice(pref, has_login, status, has_key, expected):
     assert use_login_source(pref, has_login, status, has_key) is expected
+
+
+
+# ── #246: one refused attempt carries a sanitized summary of the 403 ────────────────────────
+_EDGE_PAGE = (
+    "<HTML><HEAD><TITLE>Access Denied</TITLE></HEAD><BODY><H1>Access Denied</H1>"
+    "You don't have permission to access \"http&#58;&#47;&#47;mysmob.api.connect.skoda-auto.cz&#47;api\" on this server.<P>"
+    "Reference&#32;#18.6f3c1002.1734612345.2a9b3c4d<P>https&#58;&#47;&#47;errors.edgesuite.net</BODY></HTML>"
+)
+
+
+@pytest.mark.asyncio
+async def test_an_edge_403_keeps_its_reference_and_a_masked_body(monkeypatch):
+    _exchange_answers(monkeypatch, 403, body=_EDGE_PAGE,   # raw, entity-encoded as edge pages send it
+                      headers={"content-type": "text/html", "server": "AkamaiGHost", "x-request-id": "abc-123"})
+    client = SkodaAuthClient()
+    try:
+        with pytest.raises(g.LoginRefusedError) as e:
+            await client._exchange_code("code", "v" * 64)
+    finally:
+        await client.close()
+    d = e.value.diagnostics
+    assert d["status"] == 403 and d["server"] == "AkamaiGHost" and d["content_type"] == "text/html"
+    assert e.value.reference == "18.6f3c1002.1734612345.2a9b3c4d"
+    assert "Škoda reference 18.6f3c1002.1734612345.2a9b3c4d" in str(e.value)
+    assert d["header_ids"] == {"x-request-id": "abc-123"}
+    assert "<" not in d["body"] and len(d["body"]) <= 160
+
+
+@pytest.mark.asyncio
+async def test_a_plain_403_has_no_reference_and_never_leaks_an_email_or_token(monkeypatch):
+    body = "Access Denied for felho@example.com token " + "A" * 40
+    _exchange_answers(monkeypatch, 403, body=body)
+    client = SkodaAuthClient()
+    try:
+        with pytest.raises(g.LoginRefusedError) as e:
+            await client._exchange_code("code", "v" * 64)
+    finally:
+        await client.close()
+    d = e.value.diagnostics
+    assert e.value.reference is None and "reference" not in str(e.value).lower()
+    assert "felho@example.com" not in d["body"] and "[email]" in d["body"]
+    assert "A" * 40 not in d["body"]
+
+
+
+@pytest.mark.asyncio
+async def test_entity_encoded_addresses_and_base64_codes_are_masked(monkeypatch):
+    """Review of #279: an entity-encoded e-mail and a base64 code with + / = are masked too."""
+    body = "Access Denied felho&#64;example.com code=ab+cd/EF12gh34IJ56kl78mn== end"
+    _exchange_answers(monkeypatch, 403, body=body)
+    client = SkodaAuthClient()
+    try:
+        with pytest.raises(g.LoginRefusedError) as e:
+            await client._exchange_code("code", "v" * 64)
+    finally:
+        await client.close()
+    d = e.value.diagnostics["body"]
+    assert "example.com" not in d and "[email]" in d
+    assert "ab+cd/EF12gh34IJ56kl78mn==" not in d and "[…]" in d
+
+
+
+@pytest.mark.asyncio
+async def test_vins_numeric_ids_and_header_values_are_masked(monkeypatch):
+    """Review of #279: a VIN or a numeric account id in the body, and token-like header values, never
+    reach the log line or the stored event. The edge reference is still parsed."""
+    body = "Access Denied for TMBZZZ1Z2A3B4C5D6 account 123456789 Reference #18.6f3c1002.1734612345.2a9b3c4d"
+    _exchange_answers(monkeypatch, 403, body=body,
+                      headers={"content-type": "text/plain", "x-correlation-id": "user felho@example.com 987654321",
+                               "x-request-id": "abc-123"})
+    client = SkodaAuthClient()
+    try:
+        with pytest.raises(g.LoginRefusedError) as e:
+            await client._exchange_code("code", "v" * 64)
+    finally:
+        await client.close()
+    d = e.value.diagnostics
+    assert "TMBZZZ1Z2A3B4C5D6" not in d["body"] and "123456789" not in d["body"]
+    assert e.value.reference == "18.6f3c1002.1734612345.2a9b3c4d"
+    assert d["header_ids"]["x-correlation-id"] == "user [email] […]"
+    assert d["header_ids"]["x-request-id"] == "abc-123"
+
+
+
+@pytest.mark.asyncio
+async def test_an_identifier_after_reference_is_not_a_reference_and_long_headers_mask_before_the_cut(monkeypatch):
+    """Review of #279: "Reference: TMBZZZ1Z2A3B4C5D6" is not the edge id shape and is not captured;
+    a header longer than 120 characters is masked before it is cut, so no token fragment survives."""
+    header = "x" * 110 + " " + "Q" * 5 + "abcdefghijklmnopqrstuvwxyz0123"   # a token straddling the 120 cut
+    _exchange_answers(monkeypatch, 403, body="Access Denied. Reference: TMBZZZ1Z2A3B4C5D6",
+                      headers={"content-type": "text/plain", "x-correlation-id": header})
+    client = SkodaAuthClient()
+    try:
+        with pytest.raises(g.LoginRefusedError) as e:
+            await client._exchange_code("code", "v" * 64)
+    finally:
+        await client.close()
+    assert e.value.reference is None and "TMBZZZ1Z2A3B4C5D6" not in str(e.value)
+    stored = e.value.diagnostics["header_ids"]["x-correlation-id"]
+    assert "abcdefghij" not in stored and len(stored) <= 120
+
+
+
+@pytest.mark.asyncio
+async def test_percent_double_encoded_and_tag_split_identifiers_are_masked(monkeypatch):
+    """Review of #279: an address the edge page echoes percent-encoded or double-encoded, and an address
+    or token split by inline tags, are masked like plain ones, in the body and in header values."""
+    body = ("<p>Access Denied</p><p>login_hint=felho%40example.com a=felho&amp;#64;example.com "
+            "b=felho%2540example.com c=felho<b>@</b>example.com d=abcdefghij<i>klmnopqrstuv</i>wx</p>"
+            "<p>Reference&#32;#18.6f3c1002.1734612345.2a9b3c4d</p>")
+    _exchange_answers(monkeypatch, 403, body=body,
+                      headers={"content-type": "text/html", "x-correlation-id": "felho%40example.com"})
+    client = SkodaAuthClient()
+    try:
+        with pytest.raises(g.LoginRefusedError) as e:
+            await client._exchange_code("code", "v" * 64)
+    finally:
+        await client.close()
+    d = e.value.diagnostics
+    for leaked in ("felho", "example", "%40", "&#64;", "klmnopqrstuv"):
+        assert leaked not in d["body"], leaked
+    assert d["body"].count("[email]") == 4
+    assert d["header_ids"]["x-correlation-id"] == "[email]"
+    assert e.value.reference == "18.6f3c1002.1734612345.2a9b3c4d"
