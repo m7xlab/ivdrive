@@ -174,6 +174,29 @@ describe("MovementDashboard layout", { timeout: 30_000 }, () => {
     expect(host.querySelector('[data-testid="budget-unavailable"]')).not.toBeNull();
   });
 
+  it("a slower response for a period already left writes nothing (review of #287)", async () => {
+    // The first period's request settles last, once as a failure and once as a success.
+    for (const settleOld of ["reject", "resolve"] as const) {
+      act(() => root.unmount());
+      root = createRoot(host);
+      let settle!: { resolve: (v: unknown) => void; reject: (e: unknown) => void };
+      getTimeBudget.mockImplementationOnce(() => new Promise((resolve, reject) => { settle = { resolve, reject }; }));
+      getTimeBudget.mockResolvedValueOnce(budget);
+      await render();
+      await render({ from: new Date("2026-12-07T00:00:00Z"), to: new Date("2026-12-13T23:59:59Z") });
+      expect(host.querySelectorAll('[data-testid="budget-figure"]')).toHaveLength(3);
+
+      await act(async () => {
+        if (settleOld === "reject") settle.reject(new Error("aborted"));
+        else settle.resolve({ ...budget, offline_seconds: 2 * HOUR, total_seconds: budget.total_seconds + 2 * HOUR });
+      });
+      for (let i = 0; i < 3; i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+      expect(host.querySelectorAll('[data-testid="budget-figure"]')).toHaveLength(3);
+      expect(host.querySelector('[data-testid="budget-unavailable"]')).toBeNull();
+      expect(host.querySelector('[data-testid="active-time-line"]')?.textContent).toBe("10.2 hr active");
+    }
+  });
+
   it("lists places by name, coordinates only for an unnamed one, a duplicate by distance, and '1 stay'", async () => {
     await render();
     const list = host.querySelector('[data-testid="top-places"]') as HTMLElement;

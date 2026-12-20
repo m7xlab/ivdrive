@@ -243,12 +243,16 @@ export function MovementDashboard({ vehicleId, dateRange }: MovementDashboardPro
 
   // Period-based time budget — refetches when date range or vehicle changes
   useEffect(() => {
+    // A response for a period the user already left writes nothing, success or failure: two quick
+    // period changes could otherwise settle out of order and overwrite the newer figures.
+    let stale = false;
     setLoadingBudget(true);
     api.getTimeBudget(vehicleId, fromISO, toISO)
-      .then((tb) => setTimeBudget(tb ?? null))
+      .then((tb) => { if (!stale) setTimeBudget(tb ?? null); })
       // A failed load is unknown, not zero, and not the previous period's figures (review of #287).
-      .catch(() => setTimeBudget(null))
-      .finally(() => setLoadingBudget(false));
+      .catch(() => { if (!stale) setTimeBudget(null); })
+      .finally(() => { if (!stale) setLoadingBudget(false); });
+    return () => { stale = true; };
   }, [vehicleId, fromISO, toISO]);
 
   // Period-based location data + Top Places — refetches when date range changes
