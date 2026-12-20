@@ -551,8 +551,9 @@ async def reauthenticate_vehicle(
         if isinstance(e, LoginInvalidCredentialsError):
             detail = "MyŠkoda rejected this email or password."
         elif isinstance(e, LoginRefusedError):
-            detail = ("MyŠkoda refused the sign-in for this account (HTTP 403; the password was not rejected). "
-                      "Check the MyŠkoda app for new terms or an account notice, then try again, "
+            ref = f" Škoda reference: {e.reference}." if e.reference else ""
+            detail = ("MyŠkoda refused the sign-in for this account (HTTP 403; the password was not rejected)."
+                      f"{ref} Check the MyŠkoda app for new terms or an account notice, then try again, "
                       "or connect this car with an official Škoda API key instead.")
             # A car already stopped for a wrong password keeps that banner otherwise: the collector skips it.
             stopped = (await db.execute(

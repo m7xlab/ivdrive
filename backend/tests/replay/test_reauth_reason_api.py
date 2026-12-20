@@ -95,3 +95,30 @@ async def test_the_repair_creates_the_column_on_an_install_that_never_had_it(api
             "SELECT data_type FROM information_schema.columns WHERE table_name = 'connector_sessions' "
             "AND column_name = 'needs_user_reauth_reason'"))).scalar_one()
     assert dtype == "text"
+
+
+
+async def test_a_refused_reconnect_names_the_skoda_reference(api, monkeypatch):
+    """#279: when Škoda's 403 carries an edge reference, the Reconnect answer quotes it, so the user
+    can give it to Škoda support; the password is still not called wrong."""
+    from app.api.v1 import vehicles as vapi
+
+    diag = {"status": 403, "reference": "18.6f3c1002.1734612345.2a9b3c4d", "body": "Access Denied"}
+
+    class Refusing:
+        async def login(self, username, password):
+            raise login_guard.LoginRefusedError("refused", diagnostics=diag)
+
+        async def close(self):
+            pass
+
+    monkeypatch.setattr(vapi, "SkodaAuthClient", Refusing)
+    c, vid, _ = api
+    csrf = c.cookies.get("csrf_token")   # mutations need the CSRF header, as the browser sends it
+    r = await c.post(f"/api/v1/vehicles/{vid}/reauthenticate",
+                     json={"skoda_username": "driver@example.com", "skoda_password": "secret-pass"},
+                     headers={"X-CSRF-Token": csrf} if csrf else {})
+    assert r.status_code == 400, r.text
+    detail = r.json()["error"]["message"]   # the app's error envelope (main.py http_exception_handler)
+    assert "Škoda reference: 18.6f3c1002.1734612345.2a9b3c4d." in detail
+    assert "password was not rejected" in detail

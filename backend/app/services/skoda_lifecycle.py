@@ -194,7 +194,8 @@ class SkodaTokenLifecycle:
             # and a refusal is not repeated: the second one stops this vehicle's logins until the user acts.
             cs.consecutive_auth_failures += 1
             cs.last_auth_error = str(e)[:255]
-            await self._record_event(cs, "silent_login_refused", str(e)[:200], {"strike": cs.consecutive_auth_failures})
+            await self._record_event(cs, "silent_login_refused", str(e)[:200],
+                                     {"strike": cs.consecutive_auth_failures, "response": e.diagnostics})
             if cs.consecutive_auth_failures >= MAX_REFUSALS:
                 cs.status = "auth_failed"
                 cs.needs_user_reauth_reason = REFUSED_LOGIN_REASON

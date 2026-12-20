@@ -180,3 +180,16 @@ async def test_trip_sync_style_caller_never_logs_in(monkeypatch):
     cs = _cs()
     with pytest.raises(lc.LoginDeferred):
         await lc.SkodaTokenLifecycle(_Session()).ensure_valid_token(cs, "u", "p", allow_login=False)
+
+
+
+@pytest.mark.asyncio
+async def test_a_refused_silent_login_stores_the_response_summary_in_its_event(monkeypatch):
+    """#246/#279: the connector auth event keeps the sanitized 403 summary for later diagnosis."""
+    diag = {"status": 403, "reference": "18.6f3c1002.1734612345.2a9b3c4d", "body": "Access Denied"}
+    _expired_refresh_then(monkeypatch, g.LoginRefusedError("refused", diagnostics=diag))
+    session = _Session()
+    with pytest.raises(lc.LoginDeferred):
+        await lc.SkodaTokenLifecycle(session).ensure_valid_token(_cs(), "u", "p")
+    events = [o for o in session.added if getattr(o, "event_type", None) == "silent_login_refused"]
+    assert events and events[0].details["response"] == diag

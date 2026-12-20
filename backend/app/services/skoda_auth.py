@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import logging
 import os
@@ -14,6 +15,47 @@ import httpx
 from app.config import settings
 
 logger = logging.getLogger(__name__)
+
+# Only the edge shape ("Reference #18.6f3c1002.1734…"): digits, a dot, then the rest. An identifier
+# printed after the word "Reference" (a VIN, an account id) is not captured (review of #279).
+_REF_RE = re.compile(r"Reference\s*#?\s*(\d{1,3}\.[0-9A-Za-z.\-]{5,80})", re.IGNORECASE)
+_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+# Token-like values, base64 included (+ / =), from 20 characters; 17-character VINs; numeric ids of
+# 6+ digits (account or vehicle ids) — reviews of #279.
+_LONG_TOKEN_RE = re.compile(r"[A-Za-z0-9_\-+/=]{20,}|\b[A-HJ-NPR-Z0-9]{17}\b|\b\d{6,}\b")
+
+
+def _mask(text: str) -> str:
+    return _LONG_TOKEN_RE.sub("[…]", _EMAIL_RE.sub("[email]", text))
+_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def refusal_diagnostics(resp: httpx.Response) -> dict:
+    """A sanitized summary of a refused token exchange (#246), safe to log and to show the user.
+
+    Keeps the content type, the Server header, request/reference ids from the headers, the edge
+    reference from the body ("Reference #18.xxxx", as Akamai-style edge pages print it) and the first
+    160 characters of the body as text, with e-mail addresses and long token-like strings masked.
+    """
+    headers = {k.lower(): v for k, v in resp.headers.items()}
+    # Edge pages print entities ("Reference&#32;#18…", "a&#64;b.com"): unescape before parsing and
+    # masking, or the reference is missed and an encoded address is kept (review of #279).
+    body = html.unescape(resp.text or "")
+    text = " ".join(_TAG_RE.sub(" ", body).split())
+    ref_match = _REF_RE.search(text)
+    snippet = _mask(text)[:160]
+    # Header values are masked too: an edge may echo request data there (review of #279).
+    ids = {k: _mask(v)[:120] for k, v in headers.items()   # mask first, then cut (review of #279)
+           if ("request-id" in k or "reference" in k or "correlation" in k or k.startswith("x-akamai")) and v}
+    return {
+        "status": resp.status_code,
+        "content_type": headers.get("content-type", "")[:80],
+        "server": headers.get("server", "")[:80],
+        "reference": ref_match.group(1) if ref_match else None,
+        "header_ids": ids,
+        "body": snippet,
+    }
+
 
 _IDENT_BASE = "https://identity.vwgroup.io"
 _AUTHORIZE_URL = f"{_IDENT_BASE}/oidc/v1/authorize"
@@ -294,8 +336,13 @@ class SkodaAuthClient:
         )
         if exchange_resp.status_code == 403:
             # "Access Denied" (text/plain) from Škoda's token service, not a verdict on the password.
+            # Keep a sanitized summary: it tells an edge/WAF block from an account refusal (#246).
             from app.services import login_guard as guard
-            raise guard.LoginRefusedError("Škoda's login service refused the sign-in (HTTP 403 Access Denied)")
+            diag = refusal_diagnostics(exchange_resp)
+            logger.warning("MyŠkoda token exchange refused: %s", json.dumps(diag, ensure_ascii=False))
+            ref = f"; Škoda reference {diag['reference']}" if diag.get("reference") else ""
+            raise guard.LoginRefusedError(
+                f"Škoda's login service refused the sign-in (HTTP 403 Access Denied{ref})", diagnostics=diag)
         exchange_resp.raise_for_status()
         return exchange_resp.json()
 
