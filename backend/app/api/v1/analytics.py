@@ -2,7 +2,8 @@ import asyncio
 from collections import OrderedDict
 from datetime import datetime, date, timedelta, timezone
 from uuid import UUID
-from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select, text, desc
@@ -26,6 +27,12 @@ from pydantic import BaseModel, Field
 
 from app.models.charging_plan import UserChargingPlan
 from app.schemas.charging_plan import SuggestCostResponse
+from app.services.charging_providers import (
+    ProviderSession,
+    period_unit_for,
+    provider_periods,
+    provider_totals,
+)
 from app.services.charging_places import (
     COST_BASIS_NONE,
     COST_BASIS_PLACE,
@@ -2109,6 +2116,40 @@ class ChargingEconomicsPlanTotals(BaseModel):
     total_paid: float
 
 
+class ChargingEconomicsProviderTotals(BaseModel):
+    """Spend and prices per charging provider; provider_key groups spelling variants of one name.
+
+    Money and €/kWh come only from sessions with a real paid figure (receipt or plan):
+    priced_sessions / priced_kwh say how much of the provider they cover. A session with 0 kWh
+    counts in the spend but never in a €/kWh. provider_key "__unspecified__" = no provider typed.
+    """
+    provider_key: str
+    provider_name: str
+    sessions_count: int
+    total_kwh: float
+    total_paid: float
+    priced_sessions: int
+    priced_kwh: float
+    avg_eur_per_kwh: float | None = None
+    min_eur_per_kwh: float | None = None
+    max_eur_per_kwh: float | None = None
+    ac_kwh: float
+    dc_kwh: float
+    unknown_type_kwh: float
+    dc_priced_kwh: float
+    dc_paid: float
+    dc_priced_sessions: int
+    first_seen: str | None = None
+    last_seen: str | None = None
+
+
+class ChargingEconomicsProviderPeriod(BaseModel):
+    period: str                    # first day of the bucket (local date, ISO)
+    provider_key: str
+    total_paid: float
+    total_kwh: float
+
+
 class ChargingEconomicsResponse(BaseModel):
     sessions: list[ChargingEconomicsSession]
     total_energy_kwh: float
@@ -2125,6 +2166,9 @@ class ChargingEconomicsResponse(BaseModel):
     subscription_fees_eur: float
     subscription_savings_eur: float
     total_cost_with_fees_eur: float
+    by_provider: list[ChargingEconomicsProviderTotals] = []
+    provider_periods: list[ChargingEconomicsProviderPeriod] = []
+    provider_period_unit: str = "month"
 
 
 @router.get("/{vehicle_id}/analytics/charging-economics", response_model=ChargingEconomicsResponse)
@@ -2134,6 +2178,7 @@ async def get_charging_economics(
     user: User = Depends(get_current_active_user),
     from_date: date | None = None,
     to_date: date | None = None,
+    period: Annotated[str | None, Query(pattern="^(day|week|month|year)$")] = None,
 ):
     """
     Break down each charging session into:
@@ -2198,6 +2243,7 @@ async def get_charging_economics(
     kwh_split = {"priced_kwh": 0.0, "estimated_kwh": 0.0, "unpriced_kwh": 0.0}
     sub_allocated = 0.0
     sub_counterfactual = 0.0
+    provider_rows: list[ProviderSession] = []
 
     for s in sessions:
         energy = s.energy_kwh or 0.0
@@ -2258,6 +2304,13 @@ async def get_charging_economics(
             geofence_id=str(place.id) if place else None,
             place_name=place.name if place else None,
             cost_basis=cost_basis,
+        ))
+        provider_rows.append(ProviderSession(
+            provider_name=s.provider_name,
+            energy_kwh=energy,
+            paid_eur=paid if cost_basis in ("plan", COST_BASIS_RECEIPT) else None,
+            charging_type=s.charging_type,
+            session_start=s.session_start,
         ))
         total_energy += energy
         total_base += base_cost
@@ -2337,6 +2390,11 @@ async def get_charging_economics(
         for vals in sorted(place_buckets.values(), key=lambda v: (v["geofence_id"] is None, -v["total_kwh"]))
     ]
     usage_rows = await current_subscription_usage(db, user.id)
+    period_unit = period or period_unit_for(from_date, to_date, (r.session_start for r in provider_rows if r.session_start))
+    try:
+        local_tz = ZoneInfo(str(vehicle.home_tz or "Europe/Vilnius"))
+    except (ZoneInfoNotFoundError, ValueError):
+        local_tz = ZoneInfo("Europe/Vilnius")
 
     return ChargingEconomicsResponse(
         sessions=rows,
@@ -2354,6 +2412,11 @@ async def get_charging_economics(
         subscription_fees_eur=round(subscription_fees, 2),
         subscription_savings_eur=round(savings, 2),
         total_cost_with_fees_eur=round(total_paid + subscription_fees, 2),
+        by_provider=[ChargingEconomicsProviderTotals(**row) for row in provider_totals(provider_rows)],
+        provider_periods=[
+            ChargingEconomicsProviderPeriod(**row) for row in provider_periods(provider_rows, period_unit, local_tz)
+        ],
+        provider_period_unit=period_unit,
     )
 
 
