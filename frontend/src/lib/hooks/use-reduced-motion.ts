@@ -2,6 +2,8 @@
 
 import { useSyncExternalStore } from "react";
 
+import { readMotionPreference, type MotionPreference } from "@/lib/motion/preference";
+
 const QUERY = "(prefers-reduced-motion: reduce)";
 
 function subscribe(onChange: () => void): () => void {
@@ -22,4 +24,19 @@ function getSnapshot(): boolean {
  */
 export function usePrefersReducedMotion(): boolean {
   return useSyncExternalStore(subscribe, getSnapshot, () => false);
+}
+
+function getPreferenceSnapshot(): MotionPreference {
+  if (typeof window === "undefined") return "unknown";
+  return readMotionPreference(
+    typeof window.matchMedia === "function" ? (q: string) => window.matchMedia(q) : undefined,
+  );
+}
+
+/**
+ * "full" | "reduce" | "unknown" (see lib/motion/preference). Exit timings and count-ups use this,
+ * so nothing animates where the preference cannot be read (server render, jsdom).
+ */
+export function useMotionPreference(): MotionPreference {
+  return useSyncExternalStore(subscribe, getPreferenceSnapshot, () => "unknown" as const);
 }

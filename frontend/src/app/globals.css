@@ -156,7 +156,155 @@ body {
   }
 }
 
-/* Feedback (confirm dialog + toast) entrance animations */
+/* ─── Motion ─────────────────────────────────────────────────────────────────
+   One rhythm for the whole app (lib/motion/spring.ts):
+   - --iv-spring: a critically damped spring (damping 1, response 0.35 s) sampled into a CSS
+     linear() easing; --iv-spring-ms is its settle time. Browsers without linear() get a close
+     ease-out curve. The linear() stops are checked against springEasing() in a unit test.
+   - Presses respond on pointer-down in ~100 ms and spring back on release.
+   - Things leave along the path they came in by, a little faster than they entered.
+   - Only transform and opacity move (the tab pill also sizes itself; it is out of flow).
+   - prefers-reduced-motion: cross-fades or nothing (block at the end). */
+:root {
+  --iv-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --iv-spring-ms: 472ms;
+  --iv-press-ms: 100ms;
+  --iv-exit-ms: 160ms;
+}
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    --iv-spring: linear(0, 0.049, 0.158, 0.286, 0.412, 0.527, 0.625, 0.707, 0.773, 0.826, 0.867, 0.9, 0.924, 0.943, 0.958, 0.968, 0.977, 0.983, 0.987, 0.991, 0.993, 0.995, 0.996, 0.997, 1);
+  }
+}
+
+/* Press feedback (ui/Button and anything with .iv-press): scale on pointer-down, spring back. */
+.iv-press {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    transform var(--iv-spring-ms) var(--iv-spring),
+    background-color 150ms ease-out,
+    border-color 150ms ease-out,
+    color 150ms ease-out,
+    box-shadow 150ms ease-out,
+    opacity 150ms ease-out;
+}
+.iv-press:not(:disabled):not([aria-disabled="true"]):active,
+.iv-press[data-pressed]:not(:disabled):not([aria-disabled="true"]) {
+  transform: scale(0.97);
+  transition-duration: var(--iv-press-ms), 150ms, 150ms, 150ms, 150ms, 150ms;
+  transition-timing-function: ease-out;
+}
+
+/* Keyboard focus ring: visible for keyboard users only. */
+.iv-focus-ring:focus-visible {
+  outline: 2px solid var(--iv-cyan);
+  outline-offset: 2px;
+}
+@layer base {
+  :where(button, a[href], [role="tab"], [role="button"], summary):focus-visible {
+    outline: 2px solid var(--iv-cyan);
+    outline-offset: 2px;
+  }
+}
+
+/* Sliding selection pill for tab bars and segmented controls (ui/TabIndicator). */
+.iv-tab-indicator {
+  will-change: transform;
+  transition:
+    transform var(--iv-spring-ms) var(--iv-spring),
+    width var(--iv-spring-ms) var(--iv-spring),
+    height var(--iv-spring-ms) var(--iv-spring),
+    opacity 150ms ease-out;
+}
+.iv-tab-indicator[data-animate="false"] {
+  transition: opacity 150ms ease-out;
+}
+
+/* Content arriving: a short fade and 6 px rise, once per mount (data refreshes swap in place
+   and never replay it). `backwards` fill: no transform is left behind after it ends. */
+@keyframes iv-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.iv-enter { animation: iv-enter var(--iv-spring-ms) var(--iv-spring) backwards; }
+/* Small groups (a KPI row) arrive one after another, 40 ms apart, at most 8 steps. */
+.iv-stagger > * { animation: iv-enter var(--iv-spring-ms) var(--iv-spring) backwards; }
+.iv-stagger > :nth-child(2) { animation-delay: 40ms; }
+.iv-stagger > :nth-child(3) { animation-delay: 80ms; }
+.iv-stagger > :nth-child(4) { animation-delay: 120ms; }
+.iv-stagger > :nth-child(5) { animation-delay: 160ms; }
+.iv-stagger > :nth-child(6) { animation-delay: 200ms; }
+.iv-stagger > :nth-child(7) { animation-delay: 240ms; }
+.iv-stagger > :nth-child(n + 8) { animation-delay: 280ms; }
+
+/* Skeleton placeholder (PanelLoading): a soft sheen passes over grey bars. */
+@keyframes iv-shimmer {
+  from { background-position: 100% 0; }
+  to   { background-position: -100% 0; }
+}
+.iv-skeleton {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--iv-border) 55%, transparent) 30%,
+    color-mix(in srgb, var(--iv-border) 95%, transparent) 50%,
+    color-mix(in srgb, var(--iv-border) 55%, transparent) 70%
+  );
+  background-size: 200% 100%;
+  animation: iv-shimmer 1.6s ease-in-out infinite;
+}
+
+/* Dialogs (ui/Dialog): backdrop fades; the panel scales from 0.96 with the spring and leaves
+   the same way. Transitions, not keyframes, so reopening mid-exit turns around from where it is.
+   @starting-style gives the entry its first frame; older browsers simply show it. */
+.iv-backdrop { transition: opacity 200ms ease-out; }
+.iv-backdrop[data-state="closed"] { opacity: 0; transition-duration: var(--iv-exit-ms); }
+.iv-dialog {
+  transform-origin: center;
+  transition:
+    opacity 200ms ease-out,
+    transform var(--iv-spring-ms) var(--iv-spring);
+}
+.iv-dialog[data-state="closed"] {
+  opacity: 0;
+  transform: scale(0.96);
+  transition: opacity var(--iv-exit-ms) ease-in, transform var(--iv-exit-ms) ease-in;
+}
+@starting-style {
+  .iv-backdrop[data-state="open"] { opacity: 0; }
+  .iv-dialog[data-state="open"] { opacity: 0; transform: scale(0.96); }
+}
+
+/* Toasts: in from the right edge, out to the right edge. */
+.iv-toast {
+  transition:
+    opacity 200ms ease-out,
+    transform var(--iv-spring-ms) var(--iv-spring);
+}
+.iv-toast[data-state="closed"] {
+  opacity: 0;
+  transform: translateX(16px);
+  transition: opacity var(--iv-exit-ms) ease-in, transform var(--iv-exit-ms) ease-in;
+}
+@starting-style {
+  .iv-toast[data-state="open"] { opacity: 0; transform: translateX(16px); }
+}
+
+/* Radix popovers (date picker): grow out of the trigger and shrink back into it. Radix keeps
+   the content mounted until the exit animation ends. */
+@keyframes iv-popover-in {
+  from { opacity: 0; transform: scale(0.96); }
+  to   { opacity: 1; transform: scale(1); }
+}
+@keyframes iv-popover-out {
+  from { opacity: 1; transform: scale(1); }
+  to   { opacity: 0; transform: scale(0.96); }
+}
+.iv-popover { transform-origin: var(--radix-popover-content-transform-origin, top); }
+.iv-popover[data-state="open"] { animation: iv-popover-in var(--iv-spring-ms) var(--iv-spring); }
+.iv-popover[data-state="closed"] { animation: iv-popover-out var(--iv-exit-ms) ease-in forwards; }
+
+/* Kept for existing callers: confirm-style pop and toast slide (entry only). */
 @keyframes iv-pop-in {
   from { opacity: 0; transform: scale(0.96); }
   to   { opacity: 1; transform: scale(1); }
@@ -171,8 +319,33 @@ body {
 /* Gallery image change: opacity only, short; nothing moves (no scale, no slide). */
 @keyframes iv-fade { from { opacity: 0; } to { opacity: 1; } }
 .iv-fade { animation: iv-fade 0.22s ease-out; }
+
+/* Reduced motion: nothing scales, slides, rises or shimmers; what remains is a short fade. */
 @media (prefers-reduced-motion: reduce) {
-  .iv-fade, .iv-pop-in, .iv-toast-in { animation: none; }
+  .iv-press,
+  .iv-press:not(:disabled):not([aria-disabled="true"]):active,
+  .iv-press[data-pressed]:not(:disabled):not([aria-disabled="true"]) {
+    transform: none;
+    transition: background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out, opacity 150ms ease-out;
+  }
+  .iv-tab-indicator,
+  .iv-tab-indicator[data-animate="false"] { transition: opacity 120ms ease-out; }
+  .iv-enter,
+  .iv-stagger > :nth-child(n),
+  .iv-pop-in,
+  .iv-popover[data-state="open"] { animation: iv-fade 120ms ease-out backwards; animation-delay: 0ms; }
+  .iv-popover[data-state="closed"] { animation: none; }
+  .iv-toast-in,
+  .iv-fade { animation: none; }
+  .iv-skeleton { animation: none; background-position: 50% 0; }
+  .iv-dialog,
+  .iv-dialog[data-state="closed"],
+  .iv-toast,
+  .iv-toast[data-state="closed"] { transform: none; transition: opacity 120ms ease-out; }
+  @starting-style {
+    .iv-dialog[data-state="open"],
+    .iv-toast[data-state="open"] { transform: none; }
+  }
 }
 
 .glow-green {
