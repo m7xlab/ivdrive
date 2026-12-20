@@ -23,10 +23,9 @@ import {
   Thermometer,
   TrendingDown,
   Wind,
-  type LucideIcon,
 } from "lucide-react";
-import { cn } from "@/lib/cn";
 import { DateRangePicker, type DateRangeValue } from "@/components/ui/DateRangePicker";
+import { TabGroupBar, type TabDef } from "./TabGroupBar";
 
 import { CarOverviewDashboard } from "./CarOverviewDashboard";
 import { TripsDashboard } from "./TripsDashboard";
@@ -50,7 +49,6 @@ export interface TimelineRange {
   to: Date;
 }
 
-type TabDef = { id: string; label: string; icon: LucideIcon };
 
 const TAB_GROUPS: { id: string; label: string; hint: string; tabs: TabDef[] }[] = [
   {
@@ -157,7 +155,7 @@ export function StatisticsShell({
       <div className="flex flex-wrap items-center gap-3">
         <Link
           href={`/vehicles/${vehicleId}`}
-          className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg border border-iv-border bg-iv-surface text-iv-muted transition-colors hover:text-iv-text hover:border-iv-green/40"
+          className="iv-press flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg border border-iv-border bg-iv-surface text-iv-muted hover:text-iv-text hover:border-iv-green/40"
           aria-label="Back to vehicle"
         >
           <ArrowLeft size={18} />
@@ -177,28 +175,7 @@ export function StatisticsShell({
               </p>
               <p className="hidden sm:block text-[11px] text-iv-muted/70">{group.hint}</p>
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              {group.tabs.map((t) => {
-                const selected = activeTab === t.id;
-                return (
-                  <button
-                    type="button"
-                    key={t.id}
-                    onClick={() => selectTab(t.id)}
-                    aria-current={selected ? "page" : undefined}
-                    className={cn(
-                      "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] font-medium border transition-colors motion-reduce:transition-none",
-                      selected
-                        ? "bg-iv-cyan/12 text-iv-cyan border-iv-cyan/35"
-                        : "bg-iv-surface text-iv-muted border-transparent hover:border-iv-border hover:text-iv-text",
-                    )}
-                  >
-                    <t.icon size={14} className="shrink-0" aria-hidden="true" />
-                    <span>{t.label}</span>
-                  </button>
-                );
-              })}
-            </div>
+            <TabGroupBar tabs={group.tabs} activeTab={activeTab} onSelect={selectTab} />
           </div>
         ))}
       </div>
@@ -210,7 +187,8 @@ export function StatisticsShell({
         <DateRangePicker value={dateRange} onChange={setDateRange} />
       </div>
 
-      <div className="animate-in fade-in duration-300 motion-reduce:animate-none">
+      {/* Keyed by tab: the new view fades in once when it is selected (not on data refreshes). */}
+      <div key={activeTab} className="iv-fade">
         <Tabs.Root value={activeTab} onValueChange={selectTab}>
           <Tabs.Content value="car-overview">
             <CarOverviewDashboard vehicleId={vehicleId} dateRange={range} />

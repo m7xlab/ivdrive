@@ -4,7 +4,7 @@
 
 import { useState } from "react";
 
-import { Plus, Car, X, Loader2, AlertCircle, Timer } from "lucide-react";
+import { Plus, Car, X, AlertCircle, Timer } from "lucide-react";
 
 import { api } from "@/lib/api";
 
@@ -12,6 +12,8 @@ import { useLocale } from "@/lib/locale";
 
 import { useAuth } from "@/lib/auth-context";
 import { PasswordInput } from "@/components/password-input";
+import { Button } from "@/components/ui/Button";
+import { Dialog } from "@/components/ui/Dialog";
 
 import { VehicleCard, CardSkeleton } from "@/components/vehicle-card";
 
@@ -53,6 +55,11 @@ function VehicleRow({ vehicle, onDeleteRequest, onRefetch }: { vehicle: Vehicle,
 export default function DashboardPage() {
   const { user } = useAuth();
   const [showAddModal, setShowAddModal] = useState(false);
+  const [addModalKey, setAddModalKey] = useState(0);
+  const openAddModal = () => {
+    setAddModalKey((k) => k + 1);
+    setShowAddModal(true);
+  };
   const [deleteModal, setDeleteModal] = useState<{ id: string; name: string } | null>(null);
 
   // ── Data fetching via React Query ────────────────────────────────────────
@@ -106,9 +113,9 @@ export default function DashboardPage() {
 
         <button type="button"
 
-          onClick={() => setShowAddModal(true)}
+          onClick={openAddModal}
 
-          className="inline-flex items-center gap-2 rounded-xl bg-iv-green/15 px-4 py-2.5 text-sm font-medium text-iv-green border border-iv-green/20 transition-all hover:bg-iv-green/25 hover:glow-green"
+          className="iv-press inline-flex items-center gap-2 rounded-xl bg-iv-green/15 px-4 py-2.5 text-sm font-medium text-iv-green border border-iv-green/20 transition-all hover:bg-iv-green/25 hover:glow-green"
 
         >
 
@@ -158,9 +165,9 @@ export default function DashboardPage() {
 
           <button type="button"
 
-            onClick={() => setShowAddModal(true)}
+            onClick={openAddModal}
 
-            className="mt-6 inline-flex items-center gap-2 rounded-xl bg-iv-green/15 px-5 py-2.5 text-sm font-medium text-iv-green border border-iv-green/20 transition-all hover:bg-iv-green/25 hover:glow-green"
+            className="iv-press mt-6 inline-flex items-center gap-2 rounded-xl bg-iv-green/15 px-5 py-2.5 text-sm font-medium text-iv-green border border-iv-green/20 transition-all hover:bg-iv-green/25 hover:glow-green"
 
           >
 
@@ -189,33 +196,20 @@ export default function DashboardPage() {
 
 
 
-      {showAddModal && (
+      {/* Always mounted so the dialogs can play their exit; the key gives each opening a fresh form. */}
+      <AddVehicleModal
+        key={addModalKey}
+        open={showAddModal}
+        onClose={() => setShowAddModal(false)}
+        onSuccess={handleVehicleAdded}
+      />
 
-        <AddVehicleModal
-
-          onClose={() => setShowAddModal(false)}
-
-          onSuccess={handleVehicleAdded}
-
-        />
-
-      )}
-
-
-
-      {deleteModal && (
-
-        <ConfirmDeleteModal
-
-          name={deleteModal.name}
-
-          onConfirm={handleDeleteConfirm}
-
-          onCancel={() => setDeleteModal(null)}
-
-        />
-
-      )}
+      <ConfirmDeleteModal
+        open={deleteModal != null}
+        name={deleteModal?.name ?? null}
+        onConfirm={handleDeleteConfirm}
+        onCancel={() => setDeleteModal(null)}
+      />
 
     </div>
 
@@ -226,24 +220,20 @@ export default function DashboardPage() {
 
 
 function ConfirmDeleteModal({
-
+  open,
   name,
-
   onConfirm,
-
   onCancel,
-
 }: {
-
-  name: string;
-
+  open: boolean;
+  /** null while closed; the last name stays on screen during the exit animation. */
+  name: string | null;
   onConfirm: () => Promise<void>;
-
   onCancel: () => void;
-
 }) {
-
   const [loading, setLoading] = useState(false);
+  const [shownName, setShownName] = useState(name ?? "");
+  if (name != null && name !== shownName) setShownName(name);
 
 
 
@@ -267,64 +257,21 @@ function ConfirmDeleteModal({
 
   return (
 
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-
-      <div
-        role="button"
-        tabIndex={0}
-        aria-label="Close dialog"
-        className="absolute inset-0 bg-black/60 backdrop-blur-sm"
-        onClick={onCancel}
-        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onCancel(); } }}
-      />
-
-      <div className="glass relative w-full max-w-sm rounded-2xl p-6">
-
-        <h2 className="text-lg font-semibold text-iv-text mb-2">Delete Vehicle</h2>
-
-        <p className="text-sm text-iv-muted mb-6">
-
-          Are you sure you want to delete <strong className="text-iv-text">{name}</strong>?
-
-          All collected data will be permanently removed.
-
-        </p>
-
-        <div className="flex gap-3">
-
-          <button type="button"
-
-            onClick={onCancel}
-
-            className="flex-1 rounded-xl border border-iv-border px-4 py-2.5 text-sm font-medium text-iv-muted transition-colors hover:bg-iv-surface hover:text-iv-text"
-
-          >
-
-            Cancel
-
-          </button>
-
-          <button type="button"
-
-            onClick={handleConfirm}
-
-            disabled={loading}
-
-            className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-iv-danger px-4 py-2.5 text-sm font-semibold text-white transition-all hover:bg-iv-danger/90 disabled:opacity-50"
-
-          >
-
-            {loading ? <Loader2 size={16} className="animate-spin" /> : null}
-
-            Delete
-
-          </button>
-
-        </div>
-
+    <Dialog open={open} onClose={onCancel} dismissible={!loading} labelledBy="dashboard-delete-title">
+      <h2 id="dashboard-delete-title" className="text-lg font-semibold text-iv-text mb-2">Delete Vehicle</h2>
+      <p className="text-sm text-iv-muted mb-6">
+        Are you sure you want to delete <strong className="text-iv-text">{shownName}</strong>?
+        All collected data will be permanently removed.
+      </p>
+      <div className="flex gap-3">
+        <Button variant="secondary" className="flex-1 rounded-xl" onClick={onCancel} disabled={loading}>
+          Cancel
+        </Button>
+        <Button variant="danger" className="flex-1 rounded-xl" onClick={handleConfirm} loading={loading}>
+          Delete
+        </Button>
       </div>
-
-    </div>
+    </Dialog>
 
   );
 
@@ -334,11 +281,15 @@ function ConfirmDeleteModal({
 
 function AddVehicleModal({
 
+  open,
+
   onClose,
 
   onSuccess,
 
 }: {
+
+  open: boolean;
 
   onClose: () => void;
 
@@ -437,49 +388,12 @@ function AddVehicleModal({
 
   return (
 
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-
-      <div
-
-
-        role="button"
-
-
-        tabIndex={0}
-
-
-        aria-label="Close dialog"
-
-
-        className="absolute inset-0 bg-black/60 backdrop-blur-sm"
-
-
-        onClick={onClose}
-
-
-        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onClose(); } }}
-
-
-      />
-
-      <div className="glass relative w-full max-w-md rounded-2xl p-6 glow-green">
-
+    <Dialog open={open} onClose={onClose} dismissible={!submitting} labelledBy="add-vehicle-title" className="max-w-md glow-green">
         <div className="mb-6 flex items-center justify-between">
-
-          <h2 className="text-lg font-semibold text-iv-text">Add Vehicle</h2>
-
-          <button type="button"
-
-            onClick={onClose}
-
-            className="rounded-lg p-1.5 text-iv-muted transition-colors hover:bg-iv-surface hover:text-iv-text"
-
-          >
-
-            <X size={18} />
-
-          </button>
-
+          <h2 id="add-vehicle-title" className="text-lg font-semibold text-iv-text">Add Vehicle</h2>
+          <Button variant="ghost" size="icon" className="h-8 w-8" onClick={onClose} aria-label="Close">
+            <X size={18} aria-hidden="true" />
+          </Button>
         </div>
 
 
@@ -688,60 +602,21 @@ function AddVehicleModal({
 
           <div className="flex gap-3 pt-2">
 
-            <button
-
-              type="button"
-
-              onClick={onClose}
-
-              className="flex-1 rounded-xl border border-iv-border px-4 py-2.5 text-sm font-medium text-iv-muted transition-colors hover:bg-iv-surface hover:text-iv-text"
-
-            >
-
+            <Button variant="secondary" className="flex-1 rounded-xl" onClick={onClose}>
               Cancel
-
-            </button>
-
-            <button
-
+            </Button>
+            <Button
               type="submit"
-
-              disabled={
-                submitting ||
-                !vin ||
-                (!useOfficialApi && (!skodaUsername || !skodaPassword))
-              }
-
-              className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-iv-green px-4 py-2.5 text-sm font-semibold text-white transition-all hover:bg-iv-green/90 disabled:opacity-40 disabled:cursor-not-allowed"
-
+              variant="primary"
+              className="flex-1 rounded-xl bg-iv-green font-semibold text-white hover:bg-iv-green/90"
+              loading={submitting}
+              disabled={!vin || (!useOfficialApi && (!skodaUsername || !skodaPassword))}
             >
-
-              {submitting ? (
-
-                <>
-
-                  <Loader2 size={16} className="animate-spin" />
-
-                  Adding...
-
-                </>
-
-              ) : (
-
-                "Add Vehicle"
-
-              )}
-
-            </button>
-
+              Add Vehicle
+            </Button>
           </div>
-
         </form>
-
-      </div>
-
-    </div>
-
+    </Dialog>
   );
 
 }

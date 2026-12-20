@@ -17,6 +17,7 @@ import {
   type AbrpSettings,
 } from "@/lib/api/integrations";
 import { PasswordInput } from "@/components/password-input";
+import { buttonClasses } from "@/components/ui/Button";
 
 function MiniToast({
   status,
@@ -68,7 +69,7 @@ function Toggle({
         onChange={(e) => onChange(e.target.checked)}
         className="sr-only peer"
       />
-      <div className="w-11 h-6 bg-iv-border peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-iv-green transition-colors"></div>
+      <div className="w-11 h-6 bg-iv-border peer-focus:outline-none peer-focus-visible:ring-2 peer-focus-visible:ring-iv-cyan peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-iv-black rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all motion-reduce:after:transition-none peer-checked:bg-iv-green transition-colors"></div>
     </label>
   );
 }
@@ -76,8 +77,7 @@ function Toggle({
 const inputClasses =
   "w-full rounded-lg bg-iv-surface border border-iv-border px-3 py-2 text-sm text-iv-text placeholder:text-iv-muted/60 focus:outline-none focus:border-iv-green/50 transition-colors";
 
-const btnPrimaryClasses =
-  "rounded-lg bg-iv-green/15 px-3 py-2 text-xs font-medium text-iv-green transition-colors hover:bg-iv-green/25 disabled:opacity-50 disabled:cursor-not-allowed";
+const btnPrimaryClasses = buttonClasses({ variant: "primary", size: "sm", className: "text-xs" });
 
 function formatRelative(iso: string | null): string {
   if (!iso) return "never";

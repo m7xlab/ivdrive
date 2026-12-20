@@ -11,6 +11,7 @@ import { useAuth } from "@/lib/auth-context";
 import { api } from "@/lib/api";
 
 import { useConfirm } from "@/components/ui/feedback";
+import { TabIndicator } from "@/components/ui/TabIndicator";
 
 import {
 
@@ -907,7 +908,7 @@ export default function AdminPage() {
 
             onClick={() => copyToClipboard(copiedLink)}
 
-            className="flex-shrink-0 p-2 rounded-lg hover:bg-iv-cyan/10 text-iv-cyan transition-colors"
+            className="iv-press flex-shrink-0 p-2 rounded-lg hover:bg-iv-cyan/10 text-iv-cyan transition-colors"
 
           >
 
@@ -960,7 +961,8 @@ export default function AdminPage() {
 
 
       {/* Tabs */}
-      <div className="flex gap-1 bg-iv-surface/50 rounded-lg p-1 w-fit max-w-full overflow-x-auto no-scrollbar">
+      <div className="relative flex gap-1 bg-iv-surface/50 rounded-lg p-1 w-fit max-w-full overflow-x-auto no-scrollbar">
+        <TabIndicator activeKey={tab} className="rounded-md bg-iv-charcoal shadow-sm" />
         {(
 
           [
@@ -986,11 +988,13 @@ export default function AdminPage() {
 
             key={t.id}
 
+            data-tab-key={t.id}
+            aria-pressed={tab === t.id}
             onClick={() => setTab(t.id)}
-            className={`flex shrink-0 items-center gap-2 px-4 py-2 rounded-md text-sm font-medium whitespace-nowrap transition-all ${
+            className={`iv-press relative flex shrink-0 items-center gap-2 px-4 py-2 rounded-md text-sm font-medium whitespace-nowrap ${
               tab === t.id
 
-                ? "bg-iv-charcoal text-iv-text shadow-sm"
+                ? "text-iv-text"
 
                 : "text-iv-muted hover:text-iv-text"
 
@@ -1196,7 +1200,7 @@ function InvitesTable({
 
           disabled={!!actionLoading || staleCount === 0}
 
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-iv-surface text-iv-muted border border-iv-border hover:border-iv-danger/40 hover:text-iv-danger transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+          className="iv-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-iv-surface text-iv-muted border border-iv-border hover:border-iv-danger/40 hover:text-iv-danger transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
 
         >
 
@@ -1310,7 +1314,7 @@ function InvitesTable({
 
                           disabled={!!actionLoading}
 
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-iv-green/10 text-iv-green border border-iv-green/20 hover:bg-iv-green/20 transition-colors disabled:opacity-50"
+                          className="iv-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-iv-green/10 text-iv-green border border-iv-green/20 hover:bg-iv-green/20 transition-colors disabled:opacity-50"
 
                         >
 
@@ -1334,7 +1338,7 @@ function InvitesTable({
 
                           disabled={!!actionLoading}
 
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-iv-danger/10 text-iv-danger border border-iv-danger/20 hover:bg-iv-danger/20 transition-colors disabled:opacity-50"
+                          className="iv-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-iv-danger/10 text-iv-danger border border-iv-danger/20 hover:bg-iv-danger/20 transition-colors disabled:opacity-50"
 
                         >
 
@@ -1356,7 +1360,7 @@ function InvitesTable({
 
                         disabled={!!actionLoading}
 
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-iv-cyan/10 text-iv-cyan border border-iv-cyan/20 hover:bg-iv-cyan/20 transition-colors disabled:opacity-50"
+                        className="iv-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-iv-cyan/10 text-iv-cyan border border-iv-cyan/20 hover:bg-iv-cyan/20 transition-colors disabled:opacity-50"
 
                       >
 
@@ -1382,7 +1386,7 @@ function InvitesTable({
 
                         disabled={!!actionLoading}
 
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-iv-danger/10 text-iv-danger border border-iv-danger/20 hover:bg-iv-danger/20 transition-colors disabled:opacity-50"
+                        className="iv-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-iv-danger/10 text-iv-danger border border-iv-danger/20 hover:bg-iv-danger/20 transition-colors disabled:opacity-50"
 
                       >
 
@@ -1594,7 +1598,7 @@ function AnnouncementsPanel({
 
           disabled={formLoading}
 
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium bg-iv-green/15 text-iv-green border border-iv-green/25 hover:bg-iv-green/25 transition-colors disabled:opacity-50"
+          className="iv-press inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium bg-iv-green/15 text-iv-green border border-iv-green/25 hover:bg-iv-green/25 transition-colors disabled:opacity-50"
 
         >
 
@@ -1686,7 +1690,7 @@ function AnnouncementsPanel({
 
                   disabled={!!actionLoading}
 
-                  className="flex-shrink-0 p-2 rounded-lg text-iv-muted hover:text-iv-danger hover:bg-iv-danger/10 transition-colors disabled:opacity-50"
+                  className="iv-press flex-shrink-0 p-2 rounded-lg text-iv-muted hover:text-iv-danger hover:bg-iv-danger/10 transition-colors disabled:opacity-50"
 
                 >
 
@@ -1936,7 +1940,7 @@ function UsersTable({
 
                         title={(u.vehicle_count ?? 0) === 0 ? "No vehicle to refresh" : "Refresh vehicles"}
 
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-iv-cyan/10 text-iv-cyan border border-iv-cyan/20 hover:bg-iv-cyan/20 transition-colors disabled:opacity-50"
+                        className="iv-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-iv-cyan/10 text-iv-cyan border border-iv-cyan/20 hover:bg-iv-cyan/20 transition-colors disabled:opacity-50"
 
                       >
 
@@ -1962,7 +1966,7 @@ function UsersTable({
 
                           disabled={!!actionLoading}
 
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-iv-danger/10 text-iv-danger border border-iv-danger/20 hover:bg-iv-danger/20 transition-colors disabled:opacity-50"
+                          className="iv-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-iv-danger/10 text-iv-danger border border-iv-danger/20 hover:bg-iv-danger/20 transition-colors disabled:opacity-50"
 
                         >
 
@@ -1988,7 +1992,7 @@ function UsersTable({
 
                           disabled={!!actionLoading}
 
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-purple-500/10 text-purple-400 border border-purple-500/20 hover:bg-purple-500/20 transition-colors disabled:opacity-50"
+                          className="iv-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-purple-500/10 text-purple-400 border border-purple-500/20 hover:bg-purple-500/20 transition-colors disabled:opacity-50"
 
                         >
 
@@ -2014,7 +2018,7 @@ function UsersTable({
 
                         disabled={!!actionLoading}
 
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-iv-danger/10 text-iv-danger border border-iv-danger/20 hover:bg-iv-danger/20 transition-colors disabled:opacity-50"
+                        className="iv-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-iv-danger/10 text-iv-danger border border-iv-danger/20 hover:bg-iv-danger/20 transition-colors disabled:opacity-50"
 
                       >
 

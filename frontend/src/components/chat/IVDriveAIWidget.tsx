@@ -448,7 +448,7 @@ export function IVDriveAIWidget() {
 
 
   return (
-    <div className="fixed inset-x-3 bottom-20 top-16 md:inset-auto md:top-auto md:bottom-6 md:right-6 z-50 w-auto md:w-[400px] h-auto md:h-[600px] flex flex-col bg-iv-charcoal/80 dark:bg-iv-black/80 backdrop-blur-2xl border border-iv-border rounded-[2rem] shadow-2xl overflow-hidden animate-in slide-in-from-bottom-4 duration-300 ease-out">
+    <div className="fixed inset-x-3 bottom-20 top-16 md:inset-auto md:top-auto md:bottom-6 md:right-6 z-50 w-auto md:w-[400px] h-auto md:h-[600px] flex flex-col bg-iv-charcoal/80 dark:bg-iv-black/80 backdrop-blur-2xl border border-iv-border rounded-[2rem] shadow-2xl overflow-hidden iv-enter">
       {/* Header */}
 
       <div className="flex items-center justify-between px-5 py-4 border-b border-iv-border bg-iv-charcoal/40 dark:bg-iv-black/20 shrink-0">

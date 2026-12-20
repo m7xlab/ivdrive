@@ -14,6 +14,8 @@ import {
 import { skodaApi, type SkodaPublicSettings } from "@/lib/api/integrations";
 import { vehiclesApi } from "@/lib/api/vehicles";
 import { PasswordInput } from "@/components/password-input";
+import { Button, buttonClasses } from "@/components/ui/Button";
+import { Dialog } from "@/components/ui/Dialog";
 
 const DOCS_URL = "https://public.api.connect.skoda-auto.cz/docs";
 // Bundled locally — remote QR is blocked by CSP img-src
@@ -51,28 +53,17 @@ function MiniToast({
   );
 }
 
-function HowToModal({ onClose }: { onClose: () => void }) {
+function HowToModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-      <div
-        className="absolute inset-0 bg-black/60 backdrop-blur-sm"
-        onClick={onClose}
-        aria-hidden
-      />
-      <div className="glass relative w-full max-w-md rounded-2xl p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+    <Dialog open={open} onClose={onClose} labelledBy="skoda-howto-title" className="max-w-md space-y-4 max-h-[90vh] overflow-y-auto">
         <div className="flex items-start justify-between gap-3">
-          <h2 className="text-lg font-semibold text-iv-text flex items-center gap-2">
-            <KeyRound size={18} className="text-iv-cyan" />
+          <h2 id="skoda-howto-title" className="text-lg font-semibold text-iv-text flex items-center gap-2">
+            <KeyRound size={18} className="text-iv-cyan" aria-hidden="true" />
             Connect MyŠkoda Public API
           </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="text-iv-muted hover:text-iv-text"
-            aria-label="Close"
-          >
-            <X size={18} />
-          </button>
+          <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" onClick={onClose} aria-label="Close">
+            <X size={18} aria-hidden="true" />
+          </Button>
         </div>
 
         <ol className="list-decimal list-inside space-y-2 text-sm text-iv-muted leading-relaxed">
@@ -121,31 +112,29 @@ function HowToModal({ onClose }: { onClose: () => void }) {
             href={APP_KEYS_URL}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-iv-green/15 px-4 py-2.5 text-sm font-medium text-iv-green hover:bg-iv-green/25"
+            className={buttonClasses({ variant: "primary", className: "gap-1.5" })}
           >
             Open MyŠkoda API keys
-            <ExternalLink size={14} />
+            <ExternalLink size={14} aria-hidden="true" />
           </a>
           <a
             href={DOCS_URL}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-iv-border px-4 py-2.5 text-sm text-iv-muted hover:text-iv-text"
+            className={buttonClasses({ variant: "secondary", className: "gap-1.5 font-normal" })}
           >
             Official API documentation
-            <ExternalLink size={14} />
+            <ExternalLink size={14} aria-hidden="true" />
           </a>
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }
 
 const inputClasses =
   "w-full rounded-lg bg-iv-surface border border-iv-border px-3 py-2 text-sm text-iv-text placeholder:text-iv-muted/60 focus:outline-none focus:border-iv-green/50 transition-colors";
 
-const btnPrimaryClasses =
-  "rounded-lg bg-iv-green/15 px-3 py-2 text-xs font-medium text-iv-green transition-colors hover:bg-iv-green/25 disabled:opacity-50 disabled:cursor-not-allowed";
+const btnPrimaryClasses = buttonClasses({ variant: "primary", size: "sm", className: "text-xs" });
 
 export function SkodaPublicSection() {
   const [settings, setSettings] = useState<SkodaPublicSettings | null>(null);
@@ -277,7 +266,7 @@ export function SkodaPublicSection() {
       {toast && (
         <MiniToast status={toast.status} message={toast.message} onDismiss={() => setToast(null)} />
       )}
-      {showHelp && <HowToModal onClose={() => setShowHelp(false)} />}
+      <HowToModal open={showHelp} onClose={() => setShowHelp(false)} />
 
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-start gap-2 text-xs text-iv-muted leading-relaxed flex-1">

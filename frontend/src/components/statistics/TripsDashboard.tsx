@@ -515,7 +515,7 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
           {selectedYear && (
 
-            <div className="flex flex-wrap gap-2 animate-in fade-in slide-in-from-top-1 motion-reduce:animate-none">
+            <div className="flex flex-wrap gap-2 iv-enter">
 
               {structure.find(s => s.year === selectedYear)?.months.map(m => (
 
