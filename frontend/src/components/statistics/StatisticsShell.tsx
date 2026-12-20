@@ -212,19 +212,26 @@ export function StatisticsShell({
         </div>
       </div>
 
-      <div className="glass rounded-2xl p-3 sm:p-4 space-y-4">
-        {TAB_GROUPS.map((group) => (
-          <div key={group.id}>
-            <div className="mb-2 flex items-baseline gap-2 px-0.5">
-              <p className="iv-stat-label text-iv-muted">
-                {group.label}
-              </p>
-              <p className="hidden sm:block text-[11px] text-iv-muted/70">{group.hint}</p>
-            </div>
-            <TabGroupBar tabs={group.tabs} activeTab={activeTab} onSelect={selectTab} />
-          </div>
-        ))}
-      </div>
+      {/* The groups sit side by side when they fit (each grows by its tab count, so the row is
+          full) and wrap to one full-width row each when they do not. Every group has a divider on
+          its left; the wrapper is pulled 17 px left into the overflow-hidden padding, so the
+          divider of the first group in each row is clipped and only the one between groups shows. */}
+      <nav aria-label="Statistics pages" className="glass overflow-hidden rounded-2xl p-3 sm:p-4">
+        <div className="-ml-[17px] flex flex-wrap gap-x-4 gap-y-3">
+          {TAB_GROUPS.map((group) => (
+            <TabGroupBar
+              key={group.id}
+              label={group.label}
+              hint={group.hint}
+              tabs={group.tabs}
+              activeTab={activeTab}
+              onSelect={selectTab}
+              className="basis-full border-l border-iv-border/70 pl-4 sm:basis-auto"
+              style={{ flexGrow: group.tabs.length }}
+            />
+          ))}
+        </div>
+      </nav>
 
       <div className="flex items-center gap-3">
         <span className="iv-stat-label text-iv-muted whitespace-nowrap hidden sm:inline-block">

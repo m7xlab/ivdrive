@@ -101,12 +101,15 @@ body {
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
   border: 1px solid var(--iv-border);
-  box-shadow: 0 8px 32px 0 rgba(31, 38, 135, 0.1);
+  /* Light mode: a tight neutral shadow. The old 8 px / 32 px indigo shadow drew a pale blue band
+     under every card on the light page background. */
+  box-shadow: 0 1px 2px 0 rgba(16, 24, 40, 0.04), 0 2px 8px -2px rgba(16, 24, 40, 0.06);
 }
 
 .dark .glass {
   background: rgba(28, 28, 46, 0.6);
   border-color: rgba(75, 168, 46, 0.15);
+  box-shadow: 0 8px 32px 0 rgba(31, 38, 135, 0.1);
 }
 
 /* Statistics design system (ui/StatCard, ui/Panel): one material, one type scale.

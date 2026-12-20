@@ -57,6 +57,8 @@ vi.mock("../BatterySoHDashboard", () => stub("BatterySoHDashboard"));
 vi.mock("../IceTcoDashboard", () => stub("IceTcoDashboard"));
 vi.mock("../RouteEfficiencyDashboard", () => stub("RouteEfficiencyDashboard"));
 vi.mock("../PredictiveSocDashboard", () => stub("PredictiveSocDashboard"));
+vi.mock("../ClimateDashboard", () => stub("ClimateDashboard"));
+vi.mock("../EfficiencyDashboard", () => stub("EfficiencyDashboard"));
 
 import { StatisticsShell } from "../StatisticsShell";
 import { periodStorageKey } from "@/lib/statsPeriod";
@@ -190,5 +192,45 @@ describe("StatisticsShell period", { timeout: 30_000 }, () => {
     currentSearch = "from=2026-01-01&to=2026-01-31";
     render("car-overview");
     expect(shownRange()).toBe("2026-01-01..2026-01-31");
+  });
+});
+
+describe("StatisticsShell menu", { timeout: 30_000 }, () => {
+  const group = (label: string) => host.querySelector<HTMLElement>(`[data-tab-group="${label}"]`);
+  const keys = (el: HTMLElement | null) => [...(el?.querySelectorAll<HTMLElement>("[data-tab-key]") ?? [])].map((b) => b.dataset.tabKey);
+
+  it("renders both groups as labelled segments of one row, each with its own pill", () => {
+    render("movement");
+    const nav = host.querySelector('nav[aria-label="Statistics pages"]') as HTMLElement;
+    const row = nav.firstElementChild as HTMLElement;
+    // One wrapping flex row: the groups sit side by side when they fit, not as two stacked blocks.
+    expect(row.className).toMatch(/\bflex\b/);
+    expect(row.className).toMatch(/\bflex-wrap\b/);
+    expect([...row.children].map((c) => (c as HTMLElement).dataset.tabGroup)).toEqual(["Daily", "Analysis"]);
+    // Each segment grows by its tab count, so the row is filled rather than left-aligned.
+    expect(group("Daily")!.style.flexGrow).toBe("6");
+    expect(group("Analysis")!.style.flexGrow).toBe("4");
+
+    expect(keys(group("Daily"))).toEqual(["car-overview", "trips", "movement", "driving", "charging", "battery-soh"]);
+    expect(keys(group("Analysis"))).toEqual(["climate", "efficiency", "ice-tco", "predictive-soc"]);
+    for (const label of ["Daily", "Analysis"]) {
+      const g = group(label)!;
+      expect(g.getAttribute("role")).toBe("group");
+      expect(document.getElementById(g.getAttribute("aria-labelledby")!)?.textContent).toBe(label);
+      expect(g.querySelectorAll('[data-testid="tab-indicator"]')).toHaveLength(1);
+    }
+    expect(host.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
+    expect(group("Daily")!.querySelector('[aria-current="page"]')?.getAttribute("data-tab-key")).toBe("movement");
+  });
+
+  it("hands the selection to the other group and keeps the arrow keys and the period", () => {
+    currentSearch = "from=2026-06-01&to=2026-06-30";
+    render("battery-soh");
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+    });
+    expect(lastUrl()).toBe(`/vehicles/${VEHICLE}/statistics/climate?from=2026-06-01&to=2026-06-30`);
+    expect(group("Analysis")!.querySelector('[aria-current="page"]')?.getAttribute("data-tab-key")).toBe("climate");
+    expect(group("Daily")!.querySelector('[aria-current="page"]')).toBeNull();
   });
 });

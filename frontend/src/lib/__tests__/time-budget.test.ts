@@ -1,6 +1,42 @@
 import { describe, expect, it } from "vitest";
 
-import { buildTimeBudgetCards, type TimeBudget } from "../time-budget";
+import { budgetSpanClasses, buildTimeBudgetCards, visibleBudgetCards, type TimeBudget } from "../time-budget";
+
+/** The spans of one breakpoint ("" for the phone, "md:" or "xl:") from each card's class list. */
+const spansAt = (classes: string[], prefix: "" | "md:" | "xl:") =>
+  classes.map((c) => Number(c.split(" ").find((k) => k.startsWith(`${prefix}col-span-`) && (prefix || !k.includes(":")))!.split("-").pop()));
+
+describe("budgetSpanClasses", () => {
+  it("fills the row for 1, 2, 3 and 4 visible figures (no empty fourth column)", () => {
+    // Desktop: one row of equal columns, whatever the count.
+    expect(spansAt(budgetSpanClasses(1), "xl:")).toEqual([12]);
+    expect(spansAt(budgetSpanClasses(2), "xl:")).toEqual([6, 6]);
+    expect(spansAt(budgetSpanClasses(3), "xl:")).toEqual([4, 4, 4]);
+    expect(spansAt(budgetSpanClasses(4), "xl:")).toEqual([3, 3, 3, 3]);
+    expect(spansAt(budgetSpanClasses(4), "md:")).toEqual([3, 3, 3, 3]);
+    // Phone: three across at most, so four go two by two; every row still sums to 12.
+    expect(spansAt(budgetSpanClasses(3), "")).toEqual([4, 4, 4]);
+    expect(spansAt(budgetSpanClasses(4), "")).toEqual([6, 6, 6, 6]);
+    expect(budgetSpanClasses(0)).toEqual([]);
+  });
+});
+
+describe("visibleBudgetCards", () => {
+  it("draws the same set in the bar and the figures: buckets with time, Offline only when there was some", () => {
+    const three = buildTimeBudgetCards({
+      driving_seconds: 3600, charging_seconds: 1800, ignition_seconds: 600, offline_seconds: 0, total_seconds: 6000, window_seconds: 86400,
+    });
+    expect(visibleBudgetCards(three.cards).map((c) => c.key)).toEqual(["driving", "charging", "ignition"]);
+    const four = buildTimeBudgetCards({
+      driving_seconds: 3600, charging_seconds: 1800, ignition_seconds: 600, offline_seconds: 900, total_seconds: 6900, window_seconds: 86400,
+    });
+    expect(visibleBudgetCards(four.cards).map((c) => c.key)).toEqual(["driving", "charging", "ignition", "offline"]);
+    const one = buildTimeBudgetCards({
+      driving_seconds: 3600, charging_seconds: 0, ignition_seconds: 30, offline_seconds: 0, total_seconds: 3630, window_seconds: 86400,
+    });
+    expect(visibleBudgetCards(one.cards).map((c) => c.key)).toEqual(["driving"]);
+  });
+});
 
 const DAY = 24 * 3600;
 

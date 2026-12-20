@@ -1,21 +1,22 @@
 "use client";
 
 import { useEffect, useState, useCallback, useRef } from "react";
-import { MapPin, Loader2, Zap, Car, Clock, Home, Briefcase, WifiOff, KeyRound, Hourglass, ListTree, Map as MapIcon } from "lucide-react";
+import { MapPin, Loader2, Zap, Car, Home, Briefcase, WifiOff, KeyRound, Hourglass, ListTree, Map as MapIcon } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import "leaflet/dist/leaflet.css";
 import { api } from "@/lib/api";
 import { useTheme } from "next-themes";
 import { formatSmartDuration } from "@/lib/format";
 import { getCartoTileUrl } from "@/lib/map-utils";
-import { buildTimeBudgetCards, type BudgetCardKey, type TimeBudget } from "@/lib/time-budget";
+import { budgetSpanClasses, buildTimeBudgetCards, visibleBudgetCards, type BudgetCardKey, type TimeBudget } from "@/lib/time-budget";
 import type { TimelineRange } from "./StatisticsShell";
 import { useMounted } from "@/lib/hooks/use-mounted";
 import { groupByDayNewestFirst } from "@/lib/timelineDays";
 import { resolveSessionAddresses, settledPlaceLabel, syncFailedSet } from "@/lib/sessionAddresses";
-import { boundsKey, pointsBounds } from "@/lib/mapBounds";
-import { Panel, PanelBadge, SectionHeading } from "@/components/ui/Panel";
-import { StatCard, StatGrid } from "@/components/ui/StatCard";
+import { boundsKey, type LatLngBounds } from "@/lib/mapBounds";
+import { groupStaysByPlace, movementMapBounds, plural, stayMarkerRadius, topPlaceLabels } from "@/lib/movementPlaces";
+import { cn } from "@/lib/cn";
+import { Panel, PanelBadge } from "@/components/ui/Panel";
 
 export interface MovementDashboardProps {
   vehicleId: string;
@@ -155,12 +156,6 @@ function formatTime(date: Date): string {
   return `${hour}:${m} ${ampm}`;
 }
 
-/** Safe datetime formatter for map popups. */
-function formatDateTime(date: Date): string {
-  const pad = (n: number) => n.toString().padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${formatTime(date)}`;
-}
-
 function StayIcon({ label, isCharging }: { label: string; isCharging: boolean }) {
   if (isCharging) return <Zap size={15} className="text-iv-green" />;
   const l = label.toLowerCase();
@@ -170,16 +165,60 @@ function StayIcon({ label, isCharging }: { label: string; isCharging: boolean })
 }
 
 /** Card styling per time-budget bucket. No "Parked" and no "No data" card: only observed activity. */
-const BUDGET_STYLES: Record<BudgetCardKey, { barColor: string; textColor: string; Icon: LucideIcon }> = {
-  driving:  { barColor: "bg-iv-cyan",    textColor: "text-iv-cyan",    Icon: Car },
-  charging: { barColor: "bg-iv-green",   textColor: "text-iv-green",   Icon: Zap },
-  ignition: { barColor: "bg-iv-warning", textColor: "text-iv-warning", Icon: KeyRound },
-  offline:  { barColor: "bg-iv-border",  textColor: "text-iv-muted",   Icon: WifiOff },
+const BUDGET_STYLES: Record<BudgetCardKey, { barColor: string; textColor: string; edgeColor: string; Icon: LucideIcon }> = {
+  driving:  { barColor: "bg-iv-cyan",    textColor: "text-iv-cyan",    edgeColor: "border-iv-cyan",    Icon: Car },
+  charging: { barColor: "bg-iv-green",   textColor: "text-iv-green",   edgeColor: "border-iv-green",   Icon: Zap },
+  ignition: { barColor: "bg-iv-warning", textColor: "text-iv-warning", edgeColor: "border-iv-warning", Icon: KeyRound },
+  offline:  { barColor: "bg-iv-border",  textColor: "text-iv-muted",   edgeColor: "border-iv-border",  Icon: WifiOff },
 };
 
-/** Shared fixed height for Top Places + Activity Timeline cards (scroll inside body). */
-const MOVEMENT_PANEL_CLASS =
-  "glass rounded-2xl p-5 sm:p-6 flex flex-col min-h-0 h-[570px] max-h-[70vh] overflow-hidden";
+/**
+ * Top Places and Activity Timeline share one row height. Top Places sets it (its list, capped);
+ * the timeline fills the same height from `lg` up and scrolls inside, so neither card is cut at a
+ * fixed height mid-row and neither leaves a tall empty bottom next to the other.
+ */
+const MOVEMENT_PANEL_CLASS = "glass rounded-2xl p-5 sm:p-6 flex flex-col min-h-0 overflow-hidden";
+/**
+ * A scroll area that fades out at its bottom edge while there is more below, so a long list reads
+ * as "more below", never as cut mid-row. A list that fits, or one scrolled to its end, shows no fade.
+ */
+function FadeScroll({ as: Tag = "div", className, children, ...rest }: {
+  as?: "div" | "ol";
+  className?: string;
+  children: React.ReactNode;
+  "data-testid"?: string;
+}) {
+  const ref = useRef<HTMLElement | null>(null);
+  const [more, setMore] = useState(false);
+  const measure = useCallback(() => {
+    const el = ref.current;
+    if (el) setMore(el.scrollHeight - el.scrollTop - el.clientHeight > 4);
+  }, []);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver !== "function") return;
+    // Fires once on observe, then whenever the box or its content changes size.
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    for (const child of el.children) ro.observe(child);
+    return () => ro.disconnect();
+  }, [measure, children]);
+  return (
+    <Tag
+      ref={ref as never}
+      onScroll={measure}
+      data-fade={more ? "true" : "false"}
+      className={cn(
+        "overflow-y-auto overscroll-contain [scrollbar-width:thin]",
+        more && "[mask-image:linear-gradient(to_bottom,#000_calc(100%-2.5rem),transparent)]",
+        className,
+      )}
+      {...rest}
+    >
+      {children}
+    </Tag>
+  );
+}
 
 /** Same title row as ui/Panel; these two cards need their own flex column so the body can scroll. */
 function MovementPanelTitle({ icon: Icon, children }: { icon: LucideIcon; children: React.ReactNode }) {
@@ -204,10 +243,16 @@ export function MovementDashboard({ vehicleId, dateRange }: MovementDashboardPro
 
   // Period-based time budget — refetches when date range or vehicle changes
   useEffect(() => {
+    // A response for a period the user already left writes nothing, success or failure: two quick
+    // period changes could otherwise settle out of order and overwrite the newer figures.
+    let stale = false;
     setLoadingBudget(true);
     api.getTimeBudget(vehicleId, fromISO, toISO)
-      .then(setTimeBudget)
-      .finally(() => setLoadingBudget(false));
+      .then((tb) => { if (!stale) setTimeBudget(tb ?? null); })
+      // A failed load is unknown, not zero, and not the previous period's figures (review of #287).
+      .catch(() => { if (!stale) setTimeBudget(null); })
+      .finally(() => { if (!stale) setLoadingBudget(false); });
+    return () => { stale = true; };
   }, [vehicleId, fromISO, toISO]);
 
   // Period-based location data + Top Places — refetches when date range changes
@@ -270,10 +315,11 @@ export function MovementDashboard({ vehicleId, dateRange }: MovementDashboardPro
   };
 
   // Top Places from /overview/top-places: stays built poll by poll (geofence-matched, period-clamped)
-  const topPlaceStats = topPlacesApi.map((p) => ({
-    label: p.place_name,
-    lat: p.latitude,
-    lon: p.longitude,
+  const topPlaceNames = topPlaceLabels(topPlacesApi, api.peekReverseGeocode);
+  const topPlaceStats = topPlacesApi.map((p, i) => ({
+    key: `${p.geofence_id ?? ""}:${p.latitude.toFixed(5)},${p.longitude.toFixed(5)}`,
+    label: topPlaceNames[i].name,
+    detail: topPlaceNames[i].detail,
     ms: p.total_seconds * 1000,
     charging: false,
     stayCount: p.stay_count,
@@ -281,151 +327,160 @@ export function MovementDashboard({ vehicleId, dateRange }: MovementDashboardPro
 
   // Shares are over the active time (the sum of the buckets); parked time is not budgeted.
   const budget = timeBudget ? buildTimeBudgetCards(timeBudget) : null;
-  const allBuckets = budget ? budget.cards.map((c) => ({ ...c, ...BUDGET_STYLES[c.key] })) : [];
-  const visibleBuckets = allBuckets.filter((b) => b.seconds > 60);
-  const activeHours = budget ? budget.totalSeconds / 3600 : 0;
+  // One set for the bar and the figures: a bucket with time in the period. Offline appears only
+  // when the car was unreachable; the figures' grid follows the count, so every row is full.
+  const visibleBuckets = budget ? visibleBudgetCards(budget.cards).map((c) => ({ ...c, ...BUDGET_STYLES[c.key] })) : [];
+  const spans = budgetSpanClasses(visibleBuckets.length);
+  // The badge follows the same visible set as the body: a quiet period that shows the empty line
+  // never also claims "40 sec active" or "— active" (review of #287).
+  const activeTime = budget && visibleBuckets.length > 0 ? formatSmartDuration(budget.totalSeconds / 60) : null;
 
   return (
     <div className="space-y-6">
 
-      {/* ── Period Time Budget ── */}
-      <Panel title="Time Budget" icon={Hourglass} meta={<PanelBadge>Period</PanelBadge>}>
+      {/* ── Period Time Budget: the stacked bar is the hero; each figure once, under its colour ── */}
+      <Panel
+        title="Time Budget"
+        icon={Hourglass}
+        meta={activeTime ? <PanelBadge><span className="whitespace-nowrap" data-testid="active-time-line">{activeTime} active</span></PanelBadge> : null}
+      >
         {loadingBudget ? (
           <div className="flex items-center gap-2 text-iv-muted text-sm py-4" role="status">
             <Loader2 size={16} className="animate-spin motion-reduce:animate-none" /> Loading…
           </div>
+        ) : !budget ? (
+          <p className="py-2 text-sm text-iv-muted" data-testid="budget-unavailable">The time budget could not be loaded for this period.</p>
+        ) : visibleBuckets.length === 0 ? (
+          <p className="py-2 text-sm text-iv-muted">No driving, charging or ignition time in this period.</p>
         ) : (
-          <div className="space-y-4">
-            <StatGrid cols={4}>
-              {allBuckets.map((b) => {
-                const hours = b.seconds / 3600;
-                return (
-                  <StatCard
-                    key={b.key}
-                    label={b.label}
-                    icon={<b.Icon size={14} className={`shrink-0 ${b.textColor}`} aria-hidden="true" />}
-                    bgIcon={<b.Icon size={72} strokeWidth={1.25} className={b.textColor} />}
-                    value={formatSmartDuration(b.seconds / 60)}
-                    accent={b.textColor}
-                    context={`${b.pct.toFixed(1)}% of active time`}
-                  >
-                    <p className="text-xs text-iv-muted/70 tabular-nums">{hours.toFixed(1)}h total</p>
-                  </StatCard>
-                );
-              })}
-            </StatGrid>
-
-            {budget && (
-              <div className="space-y-2">
-                <div className="flex rounded-full overflow-hidden h-2 gap-px bg-iv-border/30"
-                  title={`Active time: ${activeHours.toFixed(1)}h (driving, charging, ignition, offline)`}>
-                  {visibleBuckets.map((b) => (
-                    <div key={b.key} className={`${b.barColor} transition-all motion-reduce:transition-none`}
-                      style={{ width: `${b.pct}%` }}
-                      title={`${b.label}: ${formatSmartDuration(b.seconds / 60)} (${b.pct.toFixed(1)}%)`} />
-                  ))}
+          <div className="space-y-5">
+            <div className="flex h-2.5 rounded-full overflow-hidden gap-px bg-iv-border/40" data-testid="budget-bar"
+              role="img" aria-label={`Active time ${activeTime}: ${visibleBuckets.map((b) => `${b.label} ${b.pct.toFixed(0)}%`).join(", ")}`}>
+              {visibleBuckets.map((b) => (
+                <div key={b.key} className={`${b.barColor} transition-[width] duration-500 motion-reduce:transition-none`}
+                  style={{ width: `${b.pct}%` }}
+                  title={`${b.label}: ${formatSmartDuration(b.seconds / 60)} (${b.pct.toFixed(1)}%)`} />
+              ))}
+            </div>
+            <dl className="iv-stagger grid grid-cols-12 gap-x-3 gap-y-4 sm:gap-x-6" data-testid="budget-figures">
+              {visibleBuckets.map((b, i) => (
+                <div key={b.key} className={cn("min-w-0 border-l-2 pl-3", spans[i], b.edgeColor)} data-testid="budget-figure">
+                  <dt className="iv-stat-label text-iv-muted flex items-center gap-1.5 min-w-0">
+                    <b.Icon size={13} className={cn("hidden sm:block shrink-0", b.textColor)} aria-hidden="true" />
+                    <span className="truncate">{b.label}</span>
+                  </dt>
+                  <dd className={cn("iv-stat-value mt-1.5 text-xl sm:text-2xl font-semibold", b.textColor)}>
+                    {formatSmartDuration(b.seconds / 60)}
+                  </dd>
+                  <dd className="mt-1 text-xs leading-snug text-iv-muted tabular-nums">{b.pct.toFixed(1)}% of active time</dd>
                 </div>
-                <div className="flex gap-4 flex-wrap items-center tabular-nums">
-                  {visibleBuckets.map((b) => (
-                    <span key={b.key} className="flex items-center gap-1.5 text-xs text-iv-muted">
-                      <span className={`inline-block w-2 h-2 rounded-full ${b.barColor}`} />
-                      {b.label} · {formatSmartDuration(b.seconds / 60)}
-                    </span>
-                  ))}
-                  <span className="ml-auto text-xs text-iv-muted" data-testid="active-time-line">
-                    {activeHours.toFixed(1)} h active in the period
-                  </span>
-                </div>
-              </div>
-            )}
+              ))}
+            </dl>
           </div>
         )}
       </Panel>
 
-      {/* Period heading for lower sections */}
-      <SectionHeading icon={Clock}>Selected period</SectionHeading>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-
-        {/* Top Places — fixed 570px card height; list scrolls */}
-        <div className={MOVEMENT_PANEL_CLASS}>
+        {/* Top Places: its list sets the row height, capped; a longer list scrolls with a fade. */}
+        <section className={cn(MOVEMENT_PANEL_CLASS, "max-h-[34rem] lg:min-h-[18rem]")} aria-label="Top Places">
           <MovementPanelTitle icon={MapPin}>Top Places</MovementPanelTitle>
           {topPlaceStats.length === 0 ? (
-            <div className="flex-1 min-h-0 flex items-center justify-center mt-3">
+            <div className="flex-1 min-h-[8rem] flex items-center justify-center mt-3">
               <p className="text-sm text-iv-muted text-center px-2">No distinct places detected</p>
             </div>
           ) : (
-            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain no-scrollbar space-y-2 mt-4 pr-1">
+            <FadeScroll as="ol" className="flex-1 min-h-0 space-y-2 mt-4 pr-1" data-testid="top-places">
               {topPlaceStats.map((place) => (
-                <div key={place.label} className="flex items-center gap-3 p-3 rounded-xl bg-iv-surface/60 border border-iv-border/50">
+                <li key={place.key} className="flex items-center gap-3 px-3 py-2.5 rounded-xl bg-iv-surface/60 border border-iv-border/50">
                   <div className={`p-2 rounded-full shrink-0 ${place.charging ? "bg-iv-green/10" : "bg-iv-cyan/10"}`}>
                     {place.charging ? <Zap size={14} className="text-iv-green" /> : <MapPin size={14} className="text-iv-cyan" />}
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-iv-text truncate">{place.label}</p>
-                    <p className="text-xs text-iv-muted tabular-nums">{place.lat.toFixed(5)}, {place.lon.toFixed(5)}</p>
+                    <p className="text-sm font-medium text-iv-text truncate" title={place.label}>{place.label}</p>
+                    {place.detail && <p className="text-xs text-iv-muted tabular-nums truncate" data-testid="place-detail">{place.detail}</p>}
                   </div>
                   <div className="flex flex-col items-end gap-0.5 shrink-0">
                     <span className="iv-stat-value text-sm font-semibold text-iv-text">{formatDurationMs(place.ms)}</span>
-                    <span className="text-xs text-iv-muted tabular-nums">{place.stayCount ?? 0} stays</span>
+                    <span className="text-xs text-iv-muted tabular-nums whitespace-nowrap">{plural(place.stayCount ?? 0, "stay")}</span>
                   </div>
-                </div>
+                </li>
               ))}
-            </div>
+            </FadeScroll>
           )}
-        </div>
+        </section>
 
-        {/* Activity Timeline — same fixed height as Top Places */}
-        <div className={MOVEMENT_PANEL_CLASS}>
+        {/* Activity Timeline: on a phone its own capped height; from lg the height of Top Places. */}
+        <section className={cn(MOVEMENT_PANEL_CLASS, "max-h-[34rem] lg:max-h-none")} aria-label="Activity Timeline">
           <MovementPanelTitle icon={ListTree}>Activity Timeline</MovementPanelTitle>
-          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain no-scrollbar space-y-0.5 mt-4 pr-1">
-            {timeline.length === 0 ? (
-              <div className="flex items-center justify-center min-h-[120px]">
-                <p className="text-sm text-iv-muted text-center px-2">No activity detected</p>
-              </div>
-            ) : timelineDays.map((day) => (
-              <div key={day.key}>
-                <p className="sticky top-0 z-10 bg-iv-charcoal/95 backdrop-blur-sm px-2.5 pt-3 pb-1.5 iv-stat-label text-iv-muted">{day.label}</p>
-                {day.items.map((event) => {
-                  if (event.type === "stay") {
-                    const s = event.data as StayEvent;
+          <div className="relative flex-1 min-h-0 mt-4 lg:min-h-[12rem]">
+            <FadeScroll className="space-y-0.5 pr-1 h-full lg:absolute lg:inset-0" data-testid="activity-scroll">
+              {timeline.length === 0 ? (
+                <div className="flex items-center justify-center min-h-[120px]">
+                  <p className="text-sm text-iv-muted text-center px-2">No activity detected</p>
+                </div>
+              ) : timelineDays.map((day) => (
+                <div key={day.key}>
+                  <p className="sticky top-0 z-10 rounded-md bg-iv-surface/95 backdrop-blur-sm px-2.5 pt-3 pb-1.5 iv-stat-label text-iv-muted">{day.label}</p>
+                  {day.items.map((event) => {
+                    if (event.type === "stay") {
+                      const s = event.data as StayEvent;
+                      return (
+                        <div key={`stay-${s.arrivalTime.getTime()}`} className="flex items-start gap-3 p-2.5 rounded-lg hover:bg-iv-surface/60 transition-colors motion-reduce:transition-none">
+                          <div className={`mt-0.5 p-1.5 rounded-full shrink-0 ${s.isCharging ? "bg-iv-green/10" : "bg-iv-surface"}`}>
+                            <StayIcon label={s.label} isCharging={s.isCharging} />
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <p className="text-sm font-medium text-iv-text truncate">{stopLabel(s)}</p>
+                            <p className="text-xs text-iv-muted tabular-nums">
+                              {formatTime(s.arrivalTime)} → {formatTime(s.departureTime)}
+                            </p>
+                          </div>
+                          <span className="iv-stat-value text-xs font-semibold text-iv-text shrink-0">{formatDurationMs(s.durationMs)}</span>
+                        </div>
+                      );
+                    }
                     return (
-                      <div key={`stay-${s.arrivalTime.getTime()}`} className="flex items-start gap-3 p-2.5 rounded-lg hover:bg-iv-surface/60 transition-colors motion-reduce:transition-none">
-                        <div className={`mt-0.5 p-1.5 rounded-full shrink-0 ${s.isCharging ? "bg-iv-green/10" : "bg-iv-surface"}`}>
-                          <StayIcon label={s.label} isCharging={s.isCharging} />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-iv-text truncate">{stopLabel(s)}</p>
-                          <p className="text-xs text-iv-muted tabular-nums">
-                            {formatTime(s.arrivalTime)} → {formatTime(s.departureTime)}
-                          </p>
-                        </div>
-                        <span className="iv-stat-value text-xs font-semibold text-iv-text shrink-0">{formatDurationMs(s.durationMs)}</span>
+                      <div key={`move-${(event.data as MoveEvent).startTime.getTime()}`} className="flex items-center gap-3 px-2.5 py-1.5 text-iv-muted">
+                        <div className="p-1.5 rounded-full bg-iv-surface/40 shrink-0"><Car size={13} className="text-iv-cyan" /></div>
+                        <p className="text-xs flex-1 text-iv-cyan">Driving</p>
                       </div>
                     );
-                  }
-                  return (
-                    <div key={`move-${(event.data as MoveEvent).startTime.getTime()}`} className="flex items-center gap-3 px-2.5 py-1.5 text-iv-muted">
-                      <div className="p-1.5 rounded-full bg-iv-surface/40 shrink-0"><Car size={13} className="text-iv-cyan" /></div>
-                      <p className="text-xs flex-1 text-iv-cyan">Driving</p>
-                    </div>
-                  );
-                })}
-              </div>
-            ))}
+                  })}
+                </div>
+              ))}
+            </FadeScroll>
           </div>
-        </div>
+        </section>
       </div>
 
       {/* Map */}
-      <MovementMap locations={locations} stayEvents={stayEvents} />
+      <MovementMap locations={locations} stayEvents={stayEvents} placeName={(s) => { const l = stopLabel(s); return typeof l === "string" ? l : "Resolving place…"; }} />
     </div>
   );
 }
 
-type MapParts = Pick<typeof import("react-leaflet"), "MapContainer" | "TileLayer" | "CircleMarker" | "Popup" | "ZoomControl">;
+type MapParts = Pick<typeof import("react-leaflet"), "MapContainer" | "TileLayer" | "CircleMarker" | "Popup" | "ZoomControl" | "useMap">;
 
-function MovementMap({ locations, stayEvents }: { locations: VisitedLocation[]; stayEvents: StayEvent[] }) {
+const FIT_OPTIONS = { padding: [40, 40] as [number, number], maxZoom: 15, animate: false };
+
+/**
+ * Refits the map whenever the frame changes. MapContainer reads `bounds` only at mount, and the
+ * map stays mounted across period changes; it also re-measures first, because the card can mount
+ * before its final width (the tab fades in) and a fit on a stale size zooms far out.
+ */
+function FitToBounds({ bounds, useMapHook }: { bounds: LatLngBounds; useMapHook: MapParts["useMap"] }) {
+  const map = useMapHook();
+  const key = boundsKey(bounds);
+  useEffect(() => {
+    map.invalidateSize?.();
+    map.fitBounds(bounds, FIT_OPTIONS);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the frame's values, not the array identity
+  }, [map, key]);
+  return null;
+}
+
+function MovementMap({ locations, stayEvents, placeName }: { locations: VisitedLocation[]; stayEvents: StayEvent[]; placeName: (s: StayEvent) => string }) {
   const [MapComponents, setMapComponents] = useState<MapParts | null>(null);
   const mounted = useMounted();
   const { resolvedTheme } = useTheme();
@@ -434,7 +489,7 @@ function MovementMap({ locations, stayEvents }: { locations: VisitedLocation[]; 
   useEffect(() => {
     if (!mounted) return;
     import("react-leaflet").then((L) => {
-      setMapComponents({ MapContainer: L.MapContainer, TileLayer: L.TileLayer, CircleMarker: L.CircleMarker, Popup: L.Popup, ZoomControl: L.ZoomControl });
+      setMapComponents({ MapContainer: L.MapContainer, TileLayer: L.TileLayer, CircleMarker: L.CircleMarker, Popup: L.Popup, ZoomControl: L.ZoomControl, useMap: L.useMap });
     });
   }, [mounted]);
 
@@ -446,11 +501,13 @@ function MovementMap({ locations, stayEvents }: { locations: VisitedLocation[]; 
     );
   }
 
-  const { MapContainer, TileLayer, CircleMarker, Popup, ZoomControl } = MapComponents;
-  // Fit every point instead of centring on their mean: a week with one long trip put the mean in an
-  // empty field between two towns and nothing was on screen at zoom 11.
-  const bounds = pointsBounds(locations)!;   // locations is non-empty here
-  const maxMs = Math.max(...stayEvents.map((s) => s.durationMs), 1);
+  const { MapContainer, TileLayer, CircleMarker, Popup, ZoomControl, useMap } = MapComponents;
+  // One marker per place, sized by visits; the frame is the places (or every position when the
+  // period has no stay). Centring on the mean of the trail put a week with one long trip in an
+  // empty field, and fitting the whole trail framed a whole region around a few city stays.
+  const places = groupStaysByPlace(stayEvents);
+  const maxVisits = Math.max(1, ...places.map((p) => p.visits));
+  const bounds = movementMapBounds(places, locations)!;   // locations is non-empty here
 
   // Tile URLs matching app theme. CARTO Basemaps API key wiring lives in
   // getCartoTileUrl() (frontend/src/lib/map-utils.ts).
@@ -458,43 +515,41 @@ function MovementMap({ locations, stayEvents }: { locations: VisitedLocation[]; 
 
   return (
     <div className="glass rounded-2xl overflow-hidden">
-      <div className="px-5 py-3 border-b border-iv-border/60 text-xs text-iv-muted flex flex-wrap items-center gap-4">
+      <div className="px-5 py-3 border-b border-iv-border/60 text-xs text-iv-muted flex flex-wrap items-center gap-x-4 gap-y-1.5">
         <span className="iv-panel-title text-[15px] font-semibold text-iv-text flex items-center gap-2 mr-auto">
           <MapIcon size={16} className="text-iv-cyan" aria-hidden="true" /> Map
         </span>
-        <span className="flex items-center gap-1.5"><span className="inline-block w-2.5 h-2.5 rounded-full bg-blue-400/70" /> Position trail</span>
-        <span className="flex items-center gap-1.5"><span className="inline-block w-2.5 h-2.5 rounded-full bg-[#00D4FF]" /> Stay</span>
+        <span className="flex items-center gap-1.5"><span className="inline-block w-2 h-2 rounded-full bg-[#60a5fa]/70" /> Position</span>
+        <span className="flex items-center gap-1.5"><span className="inline-block w-2.5 h-2.5 rounded-full bg-[#00D4FF]" /> Stay (size = visits)</span>
         <span className="flex items-center gap-1.5"><span className="inline-block w-2.5 h-2.5 rounded-full bg-[#4BA82E]" /> Charging stay</span>
       </div>
       <div className="h-[420px]">
-        {/* MapContainer props are read once at mount: the key remounts it when the period's points change. */}
-        <MapContainer key={boundsKey(bounds)} bounds={bounds} boundsOptions={{ padding: [32, 32], maxZoom: 15 }} scrollWheelZoom zoomControl={false}
+        <MapContainer bounds={bounds} boundsOptions={FIT_OPTIONS} scrollWheelZoom zoomControl={false}
           style={{ width: "100%", height: "100%" }}>
           <TileLayer url={tileUrl} attribution='&copy; <a href="https://carto.com/attributions">CARTO</a>' />
           <ZoomControl position="bottomleft" />
+          <FitToBounds bounds={bounds} useMapHook={useMap} />
 
           {/* Position trail */}
           {locations.map((loc) => (
             <CircleMarker key={`p-${loc.timestamp}`}
               center={[loc.latitude, loc.longitude]}
-              radius={2.5}
-              pathOptions={{ color: "#60a5fa", fillColor: "#60a5fa", fillOpacity: 0.45, weight: 0 }} />
+              radius={2}
+              pathOptions={{ color: "#60a5fa", fillColor: "#60a5fa", fillOpacity: 0.4, weight: 0 }} />
           ))}
 
-          {/* Stay clusters — radius proportional to time */}
-          {stayEvents.map((s) => {
-            const radius = 12 + (s.durationMs / maxMs) * 28;
-            const color = s.isCharging ? "#4BA82E" : "#00D4FF";
+          {/* One marker per place, radius by visits (6-16 px) */}
+          {places.map((p) => {
+            const color = p.isCharging ? "#4BA82E" : "#00D4FF";
             return (
-              <CircleMarker key={`s-${s.arrivalTime.getTime()}-${s.latitude.toFixed(4)}`}
-                center={[s.latitude, s.longitude]}
-                radius={radius}
-                pathOptions={{ color, fillColor: color, fillOpacity: 0.2, weight: 2 }}>
+              <CircleMarker key={`s-${p.key}`}
+                center={[p.latitude, p.longitude]}
+                radius={stayMarkerRadius(p.visits, maxVisits)}
+                pathOptions={{ color, fillColor: color, fillOpacity: 0.35, weight: 1.5 }}>
                 <Popup>
                   <div style={{ fontSize: 12, lineHeight: 1.5 }}>
-                    <strong>{s.label}</strong><br />
-                    {formatDurationMs(s.durationMs)}<br />
-                    <span style={{ color: "#888" }}>{formatDateTime(s.arrivalTime)}</span>
+                    <strong>{placeName(p.first)}</strong><br />
+                    {plural(p.visits, "stay")} · {formatDurationMs(p.totalMs)}
                   </div>
                 </Popup>
               </CircleMarker>

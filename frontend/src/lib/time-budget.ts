@@ -1,3 +1,5 @@
+import { fillSpanClasses } from "./gridFill";
+
 /**
  * Movement time budget as served by /analytics/movement-stats and /analytics/time-budget.
  *
@@ -45,4 +47,21 @@ export function buildTimeBudgetCards(tb: TimeBudget): { cards: BudgetCard[]; tot
   const pct = (s: number) => Math.max(0, Math.min(100, (s / divisor) * 100));
   const cards = raw.map((c) => ({ ...c, pct: pct(c.seconds) }));
   return { cards, totalSeconds, windowSeconds: Math.max(tb.window_seconds ?? 0, 0) };
+}
+
+/** A bucket with more than this much time is drawn: a bar segment and a figure, the same set. */
+export const BUDGET_MIN_VISIBLE_SECONDS = 60;
+
+/** The buckets the panel draws. The stacked bar and the figures under it use this one list. */
+export function visibleBudgetCards(cards: BudgetCard[]): BudgetCard[] {
+  return cards.filter((c) => c.seconds > BUDGET_MIN_VISIBLE_SECONDS);
+}
+
+/**
+ * `col-span-*` classes (for a `grid grid-cols-12` container) that fill the row for any number of
+ * visible figures: 1 is the full width, 2 are halves, 3 are thirds, 4 are quarters from `md` (two
+ * by two on a phone). A fixed four-column grid left a quarter of the row empty with three figures.
+ */
+export function budgetSpanClasses(count: number): string[] {
+  return fillSpanClasses(count, { base: 3, md: 4, xl: 4 });
 }
