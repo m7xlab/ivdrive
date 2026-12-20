@@ -52,7 +52,8 @@ beforeEach(() => {
   vi.setSystemTime(NOW);
   vi.stubGlobal("ResizeObserver", NoResizeObserver);
   getMaintenance.mockResolvedValue([reportRow]);
-  getOdometer.mockResolvedValue(odometerRows);
+  // limit 1 is the "newest reading before the pace window" request; tracking began long ago.
+  getOdometer.mockImplementation(async (_id: string, limit: number) => (limit === 1 ? [odometerRows[0]] : odometerRows));
   getStatistics.mockResolvedValue(statsRows);
   host = document.createElement("div");
   document.body.appendChild(host);
@@ -122,7 +123,15 @@ describe("MaintenanceView", () => {
   it("says which limit comes first when there is a km limit", () => {
     view(data({ report: { ...reportRow, inspection_due_in_km: 2000 } }));
     const projection = host.querySelector('[data-testid="maintenance-projection"]')?.textContent ?? "";
-    expect(projection).toContain("The km limit comes first: around 4 Feb 2027");
+    expect(projection).toContain("The inspection km limit comes first: around 4 Feb 2027, before the inspection date");
+  });
+
+  it("names the service in every sentence, so inspection and oil lines never read the same", () => {
+    view(data({ report: { ...reportRow, inspection_due_in_km: 2000, oil_service_due_in_days: 100, oil_service_due_in_km: 2000 } }));
+    const lines = Array.from(host.querySelectorAll('[data-testid="maintenance-projection"] p.text-iv-text')).map((p) => p.textContent);
+    expect(lines).toHaveLength(4);
+    expect(new Set(lines).size).toBe(4);
+    expect(lines).toContain("The oil service km limit comes first: around 4 Feb 2027, before the oil service date.");
   });
 
   it("skips the projection when there is too little data", () => {
@@ -167,8 +176,19 @@ describe("MaintenancePanel fetching", () => {
     expect(host.querySelector('[data-testid="maintenance-chart"]')).not.toBeNull();
   });
 
+  it("does not count a polling gap as the start of tracking (the pace stays over 30 days)", async () => {
+    // Readings before the window exist, but none in the 90-day answer until 10 days ago.
+    getOdometer.mockImplementation(async (_id: string, limit: number) => (limit === 1 ? [{ captured_at: "2026-01-01T00:00:00Z", mileage_in_km: 15_000 }] : odometerRows.slice(-10)));
+    getStatistics.mockResolvedValue(Array.from({ length: 9 }, () => ({ total_distance_km: 40 })));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    mount(client);
+    await flush();
+    // 9 days x 40 km over 30 calendar days = 12 km/day, not 40.
+    expect(host.querySelector('[data-testid="maintenance-projection"]')?.textContent).toContain("~12 km/day");
+  });
+
   it("does not project from a short tracking history", async () => {
-    getOdometer.mockResolvedValue(odometerRows.slice(-4));
+    getOdometer.mockImplementation(async (_id: string, limit: number) => (limit === 1 ? [] : odometerRows.slice(-4)));
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     mount(client);
     await flush();

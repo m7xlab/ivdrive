@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest";
 
 import {
   calendarDaysBetween,
+  chartTimeDomain,
   dailyOdometer,
   kmLeftNow,
   projectService,
   recentPace,
   roundProjected,
   serviceDueDate,
+  trackingStartInWindow,
   visibleMaintenanceTiles,
   type MaintenanceReport,
 } from "../maintenance";
@@ -151,5 +153,33 @@ describe("roundProjected", () => {
     expect(roundProjected(347)).toBe(350);
     expect(roundProjected(4321)).toBe(4300);
     expect(roundProjected(0)).toBe(0);
+  });
+});
+
+describe("trackingStartInWindow", () => {
+  const base = { readingBeforeWindow: false as boolean | null, windowReadings: 40, limit: 10_000, firstWindowReadingT: 1_000 };
+
+  it("is the first reading of the window only when nothing was read before it", () => {
+    expect(trackingStartInWindow(base)?.getTime()).toBe(1_000);
+  });
+
+  it("a polling gap is not a start: a reading before the window keeps the full window", () => {
+    expect(trackingStartInWindow({ ...base, readingBeforeWindow: true })).toBeNull();
+  });
+
+  it("is null when it cannot be shown (failed request, answer cut at the limit, no reading)", () => {
+    expect(trackingStartInWindow({ ...base, readingBeforeWindow: null })).toBeNull();
+    expect(trackingStartInWindow({ ...base, windowReadings: 10_000 })).toBeNull();
+    expect(trackingStartInWindow({ ...base, windowReadings: null })).toBeNull();
+    expect(trackingStartInWindow({ ...base, firstWindowReadingT: null })).toBeNull();
+  });
+});
+
+describe("chartTimeDomain", () => {
+  it("widens the readings' span to take in an overdue date outside it", () => {
+    expect(chartTimeDomain([500, 900, 700], 100)).toEqual([100, 900]);
+    expect(chartTimeDomain([500, 900], 600)).toEqual([500, 900]);
+    expect(chartTimeDomain([500, 900], null)).toEqual([500, 900]);
+    expect(chartTimeDomain([], 100)).toEqual(["dataMin", "dataMax"]);
   });
 });

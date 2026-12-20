@@ -173,3 +173,40 @@ export function roundProjected(distance: number): number {
   const step = distance >= 1000 ? 100 : 10;
   return Math.max(step, Math.round(distance / step) * step);
 }
+
+/**
+ * When tracking began, if that was inside the pace window; null when it began before it or that
+ * cannot be shown. The window's own readings never prove it: a car unpolled for weeks has its
+ * first reading of the window late and would inflate the pace (review of #289). Only an empty
+ * answer for "the newest reading before the window" does, and then the first reading of the
+ * window is the start, provided that answer was not cut at the row limit.
+ */
+export function trackingStartInWindow(input: {
+  /** Whether a reading exists before the window; null when that request failed. */
+  readingBeforeWindow: boolean | null;
+  /** Rows the window request returned; null when it failed. */
+  windowReadings: number | null;
+  limit: number;
+  firstWindowReadingT: number | null;
+}): Date | null {
+  const { readingBeforeWindow, windowReadings, limit, firstWindowReadingT } = input;
+  if (readingBeforeWindow !== false) return null;
+  if (windowReadings == null || windowReadings >= limit || firstWindowReadingT == null) return null;
+  return new Date(firstWindowReadingT);
+}
+
+/**
+ * X domain of the mileage chart: the readings' span, widened to take in a marker (the overdue
+ * inspection date) that falls outside it, so the marker is drawn rather than clipped (review of #289).
+ */
+export function chartTimeDomain(times: number[], markerT: number | null): [number, number] | ["dataMin", "dataMax"] {
+  const finite = times.filter((t) => Number.isFinite(t));
+  if (!finite.length) return ["dataMin", "dataMax"];
+  let min = Math.min(...finite);
+  let max = Math.max(...finite);
+  if (markerT != null && Number.isFinite(markerT)) {
+    min = Math.min(min, markerT);
+    max = Math.max(max, markerT);
+  }
+  return [min, max];
+}

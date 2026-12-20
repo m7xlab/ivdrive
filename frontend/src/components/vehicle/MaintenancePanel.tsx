@@ -17,6 +17,7 @@ import { usePrefersReducedMotion } from "@/lib/hooks/use-reduced-motion";
 import { useLocale } from "@/lib/locale";
 import {
   calendarDaysBetween,
+  chartTimeDomain,
   dailyOdometer,
   kmLeftNow,
   PACE_WINDOW_DAYS,
@@ -24,6 +25,7 @@ import {
   recentPace,
   roundProjected,
   serviceDueDate,
+  trackingStartInWindow,
   visibleMaintenanceTiles,
   type MaintenanceReport,
   type MaintenanceTile,
@@ -63,10 +65,12 @@ export async function fetchMaintenanceData(vehicleId: string, now: Date = new Da
   const paceTo = endOfDay(subDays(now, 1));
   const paceLimit = calculateStatisticsLimit("day", paceFrom.toISOString(), paceTo.toISOString());
 
-  const [m, o, s] = await Promise.allSettled([
+  const [m, o, s, before] = await Promise.allSettled([
     api.getMaintenance(vehicleId, 1),
     api.getOdometer(vehicleId, ODOMETER_LIMIT, chartFrom.toISOString()),
     api.getStatistics(vehicleId, "day", paceLimit, paceFrom.toISOString(), paceTo.toISOString()),
+    // The newest reading before the pace window, if any: proves tracking began before it.
+    api.getOdometer(vehicleId, 1, undefined, paceFrom.toISOString()),
   ]);
   if (m.status === "rejected" && o.status === "rejected" && s.status === "rejected") throw m.reason;
 
@@ -75,10 +79,12 @@ export async function fetchMaintenanceData(vehicleId: string, now: Date = new Da
   const rows: Array<{ total_distance_km: number | null }> = s.status === "fulfilled" && Array.isArray(s.value) ? s.value : [];
   const odometer = dailyOdometer(readings);
 
-  // Tracking began at the first reading only when the answer was complete; a full page of rows
-  // was cut at the limit and says nothing about when tracking began.
-  const complete = o.status === "fulfilled" && readings.length < ODOMETER_LIMIT;
-  const trackedSince = complete && odometer.length ? new Date(odometer[0].t) : null;
+  const trackedSince = trackingStartInWindow({
+    readingBeforeWindow: before.status === "fulfilled" ? (Array.isArray(before.value) ? before.value.length > 0 : null) : null,
+    windowReadings: o.status === "fulfilled" ? readings.length : null,
+    limit: ODOMETER_LIMIT,
+    firstWindowReadingT: odometer.length ? odometer[0].t : null,
+  });
   const pace =
     s.status === "fulfilled"
       ? recentPace(rows.map((r) => r.total_distance_km), { from: paceFrom, to: paceTo }, trackedSince)
@@ -218,11 +224,11 @@ export function MaintenanceView({
       );
     }
     if (p.first === "km" && p.kmLimitDate) {
-      out.push(`The ${distanceLabel} limit comes first: around ${day(p.kmLimitDate)}, before the date.`);
+      out.push(`The ${name} ${distanceLabel} limit comes first: around ${day(p.kmLimitDate)}, before the ${name} date.`);
     } else if (p.first === "date") {
-      out.push(`The date comes first; the ${distanceLabel} limit would follow around ${p.kmLimitDate ? day(p.kmLimitDate) : "later"}.`);
+      out.push(`The ${name} date comes first; its ${distanceLabel} limit would follow around ${p.kmLimitDate ? day(p.kmLimitDate) : "later"}.`);
     } else if (p.first === "same") {
-      out.push(`The date and the ${distanceLabel} limit fall within a day of each other.`);
+      out.push(`The ${name} date and its ${distanceLabel} limit fall within a day of each other.`);
     } else if (p.kmByDueDate == null && p.kmLimitDate) {
       out.push(`At your recent pace (~${paceText}/day) the ${name} ${distanceLabel} limit is reached around ${day(p.kmLimitDate)}.`);
     }
@@ -255,9 +261,11 @@ export function MaintenanceView({
             <div className="mt-4 flex gap-2 text-sm text-iv-muted leading-relaxed" data-testid="maintenance-projection">
               <TrendingUp size={16} className="mt-0.5 shrink-0 text-iv-cyan" aria-hidden="true" />
               <div className="space-y-1">
-                {[...inspectionLines, ...oilLines].map((line) => (
-                  <p key={line} className="text-iv-text">{line}</p>
-                ))}
+                {[...inspectionLines.map((line, i) => ({ key: `inspection-${i}`, line })), ...oilLines.map((line, i) => ({ key: `oil-${i}`, line }))].map(
+                  ({ key, line }) => (
+                    <p key={key} className="text-iv-text">{line}</p>
+                  ),
+                )}
                 <p className="text-xs">
                   Pace: average daily distance over the last {pace.days} days, idle days included. A projection, not a promise.
                 </p>
@@ -299,7 +307,7 @@ export function MaintenanceView({
                   dataKey="t"
                   type="number"
                   scale="time"
-                  domain={["dataMin", "dataMax"]}
+                  domain={chartTimeDomain(chartData.map((p) => p.t), inspectionOverdue ? inspectionDate!.getTime() : null)}
                   tickFormatter={(v: number) => format(new Date(v), "d MMM")}
                 />
                 <YAxis
