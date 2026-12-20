@@ -1,0 +1,80 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, useEffect } from "react";
+import { createRoot, type Root } from "react-dom/client";
+
+import { FeedbackProvider, useConfirm, useToast } from "../feedback";
+import { DIALOG_EXIT_MS } from "../Dialog";
+
+(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const realMatchMedia = window.matchMedia;
+function stubFullMotion() {
+  window.matchMedia = ((query: string) => ({
+    matches: !query.includes("reduce"),
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  })) as unknown as typeof window.matchMedia;
+}
+
+type Api = { toast: ReturnType<typeof useToast>; confirm: ReturnType<typeof useConfirm> };
+let api: Api;
+function Probe({ onReady }: { onReady: (a: Api) => void }) {
+  const toast = useToast();
+  const confirm = useConfirm();
+  useEffect(() => onReady({ toast, confirm }));
+  return null;
+}
+
+let host: HTMLDivElement;
+let root: Root;
+beforeEach(() => {
+  vi.useFakeTimers();
+  stubFullMotion();
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+  act(() => root.render(<FeedbackProvider><Probe onReady={(a) => { api = a; }} /></FeedbackProvider>));
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  vi.useRealTimers();
+  window.matchMedia = realMatchMedia;
+});
+
+const toasts = () => Array.from(host.querySelectorAll<HTMLElement>(".iv-toast"));
+
+describe("feedback motion", () => {
+  it("a dismissed toast leaves along its entry path, then is removed", () => {
+    act(() => api.toast.success("Saved"));
+    expect(toasts()).toHaveLength(1);
+    expect(toasts()[0].dataset.state).toBe("open");
+    act(() => (host.querySelector('button[aria-label="Dismiss"]') as HTMLButtonElement).click());
+    expect(toasts()[0].dataset.state).toBe("closed");
+    act(() => { vi.advanceTimersByTime(200); });
+    expect(toasts()).toHaveLength(0);
+  });
+
+  it("toasts expire by themselves through the same exit", () => {
+    act(() => api.toast.info("Hello"));
+    act(() => { vi.advanceTimersByTime(4500); });
+    expect(toasts()[0].dataset.state).toBe("closed");
+    act(() => { vi.advanceTimersByTime(200); });
+    expect(toasts()).toHaveLength(0);
+  });
+
+  it("the confirm dialog resolves, keeps its text during the exit, then unmounts", async () => {
+    let answer: Promise<boolean> | undefined;
+    act(() => { answer = api.confirm({ title: "Delete trip?", confirmText: "Delete", variant: "danger" }); });
+    const dialog = () => host.querySelector('[role="dialog"]') as HTMLElement | null;
+    expect(dialog()!.textContent).toContain("Delete trip?");
+    const confirmBtn = Array.from(dialog()!.querySelectorAll("button")).find((b) => b.textContent === "Delete")!;
+    act(() => confirmBtn.click());
+    await expect(answer!).resolves.toBe(true);
+    expect(dialog()!.dataset.state).toBe("closed");
+    expect(dialog()!.textContent).toContain("Delete trip?");
+    act(() => { vi.advanceTimersByTime(DIALOG_EXIT_MS); });
+    expect(dialog()).toBeNull();
+  });
+});

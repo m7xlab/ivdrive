@@ -5,6 +5,7 @@ import type { LucideIcon } from "lucide-react";
 import { Info } from "lucide-react";
 
 import { cn } from "@/lib/cn";
+import { useCountUp } from "@/lib/hooks/use-count-up";
 import { NO_DATA } from "@/lib/kpi";
 import { hasStatValue, STAT_UNIT_SIZE, STAT_VALUE_SIZE, toneStyle, type StatSize, type StatTone } from "@/lib/statStyle";
 
@@ -33,6 +34,11 @@ export interface StatCardProps {
   /** Extra content under the context line (a progress bar, a sparkline). */
   children?: ReactNode;
   className?: string;
+  /**
+   * Count a plain numeric value up from zero the first time it appears (never on a refresh).
+   * Skipped under reduced motion and for anything that is not one number. Default on.
+   */
+  countUp?: boolean;
   "data-testid"?: string;
 }
 
@@ -61,10 +67,13 @@ export function StatCard({
   size = "md",
   children,
   className,
+  countUp = true,
   "data-testid": testId = "stat-card",
 }: StatCardProps) {
   const t = toneStyle(tone);
   const hasData = hasStatValue(value);
+  const plain = typeof value === "string" ? value : typeof value === "number" ? String(value) : null;
+  const { text: countText, counting } = useCountUp(hasData ? plain : null, countUp);
   const corner =
     bgIcon === false
       ? null
@@ -102,7 +111,19 @@ export function StatCard({
       <div className="flex items-baseline gap-1.5 mt-3 relative min-w-0">
         {hasData ? (
           <>
-            <span className={cn("iv-stat-value font-semibold", STAT_VALUE_SIZE[size], accent ?? t.text)}>{value}</span>
+            <span className={cn("iv-stat-value font-semibold", STAT_VALUE_SIZE[size], accent ?? t.text)}>
+              {counting ? (
+                // The final figure, invisible, holds the width so the unit never shifts while counting;
+                // the moving digits are hidden from screen readers, which get the final value.
+                <span className="inline-grid" data-testid="stat-count-up">
+                  <span className="invisible col-start-1 row-start-1">{value}</span>
+                  <span className="col-start-1 row-start-1" aria-hidden="true">{countText}</span>
+                  <span className="sr-only">{value}</span>
+                </span>
+              ) : (
+                value
+              )}
+            </span>
             {unit != null && unit !== "" && (
               <span className={cn("text-iv-muted font-medium tabular-nums", STAT_UNIT_SIZE[size])}>{unit}</span>
             )}
@@ -122,7 +143,10 @@ export function StatCard({
   );
 }
 
-/** Responsive grid for StatCards; every row's cards share a height. */
+/**
+ * Responsive grid for StatCards; every row's cards share a height. The cards arrive one after
+ * another, 40 ms apart, once when the grid mounts (`iv-stagger`; a cross-fade under reduced motion).
+ */
 export function StatGrid({ children, cols = 4, className }: { children: ReactNode; cols?: 2 | 3 | 4 | 5; className?: string }) {
   const COLS = {
     2: "grid-cols-1 sm:grid-cols-2",
@@ -130,7 +154,7 @@ export function StatGrid({ children, cols = 4, className }: { children: ReactNod
     4: "grid-cols-2 lg:grid-cols-4",
     5: "grid-cols-2 md:grid-cols-3 xl:grid-cols-5",
   } as const;
-  return <div className={cn("grid gap-3 sm:gap-4 auto-rows-fr", COLS[cols], className)}>{children}</div>;
+  return <div className={cn("iv-stagger grid gap-3 sm:gap-4 auto-rows-fr", COLS[cols], className)}>{children}</div>;
 }
 
 /** A compact label/value pair for lists and tables inside a Panel. */

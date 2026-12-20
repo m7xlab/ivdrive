@@ -1,371 +1,206 @@
 "use client";
 
-
-
 /**
-
  * App-wide feedback primitives styled to the iVDrive design system.
-
  *
-
  *   const confirm = useConfirm();
-
  *   if (await confirm({ title, message, variant: "danger", confirmText: "Delete" })) { ... }
-
  *
-
  *   const toast = useToast();
-
  *   toast.error("Failed to save");   toast.success("Saved");
-
  *
-
  * Replaces the native window.confirm()/alert() dialogs. Mount <FeedbackProvider>
-
- * once near the app root.
-
+ * once near the app root. The confirm dialog and the toasts animate in and out along the same
+ * path (ui/Dialog, `.iv-toast` in globals.css); under reduced motion they cross-fade.
  */
 
 import {
-
-  createContext, useCallback, useContext, useRef, useState, type ReactNode,
-
+  createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode,
 } from "react";
-
 import {
-
   AlertTriangle, CheckCircle2, Info, XCircle, X,
-
 } from "lucide-react";
 
-
+import { Button } from "@/components/ui/Button";
+import { Dialog } from "@/components/ui/Dialog";
+import { useMotionPreference } from "@/lib/hooks/use-reduced-motion";
+import { exitDurationMs } from "@/lib/motion/preference";
 
 // ─── Confirm ──────────────────────────────────────────────────────────────
-
 type ConfirmVariant = "default" | "danger";
-
 type ConfirmOptions = {
-
   title: string;
-
   message?: ReactNode;
-
   confirmText?: string;
-
   cancelText?: string;
-
   variant?: ConfirmVariant;
-
 };
-
 type PendingConfirm = ConfirmOptions & { resolve: (ok: boolean) => void };
 
-
-
 const ConfirmCtx = createContext<(o: ConfirmOptions) => Promise<boolean>>(
-
   async () => false,
-
 );
-
 export const useConfirm = () => useContext(ConfirmCtx);
 
-
-
 // ─── Toast ──────────────────────────────────────────────────────────────────
-
 type ToastType = "success" | "error" | "info" | "warning";
-
-type ToastItem = { id: number; type: ToastType; message: ReactNode };
-
+type ToastItem = { id: number; type: ToastType; message: ReactNode; leaving?: boolean };
 type ToastApi = {
-
   show: (type: ToastType, message: ReactNode) => void;
-
   success: (m: ReactNode) => void;
-
   error: (m: ReactNode) => void;
-
   info: (m: ReactNode) => void;
-
   warning: (m: ReactNode) => void;
-
 };
-
-
 
 const ToastCtx = createContext<ToastApi>({
-
   show: () => {}, success: () => {}, error: () => {}, info: () => {}, warning: () => {},
-
 });
-
 export const useToast = () => useContext(ToastCtx);
 
-
+/** Toast exit length; matches `.iv-toast[data-state="closed"]` (--iv-exit-ms). */
+const TOAST_EXIT_MS = 160;
+const TOAST_LIFETIME_MS = 4500;
 
 // ─── Provider ────────────────────────────────────────────────────────────────
-
 export function FeedbackProvider({ children }: { children: ReactNode }) {
-
   const [pending, setPending] = useState<PendingConfirm | null>(null);
-
+  // The last request stays rendered while the dialog plays its exit.
+  const [shown, setShown] = useState<PendingConfirm | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-
   const idRef = useRef(0);
-
-
+  const pref = useMotionPreference();
+  const toastExitMs = exitDurationMs(pref, TOAST_EXIT_MS);
 
   const confirm = useCallback((opts: ConfirmOptions) => {
-
     return new Promise<boolean>((resolve) => {
-
-      setPending({ ...opts, resolve });
-
+      const next = { ...opts, resolve };
+      setPending(next);
+      setShown(next);
     });
-
   }, []);
-
-
 
   const close = useCallback((ok: boolean) => {
-
     setPending((p) => {
-
       p?.resolve(ok);
-
       return null;
-
     });
-
   }, []);
 
-
-
-  const dismiss = useCallback((id: number) => {
-
+  const remove = useCallback((id: number) => {
     setToasts((t) => t.filter((x) => x.id !== id));
-
   }, []);
 
-
+  // Dismiss = play the exit, then remove. Without motion it is removed at once.
+  const dismiss = useCallback((id: number) => {
+    if (toastExitMs <= 0) {
+      remove(id);
+      return;
+    }
+    setToasts((t) => t.map((x) => (x.id === id ? { ...x, leaving: true } : x)));
+    setTimeout(() => remove(id), toastExitMs);
+  }, [remove, toastExitMs]);
 
   const show = useCallback((type: ToastType, message: ReactNode) => {
-
     const id = ++idRef.current;
-
     setToasts((t) => [...t, { id, type, message }]);
-
-    setTimeout(() => dismiss(id), 4500);
-
+    setTimeout(() => dismiss(id), TOAST_LIFETIME_MS);
   }, [dismiss]);
 
-
-
-  const toastApi: ToastApi = {
-
+  const toastApi: ToastApi = useMemo(() => ({
     show,
-
     success: (m) => show("success", m),
-
     error: (m) => show("error", m),
-
     info: (m) => show("info", m),
-
     warning: (m) => show("warning", m),
-
-  };
-
-
+  }), [show]);
 
   return (
-
     <ConfirmCtx.Provider value={confirm}>
-
       <ToastCtx.Provider value={toastApi}>
-
         {children}
-
-        {pending && <ConfirmDialog pending={pending} onClose={close} />}
-
+        <ConfirmDialog open={pending != null} request={shown} onClose={close} />
         <ToastViewport toasts={toasts} onDismiss={dismiss} />
-
       </ToastCtx.Provider>
-
     </ConfirmCtx.Provider>
-
   );
-
 }
-
-
 
 // ─── Confirm dialog ──────────────────────────────────────────────────────────
-
-function ConfirmDialog({ pending, onClose }: {
-
-  pending: PendingConfirm; onClose: (ok: boolean) => void;
-
+function ConfirmDialog({ open, request, onClose }: {
+  open: boolean; request: PendingConfirm | null; onClose: (ok: boolean) => void;
 }) {
-
-  const danger = pending.variant === "danger";
-
+  const danger = request?.variant === "danger";
+  const cancel = useCallback(() => onClose(false), [onClose]);
   return (
-
-    <div className="fixed inset-0 z-[600] flex items-center justify-center p-4">
-
-      <div
-
-        role="button"
-
-        tabIndex={0}
-
-        aria-label="Cancel"
-
-        className="absolute inset-0 bg-black/60 backdrop-blur-sm"
-
-        onClick={() => onClose(false)}
-
-        onKeyDown={(e) => e.key === "Escape" && onClose(false)}
-
-      />
-
-      <div className="glass iv-pop-in relative w-full max-w-sm rounded-2xl p-6">
-
-        <div className="flex items-start gap-3 mb-2">
-
-          <span className={`shrink-0 mt-0.5 p-1.5 rounded-lg ${danger ? "bg-red-500/15 text-red-400" : "bg-iv-cyan/15 text-iv-cyan"}`}>
-
-            <AlertTriangle size={18} />
-
-          </span>
-
-          <h2 className="text-lg font-semibold text-iv-text leading-snug">{pending.title}</h2>
-
-        </div>
-
-        {pending.message && (
-
-          <p className="text-sm text-iv-muted leading-relaxed mb-6 pl-[2.6rem]">{pending.message}</p>
-
-        )}
-
-        <div className="flex gap-3">
-
-          <button type="button"
-
-            onClick={() => onClose(false)}
-
-            className="flex-1 rounded-xl border border-iv-border px-4 py-2.5 text-sm font-medium text-iv-muted transition-colors hover:bg-iv-surface hover:text-iv-text"
-
-          >
-
-            {pending.cancelText || "Cancel"}
-
-          </button>
-
-          <button type="button"
-
-            autoFocus
-
-            onClick={() => onClose(true)}
-
-            className={`flex-1 rounded-xl px-4 py-2.5 text-sm font-semibold transition-all ${
-
-              danger
-
-                ? "bg-red-500/20 text-red-400 hover:bg-red-500/30"
-
-                : "bg-iv-cyan/20 text-iv-cyan hover:bg-iv-cyan/30"
-
-            }`}
-
-          >
-
-            {pending.confirmText || "Confirm"}
-
-          </button>
-
-        </div>
-
-      </div>
-
-    </div>
-
+    <Dialog open={open && request != null} onClose={cancel} labelledBy="iv-confirm-title" zIndex="z-[600]">
+      {request && (
+        <>
+          <div className="flex items-start gap-3 mb-2">
+            <span className={`shrink-0 mt-0.5 p-1.5 rounded-lg ${danger ? "bg-red-500/15 text-red-400" : "bg-iv-cyan/15 text-iv-cyan"}`}>
+              <AlertTriangle size={18} aria-hidden="true" />
+            </span>
+            <h2 id="iv-confirm-title" className="text-lg font-semibold text-iv-text leading-snug">{request.title}</h2>
+          </div>
+          {request.message && (
+            <p className="text-sm text-iv-muted leading-relaxed mb-6 pl-[2.6rem]">{request.message}</p>
+          )}
+          <div className="flex gap-3">
+            <Button variant="secondary" className="flex-1 rounded-xl" onClick={cancel}>
+              {request.cancelText || "Cancel"}
+            </Button>
+            <Button
+              autoFocus
+              variant={danger ? "danger-soft" : "accent"}
+              className="flex-1 rounded-xl"
+              onClick={() => onClose(true)}
+            >
+              {request.confirmText || "Confirm"}
+            </Button>
+          </div>
+        </>
+      )}
+    </Dialog>
   );
-
 }
 
-
-
 // ─── Toast viewport ──────────────────────────────────────────────────────────
-
 const TOAST_STYLE: Record<ToastType, { icon: ReactNode; accent: string }> = {
-
   success: { icon: <CheckCircle2 size={18} />, accent: "text-emerald-400" },
-
   error: { icon: <XCircle size={18} />, accent: "text-red-400" },
-
   info: { icon: <Info size={18} />, accent: "text-iv-cyan" },
-
   warning: { icon: <AlertTriangle size={18} />, accent: "text-amber-400" },
-
 };
 
-
-
 function ToastViewport({ toasts, onDismiss }: {
-
   toasts: ToastItem[]; onDismiss: (id: number) => void;
-
 }) {
-
-  if (toasts.length === 0) return null;
-
   return (
-
-    <div className="fixed top-4 right-4 z-[700] flex flex-col gap-2 w-full max-w-sm pointer-events-none">
-
+    <div
+      className="fixed top-4 right-4 z-[700] flex flex-col gap-2 w-full max-w-sm pointer-events-none"
+      role="status"
+      aria-live="polite"
+    >
       {toasts.map((t) => {
-
         const s = TOAST_STYLE[t.type];
-
         return (
-
           <div
-
             key={t.id}
-
-            className="glass iv-toast-in pointer-events-auto flex items-start gap-3 rounded-xl px-4 py-3 shadow-lg"
-
+            data-state={t.leaving ? "closed" : "open"}
+            className={`glass iv-toast flex items-start gap-3 rounded-xl px-4 py-3 shadow-lg ${t.leaving ? "pointer-events-none" : "pointer-events-auto"}`}
           >
-
-            <span className={`shrink-0 mt-0.5 ${s.accent}`}>{s.icon}</span>
-
+            <span className={`shrink-0 mt-0.5 ${s.accent}`} aria-hidden="true">{s.icon}</span>
             <div className="flex-1 text-sm text-iv-text leading-snug">{t.message}</div>
-
             <button type="button"
-
               onClick={() => onDismiss(t.id)}
-
-              className="shrink-0 text-iv-muted hover:text-iv-text transition-colors"
-
+              className="iv-press shrink-0 rounded-md text-iv-muted hover:text-iv-text"
               aria-label="Dismiss"
-
             >
-
               <X size={15} />
-
             </button>
-
           </div>
-
         );
-
       })}
-
     </div>
-
   );
-
 }

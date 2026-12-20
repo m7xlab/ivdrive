@@ -138,7 +138,7 @@ export function DateRangePicker({ value, onChange, className }: DateRangePickerP
 
           className={cn(
 
-            "flex items-center gap-2 rounded-lg border border-iv-border bg-iv-surface px-3 py-2 text-sm",
+            "iv-press flex items-center gap-2 rounded-lg border border-iv-border bg-iv-surface px-3 py-2 text-sm",
 
             "text-iv-text hover:border-iv-cyan/50 hover:bg-iv-charcoal transition-colors",
 
@@ -178,7 +178,7 @@ export function DateRangePicker({ value, onChange, className }: DateRangePickerP
 
             "max-h-[90dvh] overflow-y-auto",
 
-            "animate-in fade-in-0 zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95",
+            "iv-popover",
 
             isMobile && "w-[calc(100vw-24px)] max-w-sm"
 
@@ -214,7 +214,7 @@ export function DateRangePicker({ value, onChange, className }: DateRangePickerP
 
                   className={cn(
 
-                    "rounded-md px-3 py-1.5 text-sm text-left transition-colors",
+                    "iv-press rounded-md px-3 py-1.5 text-sm text-left",
 
                     "text-iv-text hover:bg-iv-surface hover:text-iv-cyan",
 
