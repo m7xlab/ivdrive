@@ -1,6 +1,86 @@
 import { describe, expect, it } from "vitest";
 
-import { costSessionsText, describeCostBasis, formatHours, kpiText, type CostBasis } from "@/lib/kpi";
+import {
+  costSessionsText,
+  describeCostBasis,
+  formatHours,
+  hasKpiValue,
+  kpiText,
+  visibleNotes,
+  type CostBasis,
+  type OverviewCard,
+} from "@/lib/kpi";
+
+describe("hasKpiValue", () => {
+  it("hides a card whose figure is null or undefined", () => {
+    expect(hasKpiValue(null)).toBe(false);
+    expect(hasKpiValue(undefined)).toBe(false);
+    expect(hasKpiValue(kpiText(null, (n) => n.toFixed(1)))).toBe(false);
+  });
+
+  it("hides NaN, an empty string, the dash placeholder and \"no data\"", () => {
+    expect(hasKpiValue(Number.NaN)).toBe(false);
+    expect(hasKpiValue(Number.POSITIVE_INFINITY)).toBe(false);
+    expect(hasKpiValue("")).toBe(false);
+    expect(hasKpiValue("  ")).toBe(false);
+    expect(hasKpiValue("—")).toBe(false);
+    expect(hasKpiValue("no data")).toBe(false);
+    expect(hasKpiValue("No data")).toBe(false);
+  });
+
+  it("hides a figure based on 0 of N trips (the cold-weather penalty with 77 cold, 0 warm trips)", () => {
+    expect(hasKpiValue(12, Math.min(77, 0))).toBe(false);
+    expect(hasKpiValue("12.0", 0)).toBe(false);
+  });
+
+  it("keeps a real figure, zero included", () => {
+    expect(hasKpiValue(0)).toBe(true);
+    expect(hasKpiValue("0")).toBe(true);
+    expect(hasKpiValue("19.8", 110)).toBe(true);
+    expect(hasKpiValue(-3, 4)).toBe(true);
+    expect(hasKpiValue("31.2 h")).toBe(true);
+  });
+
+  it("treats an unknown basis (null/undefined) as no constraint", () => {
+    expect(hasKpiValue("4", null)).toBe(true);
+    expect(hasKpiValue("4", undefined)).toBe(true);
+  });
+});
+
+describe("visibleNotes", () => {
+  const shown = (...cards: OverviewCard[]) => new Set<OverviewCard>(cards);
+
+  it("drops a note when every card it explains is hidden", () => {
+    const notes = ["no trips with temperature above 12 °C"];
+    expect(visibleNotes(notes, shown("distance", "trips"))).toEqual([]);
+  });
+
+  it("keeps a note that explains a card on screen", () => {
+    const notes = ["consumption is based on 3 of 5 trips (energy unknown for the rest)"];
+    expect(visibleNotes(notes, shown("consumption"))).toEqual(notes);
+    expect(visibleNotes(notes, shown("distance"))).toEqual([]);
+  });
+
+  it("keeps a note no rule knows, so a new backend note is never lost", () => {
+    expect(visibleNotes(["something new"], shown())).toEqual(["something new"]);
+  });
+
+  it("filters a mixed list, keeping order", () => {
+    const notes = [
+      "no trips with temperature below 7 °C",
+      "1 charging session still in progress, not included",
+      "phantom drain needs still parks of 1-72 h with SoC at both trip ends; none in the period",
+      "no polls in the period: data coverage unknown",
+    ];
+    expect(visibleNotes(notes, shown("chargingSessions", "coverage"))).toEqual([notes[1], notes[3]]);
+  });
+
+  it("keeps the price notes while a cost card they explain is shown", () => {
+    const notes = ["no petrol (Euro95) reference price on file for XX", "no electricity reference price on file for XX"];
+    expect(visibleNotes(notes, shown("chargingCost"))).toEqual([notes[1]]);
+    expect(visibleNotes(notes, shown("iceEquivalent"))).toEqual([notes[0]]);
+  });
+});
 
 const money = (eur: number, places = 2) => `€${eur.toFixed(places)}`;
 

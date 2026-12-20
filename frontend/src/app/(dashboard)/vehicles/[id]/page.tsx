@@ -26,7 +26,6 @@ import {
 
   Thermometer,
 
-  ThermometerSnowflake,
 
   Zap,
 
@@ -139,9 +138,10 @@ import { VehicleChargingPanel } from "@/components/statistics/VehicleChargingPan
 
 import { TripsDashboard } from "@/components/statistics/TripsDashboard";
 
-import { HVACCostCard } from "@/components/statistics/HVACCostCard";
+import { HVACCostCard, useHVACTopMetric } from "@/components/statistics/HVACCostCard";
+import { ChargingMixCard, ColdWeatherCard, OverviewSection, TripTypesCard } from "@/components/statistics/OverviewDetailCards";
 import { KpiCard } from "@/components/statistics/KpiCard";
-import { describeCostBasis, formatHours, kpiText, type CostBasis } from "@/lib/kpi";
+import { describeCostBasis, formatHours, hasKpiValue, kpiText, visibleNotes, type CostBasis, type OverviewCard } from "@/lib/kpi";
 
 import { VehicleCarousel } from "@/components/vehicle/VehicleCarousel";
 
@@ -690,7 +690,6 @@ export default function VehicleDetailPage() {
     formatDistance,
     formatTemp,
     formatMoneyFromEur,
-    formatConsumption,
     kmToDisplay,
     per100ToDisplay,
     consumptionLabel,
@@ -731,6 +730,8 @@ export default function VehicleDetailPage() {
   const [odometer, setOdometer] = useState<OdometerItem[]>([]);
 
   const [advancedAnalytics, setAdvancedAnalytics] = useState<AdvancedAnalytics | null>(null);
+  // The HVAC cost card's figure, fetched when the Statistics tab first opens.
+  const hvac = useHVACTopMetric(vehicleId, tab === "statistics");
 
   const [statPeriod] = useState<"day" | "week" | "month" | "year">("day");
 
@@ -1804,6 +1805,142 @@ export default function VehicleDetailPage() {
               ? `no petrol price on file for ${country ?? "your country"}`
               : `${per100ToDisplay(ice.ice_l_per_100km).toFixed(1)} L/${per100Label}${ice.ice_source === "app_default" ? " (app default)" : ""} at ${formatMoneyFromEur(ice.petrol_eur_l, 2)}/L`;
         const sessionsInProgress = k?.charging_sessions.in_progress ?? 0;
+        const eff = a?.efficiency;
+        const tt = a?.trip_types;
+
+        // Every card with its visibility. A card whose figure is null, "no data" or based on
+        // 0 trips/sessions/readings is not rendered at all (hasKpiValue); a real 0 stays.
+        const distanceText = kpiText(k?.distance_km.value, (v) => kmToDisplay(v).toFixed(0));
+        const drivingText = kpiText(k?.driving_hours.value, formatHours);
+        const energyUsedText = kpiText(k?.energy_used_kwh.value, (v) => v.toFixed(1));
+        const consumptionText = kpiText(k?.consumption_kwh_100km.value, (v) => per100ToDisplay(v).toFixed(1));
+        const energyChargedText = kpiText(k?.energy_charged_kwh.value, (v) => v.toFixed(1));
+        const costText = kpiText(k?.charging_cost_eur.value, (v) => formatMoneyFromEur(v, 2));
+        const cost100Text = kpiText(k?.cost_per_100km_eur.value, (v) => formatMoneyFromEur(per100ToDisplay(v), 2));
+        const drainText = kpiText(drain?.value, (v) => v.toFixed(1));
+        const iceText = kpiText(ice?.value, (v) => formatMoneyFromEur(v, 0));
+        const socText = k && k.soc_range_pct.min != null && k.soc_range_pct.max != null ? `${k.soc_range_pct.min.toFixed(0)}–${k.soc_range_pct.max.toFixed(0)}` : null;
+        const coverageText = kpiText(k?.data_coverage_pct.value, (v) => v.toFixed(0));
+        const coldPenalty = eff?.cold_penalty_pct;
+        const tripTypesKnown = !!tt && tt.trips > 0 && [tt.short_pct, tt.medium_pct, tt.long_pct].some((p) => p != null);
+
+        type CardEntry = { key: OverviewCard; show: boolean; node: React.ReactNode };
+        const driving: CardEntry[] = [
+          {
+            key: "distance", show: hasKpiValue(distanceText, k?.distance_km.trips),
+            node: <KpiCard title="Distance" icon={<Car size={14} className="text-iv-cyan" />} bgIcon={<Car size={72} className="text-iv-cyan" />}
+              value={distanceText} unit={distanceLabel} context={k ? nTrips(k.distance_km.trips) : null}
+              how="Sum of the distance of trips that started in the period. Trips without a distance are left out and listed in the notes." />,
+          },
+          {
+            key: "trips", show: hasKpiValue(k?.trips.value),
+            node: <KpiCard title="Trips" icon={<MapPin size={14} className="text-iv-cyan" />} bgIcon={<MapPin size={72} className="text-iv-cyan" />}
+              value={k ? String(k.trips.value) : null}
+              context={k && k.trips.value > k.distance_km.trips ? `${k.trips.value - k.distance_km.trips} without a distance` : null}
+              how="Trips that started in the period, including ones the collector could not measure." />,
+          },
+          {
+            key: "drivingTime", show: hasKpiValue(drivingText, k?.driving_hours.trips),
+            node: <KpiCard title="Driving time" icon={<Clock size={14} className="text-iv-cyan" />} bgIcon={<Clock size={72} className="text-iv-cyan" />}
+              value={drivingText} context={k ? nTrips(k.driving_hours.trips) : null}
+              how="Sum of (end − start) over the period's trips that have an end time." />,
+          },
+          {
+            key: "energyUsed", show: hasKpiValue(energyUsedText, k?.energy_used_kwh.trips),
+            node: <KpiCard title="Energy used" icon={<Zap size={14} className="text-iv-warning" />} bgIcon={<Zap size={72} className="text-iv-warning" />}
+              value={energyUsedText} unit="kWh" context={k ? nTrips(k.energy_used_kwh.trips) : null}
+              how="Sum of kWh consumed over trips with both a distance and an energy figure (SoC drop × usable battery capacity)." />,
+          },
+          {
+            key: "consumption", show: hasKpiValue(consumptionText, k?.consumption_kwh_100km.trips),
+            node: <KpiCard title="Avg consumption" icon={<Gauge size={14} className="text-iv-cyan" />} bgIcon={<Gauge size={72} className="text-iv-cyan" />}
+              accent="text-iv-cyan" value={consumptionText} unit={consumptionLabel}
+              context={k && k.consumption_kwh_100km.value != null ? `${nTrips(k.consumption_kwh_100km.trips)}, ${formatDistance(k.consumption_kwh_100km.distance_km, 0)}` : null}
+              how="Total kWh ÷ total km × 100 over trips with both figures: distance-weighted, not an average of per-trip ratios (short trips would inflate that)." />,
+          },
+        ];
+        const charging: CardEntry[] = [
+          {
+            key: "chargingSessions", show: hasKpiValue(k?.charging_sessions.value),
+            node: <KpiCard title="Charging sessions" icon={<Plug size={14} className="text-iv-green" />} bgIcon={<Plug size={72} className="text-iv-green" />}
+              value={k ? String(k.charging_sessions.value) : null}
+              context={sessionsInProgress > 0 ? `${sessionsInProgress} in progress, not included` : null}
+              how="Charging sessions that started in the period and have an end time. A session still in progress is not counted until it ends." />,
+          },
+          {
+            key: "energyCharged", show: hasKpiValue(energyChargedText, k?.energy_charged_kwh.sessions),
+            node: <KpiCard title="Energy charged" icon={<BatteryChargingIcon size={14} className="text-iv-green" />} bgIcon={<BatteryChargingIcon size={72} className="text-iv-green" />}
+              value={energyChargedText} unit="kWh"
+              context={k ? `${k.energy_charged_kwh.sessions} session${k.energy_charged_kwh.sessions === 1 ? "" : "s"} with an energy figure` : null}
+              how="Sum of energy over the period's charging sessions that have an energy figure." />,
+          },
+          {
+            key: "chargingCost", show: hasKpiValue(costText),
+            node: <KpiCard title="Charging cost" icon={<WalletIcon size={14} className="text-iv-text" />} bgIcon={<WalletIcon size={72} className="text-iv-text" />}
+              value={costText} context={costBasisText}
+              how="Per session: the cost you entered; otherwise kWh × your own average €/kWh from priced sessions; otherwise kWh × the country reference price. A session without an energy figure or without any price is left out and counted here." />,
+          },
+          {
+            key: "costPer100", show: hasKpiValue(cost100Text),
+            node: <KpiCard title={`Cost / ${per100Label}`} icon={<EuroIcon size={14} className="text-iv-text" />} bgIcon={<EuroIcon size={72} className="text-iv-text" />}
+              value={cost100Text}
+              context={k && k.cost_per_100km_eur.value != null ? `over ${formatDistance(k.cost_per_100km_eur.distance_km, 0)}` : null}
+              how="Charging cost ÷ distance driven × 100. Needs both figures for the period." />,
+          },
+        ];
+        const economy: CardEntry[] = [
+          {
+            key: "iceEquivalent", show: hasKpiValue(iceText),
+            node: <KpiCard title="ICE equivalent" icon={<LeafyGreenIcon size={14} className="text-iv-green" />} bgIcon={<LeafyGreenIcon size={72} className="text-iv-green" />}
+              value={iceText} context={iceContext}
+              how="Distance driven × the L/100 km of a comparable petrol car (your calibration, or the app default of 8.0 when none is set) × the latest Euro95 price on file for your country." />,
+          },
+          {
+            key: "phantomDrain", show: hasKpiValue(drainText, drain?.samples),
+            node: <KpiCard title="Phantom drain" icon={<ZapOff size={14} className="text-iv-text" />} bgIcon={<ZapOff size={72} className="text-iv-text" />}
+              value={drainText} unit="% / day"
+              context={drain ? `${drain.samples} parked interval${drain.samples === 1 ? "" : "s"}, ${drain.parked_hours ?? 0} h parked` : null}
+              how="SoC lost between a trip's end and the next trip's start while the car stayed still and did not charge, hour-weighted, × 24." />,
+          },
+          {
+            key: "socRange", show: hasKpiValue(socText, k?.soc_range_pct.samples),
+            node: <KpiCard title="Battery SoC range" icon={<Battery size={14} className="text-iv-green" />} bgIcon={<Battery size={72} className="text-iv-green" />}
+              value={socText} unit="%" context={k ? `${k.soc_range_pct.samples} readings` : null}
+              how="Lowest and highest state of charge seen in the period: trip and session start/end levels and charging polls." />,
+          },
+          {
+            key: "coverage", show: hasKpiValue(coverageText, k?.data_coverage_pct.polls),
+            node: <KpiCard title="Data coverage" icon={<Activity size={14} className="text-iv-cyan" />} bgIcon={<Activity size={72} className="text-iv-cyan" />}
+              value={coverageText} unit="%" context={k ? `${k.data_coverage_pct.polls} polls` : null}
+              how="Share of the period with a poll at most 1 h after the previous one. A gap longer than 1 h is not covered." />,
+          },
+        ];
+        const details: CardEntry[] = [
+          {
+            key: "chargingMix", show: totalSessionsCount > 0,
+            node: <ChargingMixCard total={totalSessionsCount} acPercent={acPercent} dcPercent={dcPercent} />,
+          },
+          {
+            key: "coldWeather", show: !!eff && hasKpiValue(coldPenalty, Math.min(eff.cold_trips, eff.warm_trips)),
+            node: eff && coldPenalty != null ? (
+              <ColdWeatherCard penaltyPct={coldPenalty} coldTrips={eff.cold_trips} warmTrips={eff.warm_trips}
+                coldEff={eff.cold_eff_kwh_100km} warmEff={eff.warm_eff_kwh_100km} />
+            ) : null,
+          },
+          {
+            key: "hvacCost", show: hvac.metric != null,
+            node: hvac.metric ? <HVACCostCard metric={hvac.metric} /> : null,
+          },
+          {
+            key: "tripTypes", show: tripTypesKnown,
+            node: tt ? <TripTypesCard trips={tt.trips} shortPct={tt.short_pct} mediumPct={tt.medium_pct} longPct={tt.long_pct} /> : null,
+          },
+        ];
+        const shown = (cards: CardEntry[]) => cards.filter((c) => c.show);
+        const shownKeys = new Set<OverviewCard>([...driving, ...charging, ...economy, ...details].filter((c) => c.show).map((c) => c.key));
+        const notes = a ? visibleNotes(a.notes, shownKeys) : [];
+        const KPI_COLS = { base: 2, md: 3, xl: 4 } as const;
+        const DETAIL_COLS = { base: 1, md: 2, xl: 4 } as const;
 
         return (
           <div className="space-y-6">
@@ -1818,234 +1955,15 @@ export default function VehicleDetailPage() {
               )}
             </div>
 
-            <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4">
-              <KpiCard
-                title="Distance"
-                icon={<Car size={14} className="text-iv-cyan" />}
-                bgIcon={<Car size={72} className="text-iv-cyan" />}
-                value={kpiText(k?.distance_km.value, (v) => kmToDisplay(v).toFixed(0))}
-                unit={distanceLabel}
-                context={k ? nTrips(k.distance_km.trips) : null}
-                how="Sum of the distance of trips that started in the period. Trips without a distance are left out and listed in the notes."
-              />
-              <KpiCard
-                title="Trips"
-                icon={<MapPin size={14} className="text-iv-cyan" />}
-                bgIcon={<MapPin size={72} className="text-iv-cyan" />}
-                value={k ? String(k.trips.value) : null}
-                context={k && k.trips.value > k.distance_km.trips ? `${k.trips.value - k.distance_km.trips} without a distance` : null}
-                how="Trips that started in the period, including ones the collector could not measure."
-              />
-              <KpiCard
-                title="Driving time"
-                icon={<Clock size={14} className="text-iv-cyan" />}
-                bgIcon={<Clock size={72} className="text-iv-cyan" />}
-                value={kpiText(k?.driving_hours.value, formatHours)}
-                context={k ? nTrips(k.driving_hours.trips) : null}
-                how="Sum of (end − start) over the period's trips that have an end time."
-              />
-              <KpiCard
-                title="Energy used"
-                icon={<Zap size={14} className="text-iv-warning" />}
-                bgIcon={<Zap size={72} className="text-iv-warning" />}
-                value={kpiText(k?.energy_used_kwh.value, (v) => v.toFixed(1))}
-                unit="kWh"
-                context={k ? nTrips(k.energy_used_kwh.trips) : null}
-                how="Sum of kWh consumed over trips with both a distance and an energy figure (SoC drop × usable battery capacity)."
-              />
-              <KpiCard
-                title="Avg consumption"
-                icon={<Gauge size={14} className="text-iv-cyan" />}
-                bgIcon={<Gauge size={72} className="text-iv-cyan" />}
-                accent="text-iv-cyan"
-                value={kpiText(k?.consumption_kwh_100km.value, (v) => per100ToDisplay(v).toFixed(1))}
-                unit={consumptionLabel}
-                context={k && k.consumption_kwh_100km.value != null ? `${nTrips(k.consumption_kwh_100km.trips)}, ${formatDistance(k.consumption_kwh_100km.distance_km, 0)}` : null}
-                how="Total kWh ÷ total km × 100 over trips with both figures: distance-weighted, not an average of per-trip ratios (short trips would inflate that)."
-              />
-              <KpiCard
-                title="Charging sessions"
-                icon={<Plug size={14} className="text-iv-green" />}
-                bgIcon={<Plug size={72} className="text-iv-green" />}
-                value={k ? String(k.charging_sessions.value) : null}
-                context={sessionsInProgress > 0 ? `${sessionsInProgress} in progress, not included` : null}
-                how="Charging sessions that started in the period and have an end time. A session still in progress is not counted until it ends."
-              />
-              <KpiCard
-                title="Energy charged"
-                icon={<BatteryChargingIcon size={14} className="text-iv-green" />}
-                bgIcon={<BatteryChargingIcon size={72} className="text-iv-green" />}
-                value={kpiText(k?.energy_charged_kwh.value, (v) => v.toFixed(1))}
-                unit="kWh"
-                context={k ? `${k.energy_charged_kwh.sessions} session${k.energy_charged_kwh.sessions === 1 ? "" : "s"} with an energy figure` : null}
-                how="Sum of energy over the period's charging sessions that have an energy figure."
-              />
-              <KpiCard
-                title="Charging cost"
-                icon={<WalletIcon size={14} className="text-iv-text" />}
-                bgIcon={<WalletIcon size={72} className="text-iv-text" />}
-                value={kpiText(k?.charging_cost_eur.value, (v) => formatMoneyFromEur(v, 2))}
-                context={costBasisText}
-                how="Per session: the cost you entered; otherwise kWh × your own average €/kWh from priced sessions; otherwise kWh × the country reference price. A session without an energy figure or without any price is left out and counted here."
-              />
-              <KpiCard
-                title={`Cost / ${per100Label}`}
-                icon={<EuroIcon size={14} className="text-iv-text" />}
-                bgIcon={<EuroIcon size={72} className="text-iv-text" />}
-                value={kpiText(k?.cost_per_100km_eur.value, (v) => formatMoneyFromEur(per100ToDisplay(v), 2))}
-                context={k && k.cost_per_100km_eur.value != null ? `over ${formatDistance(k.cost_per_100km_eur.distance_km, 0)}` : null}
-                how="Charging cost ÷ distance driven × 100. Needs both figures for the period."
-              />
-              <KpiCard
-                title="Phantom drain"
-                icon={<ZapOff size={14} className="text-iv-text" />}
-                bgIcon={<ZapOff size={72} className="text-iv-text" />}
-                value={kpiText(drain?.value, (v) => v.toFixed(1))}
-                unit="% / day"
-                context={drain && drain.value != null ? `${drain.samples} parked interval${drain.samples === 1 ? "" : "s"}, ${drain.parked_hours ?? 0} h parked` : "needs still parks of 1–72 h with SoC at both trip ends"}
-                how="SoC lost between a trip's end and the next trip's start while the car stayed still and did not charge, hour-weighted, × 24."
-              />
-              <KpiCard
-                title="ICE equivalent"
-                icon={<LeafyGreenIcon size={14} className="text-iv-green" />}
-                bgIcon={<LeafyGreenIcon size={72} className="text-iv-green" />}
-                value={kpiText(ice?.value, (v) => formatMoneyFromEur(v, 0))}
-                context={iceContext}
-                how="Distance driven × the L/100 km of a comparable petrol car (your calibration, or the app default of 8.0 when none is set) × the latest Euro95 price on file for your country."
-              />
-              <KpiCard
-                title="Battery SoC range"
-                icon={<Battery size={14} className="text-iv-green" />}
-                bgIcon={<Battery size={72} className="text-iv-green" />}
-                value={k && k.soc_range_pct.min != null && k.soc_range_pct.max != null ? `${k.soc_range_pct.min.toFixed(0)}–${k.soc_range_pct.max.toFixed(0)}` : null}
-                unit="%"
-                context={k && k.soc_range_pct.samples > 0 ? `${k.soc_range_pct.samples} readings` : null}
-                how="Lowest and highest state of charge seen in the period: trip and session start/end levels and charging polls."
-              />
-              <KpiCard
-                title="Data coverage"
-                icon={<Activity size={14} className="text-iv-cyan" />}
-                bgIcon={<Activity size={72} className="text-iv-cyan" />}
-                value={kpiText(k?.data_coverage_pct.value, (v) => v.toFixed(0))}
-                unit="%"
-                context={k ? `${k.data_coverage_pct.polls} polls` : null}
-                how="Share of the period with a poll at most 1 h after the previous one. A gap longer than 1 h is not covered."
-              />
-              <KpiCard
-                title="Cold-weather penalty"
-                icon={<ThermometerSnowflake size={14} className="text-iv-warning" />}
-                bgIcon={<ThermometerSnowflake size={72} className="text-iv-warning" />}
-                accent="text-iv-warning"
-                value={kpiText(a?.efficiency.cold_penalty_pct, (v) => `${v >= 0 ? "+" : ""}${v.toFixed(0)}`)}
-                unit="%"
-                context={a ? `${a.efficiency.cold_trips} cold (<${formatTemp(7)}), ${a.efficiency.warm_trips} warm (>${formatTemp(12)}) trips` : null}
-                how="Consumption below 7 °C vs above 12 °C, each distance-weighted over its own trips. Needs trips on both sides."
-              />
-            </div>
+            <OverviewSection id="driving" title="Driving" cols={KPI_COLS} cards={shown(driving)} />
+            <OverviewSection id="charging" title="Charging" cols={KPI_COLS} cards={shown(charging)} />
+            <OverviewSection id="economy" title="Efficiency & economy" cols={KPI_COLS} cards={shown(economy)} />
+            <OverviewSection id="details" title="Details" cols={DETAIL_COLS} cards={shown(details)} />
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-              <div className="glass p-5 rounded-2xl border border-iv-border relative overflow-hidden group">
-                <div className="absolute top-0 right-0 p-4 opacity-10 group-hover:opacity-20 transition-opacity">
-                  <BatteryChargingIcon size={80} className="text-iv-cyan" />
-                </div>
-                <h3 className="text-sm font-medium text-iv-muted flex items-center gap-2 mb-1">
-                  <Zap size={16} className="text-iv-cyan" /> Charging Mix
-                </h3>
-                {totalSessionsCount > 0 ? (
-                  <div className="flex items-center gap-4 mt-3">
-                    <div className="relative h-12 w-12 rounded-full">
-                      <svg viewBox="0 0 36 36" className="h-full w-full -rotate-90">
-                        <path d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" fill="none" stroke="var(--iv-warning)" strokeWidth="4" />
-                        <path d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" fill="none" stroke="var(--iv-cyan)" strokeWidth="4" strokeDasharray={`${acPercent}, 100`} />
-                      </svg>
-                      <div className="absolute inset-0 flex items-center justify-center text-[10px] font-bold text-iv-text">{totalSessionsCount}</div>
-                    </div>
-                    <div>
-                      <div className="flex items-center gap-2 text-sm">
-                        <span className="w-2 h-2 rounded-full bg-iv-cyan"></span>
-                        <span className="font-semibold text-iv-text">{acPercent}% AC</span>
-                      </div>
-                      <div className="flex items-center gap-2 text-sm mt-1">
-                        <span className="w-2 h-2 rounded-full bg-iv-warning"></span>
-                        <span className="font-semibold text-iv-text">{dcPercent}% DC</span>
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex items-baseline gap-2 mt-3">
-                    <span className="text-3xl font-bold text-iv-muted">—</span>
-                    <span className="text-sm text-iv-muted">no data</span>
-                  </div>
-                )}
-                <div className="mt-3 flex items-center gap-2 text-xs font-medium text-iv-muted">
-                  <span>AC vs DC by session count · last 30 days ({totalSessionsCount} sessions)</span>
-                </div>
-              </div>
-
-              <div className="glass p-5 rounded-2xl border border-iv-border relative overflow-hidden group">
-                <div className="absolute top-0 right-0 p-4 opacity-10 group-hover:opacity-20 transition-opacity">
-                  <ThermometerSnowflake size={80} className="text-iv-cyan" />
-                </div>
-                <h3 className="text-sm font-medium text-iv-muted flex items-center gap-2 mb-1">
-                  <Thermometer size={16} className="text-iv-cyan" /> Cold Weather Impact
-                </h3>
-                <div className="flex items-baseline gap-2 mt-2">
-                  {a?.efficiency.cold_penalty_pct != null ? (
-                    <>
-                      <span className="text-3xl font-bold text-iv-warning">{a.efficiency.cold_penalty_pct >= 0 ? "+" : ""}{a.efficiency.cold_penalty_pct.toFixed(0)}%</span>
-                      <span className="text-sm text-iv-muted">consumption</span>
-                    </>
-                  ) : (
-                    <>
-                      <span className="text-3xl font-bold text-iv-muted">—</span>
-                      <span className="text-sm text-iv-muted">no data</span>
-                    </>
-                  )}
-                </div>
-                <div className="mt-3 flex flex-col gap-1 text-xs">
-                  <div className="flex justify-between">
-                    <span className="text-iv-muted">Cold (&lt;{formatTemp(7)}) · {a?.efficiency.cold_trips ?? 0} trips</span>
-                    <span className="font-mono text-iv-text">{a?.efficiency.cold_eff_kwh_100km != null ? formatConsumption(a.efficiency.cold_eff_kwh_100km) : "—"}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-iv-muted">Warm (&gt;{formatTemp(12)}) · {a?.efficiency.warm_trips ?? 0} trips</span>
-                    <span className="font-mono text-iv-text">{a?.efficiency.warm_eff_kwh_100km != null ? formatConsumption(a.efficiency.warm_eff_kwh_100km) : "—"}</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* HVAC Cost metric card */}
-              <HVACCostCard vehicleId={vehicleId} />
-
-              <div className="glass p-5 rounded-2xl border border-iv-border relative overflow-hidden group">
-                <h3 className="text-sm font-medium text-iv-muted flex items-center gap-2 mb-3">
-                  <MapPin size={16} className="text-iv-text" /> Trip Types
-                  <span className="ml-auto text-[10px] font-normal">{a ? `${a.trip_types.trips} trips with energy` : ""}</span>
-                </h3>
-                <div className="space-y-3">
-                  {([
-                    ["Short / City", `<${formatDistance(15)}`, a?.trip_types.short_pct, "bg-iv-cyan"],
-                    ["Commute", `${formatDistance(15)}-${formatDistance(80)}`, a?.trip_types.medium_pct, "bg-iv-green"],
-                    ["Long Haul", `>${formatDistance(80)}`, a?.trip_types.long_pct, "bg-iv-warning"],
-                  ] as const).map(([label, range, pct, bar]) => (
-                    <div key={label}>
-                      <div className="flex justify-between text-xs mb-1">
-                        <span className="text-iv-muted">{label} ({range})</span>
-                        <span className="text-iv-text font-mono">{pct != null ? `${pct.toFixed(0)}%` : "—"}</span>
-                      </div>
-                      <div className="h-1.5 w-full bg-iv-surface rounded-full overflow-hidden">
-                        <div className={`h-full ${bar}`} style={{ width: `${pct ?? 0}%` }} />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            {a && a.notes.length > 0 && (
+            {notes.length > 0 && (
               <div className="text-[11px] text-iv-muted" data-testid="analytics-notes">
                 <span className="font-semibold uppercase tracking-wider mr-2">Notes</span>
-                {a.notes.join(" · ")}
+                {notes.join(" · ")}
               </div>
             )}
 

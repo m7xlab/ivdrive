@@ -71,3 +71,59 @@ export function describeCostBasis(
   const head = costSessionsText(basis);
   return head ? `${head}: ${parts.join(", ")}` : parts.join(", ");
 }
+
+/**
+ * Whether a figure on the vehicle Statistics tab is worth a card. A card whose figure is missing
+ * is not rendered at all (owner's rule): null, undefined, NaN, an empty string, the "—" placeholder
+ * and "no data" all mean "nothing to show". `basedOn` is the number of trips/sessions/readings the
+ * figure was computed from; 0 of them means there is nothing behind the figure either. A real 0
+ * ("0 trips") is a value and stays.
+ */
+export function hasKpiValue(value: string | number | null | undefined, basedOn?: number | null): boolean {
+  if (value == null) return false;
+  if (typeof value === "number" && !Number.isFinite(value)) return false;
+  if (typeof value === "string") {
+    const t = value.trim();
+    if (t === "" || t === NO_DATA || t.toLowerCase() === "no data") return false;
+  }
+  if (basedOn === 0) return false;
+  return true;
+}
+
+/** Every card on the vehicle Statistics tab, by the figure it shows. */
+export type OverviewCard =
+  | "distance" | "trips" | "drivingTime" | "energyUsed" | "consumption"
+  | "chargingSessions" | "energyCharged" | "chargingCost" | "costPer100"
+  | "iceEquivalent" | "phantomDrain" | "socRange" | "coverage"
+  | "chargingMix" | "coldWeather" | "hvacCost" | "tripTypes";
+
+/**
+ * The cards each backend note explains (advanced-overview `notes`, analytics.py). A note whose
+ * cards are all hidden explains nothing on screen and is dropped; a note that matches no rule is
+ * kept, so a new note is never lost silently.
+ */
+const NOTE_CARDS: ReadonlyArray<[RegExp, readonly OverviewCard[]]> = [
+  [/^no trips in the period/, ["distance", "drivingTime", "energyUsed", "consumption", "costPer100", "iceEquivalent", "coldWeather", "tripTypes"]],
+  [/^no trips with an energy figure/, ["energyUsed", "consumption", "tripTypes"]],
+  [/^consumption is based on/, ["consumption"]],
+  [/^no trips with temperature (below|above)/, ["coldWeather"]],
+  [/charging sessions? still in progress/, ["chargingSessions"]],
+  [/^no country set/, ["chargingCost", "costPer100", "iceEquivalent"]],
+  [/^no electricity reference price/, ["chargingCost", "costPer100"]],
+  [/^no petrol/, ["iceEquivalent"]],
+  [/^no charging sessions in the period/, ["energyCharged", "chargingCost", "costPer100", "chargingMix"]],
+  [/charging sessions have no energy figure/, ["energyCharged", "chargingCost", "costPer100"]],
+  [/cannot be priced/, ["chargingCost", "costPer100"]],
+  [/^phantom drain/, ["phantomDrain"]],
+  [/^no state-of-charge readings/, ["socRange"]],
+  [/^no polls in the period/, ["coverage"]],
+];
+
+/** The notes that still explain a card on screen. */
+export function visibleNotes(notes: readonly string[], shown: ReadonlySet<OverviewCard>): string[] {
+  return notes.filter((note) => {
+    const rule = NOTE_CARDS.find(([re]) => re.test(note));
+    if (!rule) return true;
+    return rule[1].some((card) => shown.has(card));
+  });
+}

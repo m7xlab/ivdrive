@@ -1,8 +1,11 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useEffect, useState } from "react";
+import { ThermometerSnowflake } from "lucide-react";
+
 import { api } from "@/lib/api";
-import { Loader2, ThermometerSnowflake } from "lucide-react";
+import { useLocale } from "@/lib/locale";
+import { DetailCard } from "@/components/statistics/OverviewDetailCards";
 
 interface HVACMetric {
   band: string;
@@ -21,83 +24,60 @@ interface HVACCostResponse {
   summary: string;
 }
 
-import { useLocale } from "@/lib/locale";
-
-function HVACCostCardInner({ vehicleId }: { vehicleId: string }) {
-  const { formatTemp, consumptionLabel, kwhPer100ToDisplay } = useLocale();
-  const [data, setData] = useState<HVACCostResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    const fetchData = async () => {
-      try {
-        setLoading(true);
-        const res = await api.getHVACCost(vehicleId);
-        setData(res);
-      } catch (err) {
-        console.error("Failed to fetch HVAC cost", err);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchData();
-  }, [vehicleId]);
-
-  if (loading) {
-    return (
-      <div className="glass p-5 rounded-2xl border border-iv-border flex items-center justify-center min-h-[120px]">
-        <Loader2 className="h-6 w-6 animate-spin text-iv-muted" />
-      </div>
-    );
-  }
-
-  // Show the most impactful cold band
-  const coldMetrics = data?.metrics.filter(m => m.hvac_cost_kwh_100km > 0) || [];
-  const topMetric = coldMetrics.sort((a, b) => b.hvac_cost_kwh_100km - a.hvac_cost_kwh_100km)[0];
-
-  if (!topMetric) {
-    return (
-      <div className="glass p-5 rounded-2xl border border-iv-border relative overflow-hidden group">
-        <h3 className="text-sm font-medium text-iv-muted flex items-center gap-2 mb-1">
-          <ThermometerSnowflake size={16} className="text-iv-cyan" /> HVAC Cost
-        </h3>
-        <p className="text-sm text-iv-muted">Not enough data to calculate HVAC cost.</p>
-      </div>
-    );
-  }
-
-  const cost = topMetric.hvac_cost_kwh_100km;
-  const temp = Number(topMetric.representative_temp_celsius);
-
-  return (
-    <div className="glass p-5 rounded-2xl border border-iv-border relative overflow-hidden group">
-      <div className="absolute top-0 right-0 p-4 opacity-10 group-hover:opacity-20 transition-opacity">
-        <ThermometerSnowflake size={80} className="text-iv-cyan" />
-      </div>
-      <h3 className="text-sm font-medium text-iv-muted flex items-center gap-2 mb-1">
-        <ThermometerSnowflake size={16} className="text-iv-cyan" /> HVAC Cost
-      </h3>
-      <div className="flex items-baseline gap-2 mt-2">
-        <span className="text-3xl font-bold text-iv-cyan">~{kwhPer100ToDisplay(cost).toFixed(1)}</span>
-        <span className="text-sm text-iv-muted">{consumptionLabel}</span>
-        <span className="text-sm text-iv-muted">at {formatTemp(temp)}</span>
-      </div>
-      <div className="mt-3 flex flex-col gap-1 text-xs">
-        <div className="flex justify-between">
-          <span className="text-iv-muted">Band</span>
-          <span className="font-mono text-iv-text">{topMetric.band}</span>
-        </div>
-        <div className="flex justify-between">
-          <span className="text-iv-muted">Trips analyzed</span>
-          <span className="font-mono text-iv-text">{topMetric.trip_count}</span>
-        </div>
-      </div>
-    </div>
-  );
+/** The temperature band where heating or cooling costs the most; null when no band costs anything. */
+export function hvacTopMetric(data: HVACCostResponse | null | undefined): HVACMetric | null {
+  const costly = (data?.metrics ?? []).filter((m) => m.hvac_cost_kwh_100km > 0);
+  if (!costly.length) return null;
+  return [...costly].sort((a, b) => b.hvac_cost_kwh_100km - a.hvac_cost_kwh_100km)[0];
 }
 
-function HVACCostCard({ vehicleId }: { vehicleId: string }) {
-  return <HVACCostCardInner vehicleId={vehicleId} />;
+/**
+ * Loads the HVAC cost once per vehicle (GET /analytics/hvac-cost, unchanged) and returns its top
+ * band, so the page can leave the card out when there is nothing to show. Nothing is fetched until
+ * `enabled` (the Statistics tab is open), as before when the card fetched on mount.
+ */
+export function useHVACTopMetric(vehicleId: string, enabled = true): { loading: boolean; metric: HVACMetric | null } {
+  const [state, setState] = useState<{ metric: HVACMetric | null; id: string | null }>({ metric: null, id: null });
+  const fetched = state.id === vehicleId;
+  useEffect(() => {
+    if (!enabled || fetched) return;
+    let alive = true;
+    api.getHVACCost(vehicleId)
+      .then((res: HVACCostResponse) => { if (alive) setState({ metric: hvacTopMetric(res), id: vehicleId }); })
+      .catch((err: unknown) => {
+        console.error("Failed to fetch HVAC cost", err);
+        if (alive) setState({ metric: null, id: vehicleId });
+      });
+    return () => { alive = false; };
+  }, [vehicleId, enabled, fetched]);
+  return fetched ? { loading: false, metric: state.metric } : { loading: true, metric: null };
+}
+
+/** The HVAC cost of the costliest temperature band. Rendered only when there is such a band. */
+function HVACCostCard({ metric }: { metric: HVACMetric }) {
+  const { formatTemp, consumptionLabel, kwhPer100ToDisplay } = useLocale();
+  const cost = metric.hvac_cost_kwh_100km;
+  const temp = Number(metric.representative_temp_celsius);
+  return (
+    <DetailCard
+      title="HVAC Cost"
+      icon={<ThermometerSnowflake size={14} className="text-iv-cyan" />}
+      bgIcon={<ThermometerSnowflake size={72} />}
+      bgTone="text-iv-cyan"
+      how={`From your latest 100 trips over 2 km with an energy and temperature figure: the average consumption of city and mixed-speed trips in each temperature band, minus the average of the trips in the mild bands (${formatTemp(0)} to ${formatTemp(20)}). The band with the largest extra consumption is shown.`}
+      footer={`${metric.trip_count} trip${metric.trip_count === 1 ? "" : "s"} in this band`}
+      testId="detail-hvac-cost"
+    >
+      <div className="flex items-baseline gap-1.5 flex-wrap">
+        <span className="iv-stat-value text-xl font-semibold text-iv-cyan">~{kwhPer100ToDisplay(cost).toFixed(1)}</span>
+        <span className="text-xs text-iv-muted">{consumptionLabel} at {formatTemp(temp)}</span>
+      </div>
+      <div className="mt-3 flex justify-between text-xs">
+        <span className="text-iv-muted">Band</span>
+        <span className="font-mono text-iv-text">{metric.band}</span>
+      </div>
+    </DetailCard>
+  );
 }
 
 export { HVACCostCard };
