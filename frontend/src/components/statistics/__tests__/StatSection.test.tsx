@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { isSectionEmpty, SectionCollapsed, sectionNeedsLine, StatSection } from "../StatSection";
+import { isSectionEmpty, SectionCollapsed, sectionFailedLine, sectionNeedsLine, StatSection } from "../StatSection";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -24,6 +24,11 @@ describe("empty-section collapse", () => {
     expect(sectionNeedsLine("Charging curve", "a DC session with power samples in this period")).toBe(
       "Charging curve: needs a DC session with power samples in this period",
     );
+  });
+
+  it("says a failed load as a failure, not as missing data", () => {
+    expect(sectionFailedLine("Charging sessions")).toBe("Charging sessions: could not be loaded for this period.");
+    expect(sectionFailedLine("Charging sessions")).not.toContain("needs");
   });
 
   it("treats no response, or every collection empty, as empty", () => {

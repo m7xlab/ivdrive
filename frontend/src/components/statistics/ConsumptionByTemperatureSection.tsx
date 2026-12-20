@@ -19,7 +19,7 @@ import { usePrefersReducedMotion } from "@/lib/hooks/use-reduced-motion";
 import { useLocale } from "@/lib/locale";
 import { cToF, usesFahrenheit } from "@/lib/units";
 import type { TimelineRange } from "./StatisticsShell";
-import { SectionCollapsed } from "./StatSection";
+import { SectionCollapsed, SectionFailed } from "./StatSection";
 
 interface ConsumptionByTemp {
   cold: number | null;
@@ -36,6 +36,7 @@ export function ConsumptionByTemperatureSection({ vehicleId, dateRange }: { vehi
   const { consumptionLabel, kwhPer100ToDisplay, unitSystem } = useLocale();
   const [byTemp, setByTemp] = useState<ConsumptionByTemp | null>(null);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const reducedMotion = usePrefersReducedMotion();
 
   useEffect(() => {
@@ -46,10 +47,16 @@ export function ConsumptionByTemperatureSection({ vehicleId, dateRange }: { vehi
         const fromStr = dateRange?.from?.toISOString();
         const toStr = dateRange?.to?.toISOString();
         const res = await api.getPredictiveSoc(vehicleId, fromStr, toStr);
-        if (!cancelled) setByTemp(res?.consumption_by_temp ?? null);
+        if (!cancelled) {
+          setByTemp(res?.consumption_by_temp ?? null);
+          setFailed(false);
+        }
       } catch (err) {
         console.error("Failed to fetch consumption by temperature", err);
-        if (!cancelled) setByTemp(null);
+        if (!cancelled) {
+          setByTemp(null);
+          setFailed(true);
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -62,6 +69,10 @@ export function ConsumptionByTemperatureSection({ vehicleId, dateRange }: { vehi
 
   if (loading) {
     return <PanelLoading />;
+  }
+
+  if (failed) {
+    return <SectionFailed title="Consumption by temperature" />;
   }
 
   const tf = (c: number) => (usesFahrenheit(unitSystem) ? `${Math.round(cToF(c))}°F` : `${c}°C`);

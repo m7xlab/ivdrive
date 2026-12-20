@@ -27,7 +27,7 @@ import { usePrefersReducedMotion } from "@/lib/hooks/use-reduced-motion";
 import { isLiveWindow, usePolledData } from "@/lib/hooks/use-polled-data";
 import { energyBreakdown, type EnergyBreakdown, type PlanState, type SessionEnergy } from "@/lib/chargingBreakdown";
 import { keepLastGood, type LastGoodSlot } from "@/lib/lastGood";
-import { SectionCollapsed } from "./StatSection";
+import { SectionCollapsed, SectionFailed } from "./StatSection";
 
 export interface ChargingStatisticsDashboardProps {
   vehicleId: string;
@@ -263,6 +263,11 @@ export function ChargingStatisticsDashboard({
   // Nothing charged in the period and no session from the economics endpoint: one quiet line
   // instead of four "—" tiles and an empty chart.
   const hasSessions = totalCharges > 0 || totalEnergy > 0 || (economics?.sessions?.length ?? 0) > 0 || (economics?.by_plan?.length ?? 0) > 0;
+  // A failed load is said as such, never as "no session": the statistics call failed (no data at
+  // all), or nothing was charged and the economics call failed too (keepLastGood gives null).
+  if (data == null || (!hasSessions && economics == null)) {
+    return <SectionFailed title="Charging sessions" />;
+  }
   if (!hasSessions) {
     return <SectionCollapsed title="Charging sessions" needs="a charging session in this period" />;
   }

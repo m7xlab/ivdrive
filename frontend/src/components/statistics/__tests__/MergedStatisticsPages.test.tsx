@@ -167,6 +167,42 @@ describe("Charging page", () => {
   });
 });
 
+describe("failed requests are said as failures, never as missing data", () => {
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.mocked(console.error).mockRestore();
+  });
+  const failAll = () => Object.values(m).forEach((fn) => fn.mockRejectedValue(new Error("503")));
+
+  it("Driving", async () => {
+    failAll();
+    await render(<DrivingDashboard vehicleId="v1" dateRange={range} />);
+    expect(collapsed()).toEqual(["Driving summary: could not be loaded for this period.", "Odometer: could not be loaded for this period."]);
+  });
+
+  it("Climate", async () => {
+    failAll();
+    await render(<ClimateDashboard vehicleId="v1" dateRange={range} />);
+    expect(collapsed()).toEqual([
+      "Climate penalty: could not be loaded for this period.",
+      "HVAC isolation: could not be loaded for this period.",
+      "Consumption by temperature: could not be loaded for this period.",
+    ]);
+  });
+
+  it("Efficiency", async () => {
+    failAll();
+    await render(<EfficiencyDashboard vehicleId="v1" dateRange={range} />);
+    expect(collapsed()).toEqual([
+      "Speed × temperature: could not be loaded for this period.",
+      "Route efficiency: could not be loaded for this period.",
+      "Elevation: could not be loaded for this period.",
+    ]);
+  });
+});
+
 describe("Charging curve failure", () => {
   it("a failed curve request says it could not load, not that a DC session is missing", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
@@ -176,6 +212,23 @@ describe("Charging curve failure", () => {
     await render(<ChargingDashboard vehicleId="v1" dateRange={range} />);
     expect(collapsed()).toEqual(["Charging curve: could not be loaded for this period."]);
     vi.mocked(console.error).mockRestore();
+  });
+
+  it.each([
+    ["the statistics request fails", () => {
+      m.getStatistics.mockRejectedValue(new Error("503"));
+      m.getChargingEconomics.mockResolvedValue(economics([]));
+    }],
+    ["nothing charged and the economics request fails", () => {
+      m.getStatistics.mockResolvedValue([]);
+      m.getChargingEconomics.mockRejectedValue(new Error("504"));
+    }],
+  ])("sessions section: %s -> says it could not load, not 'needs a charging session'", async (_name, arrange) => {
+    arrange();
+    m.getChargingCurveIntegralsV2.mockResolvedValue(curve);
+    await render(<ChargingDashboard vehicleId="v1" dateRange={range} />);
+    expect(collapsed()).toEqual(["Charging sessions: could not be loaded for this period."]);
+    expect(text()).not.toContain("needs a charging session");
   });
 });
 

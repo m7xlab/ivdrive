@@ -4,7 +4,7 @@ import { useState, useEffect, Component, ReactNode } from "react";
 import { api } from "@/lib/api";
 import { Gauge, AlertTriangle } from "lucide-react";
 import { Panel, PanelLoading } from "@/components/ui/Panel";
-import { SectionCollapsed } from "./StatSection";
+import { SectionCollapsed, SectionFailed } from "./StatSection";
 import {
   axisLabel,
   BAR_RADIUS,
@@ -99,7 +99,12 @@ export function SpeedTempMatrixDashboard({ vehicleId, dateRange }: { vehicleId: 
     return <PanelLoading />;
   }
 
-  if (!data || data.grid.length === 0) {
+  // The request failed (data never arrived): say so instead of claiming the period lacks data.
+  if (!data) {
+    return <SectionFailed title="Speed × temperature" />;
+  }
+
+  if (data.grid.length === 0) {
     return <SectionCollapsed title="Speed × temperature" needs={SPEED_TEMP_NEEDS} />;
   }
 

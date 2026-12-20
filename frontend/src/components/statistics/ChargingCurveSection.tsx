@@ -34,7 +34,7 @@ import {
 import { usePrefersReducedMotion } from "@/lib/hooks/use-reduced-motion";
 import { formatSmartDuration } from "@/lib/format";
 import { curveAvgKw, curvePeakKw } from "@/lib/chargingCurve";
-import { SectionCollapsed, isSectionEmpty } from "./StatSection";
+import { SectionCollapsed, SectionFailed, isSectionEmpty } from "./StatSection";
 
 interface CurvePoint {
   soc_pct: number;
@@ -107,11 +107,7 @@ export function ChargingCurveSection({ vehicleId, dateRange }: { vehicleId: stri
   }
 
   if (failed) {
-    return (
-      <p data-section-collapsed="Charging curve" className="px-1 text-sm text-iv-muted">
-        Charging curve: could not be loaded for this period.
-      </p>
-    );
+    return <SectionFailed title="Charging curve" />;
   }
 
   if (!data || isSectionEmpty(data, data.curve)) {

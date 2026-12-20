@@ -18,6 +18,19 @@ export function isSectionEmpty(data: unknown, ...collections: Array<ArrayLike<un
   return collections.every((c) => c == null || c.length === 0);
 }
 
+/** The quiet line for a section whose request failed: a failure is never reported as missing data. */
+export function sectionFailedLine(title: string): string {
+  return `${title}: could not be loaded for this period.`;
+}
+
+export function SectionFailed({ title }: { title: string }) {
+  return (
+    <p data-section-collapsed={title} data-section-failed="" className="px-1 text-sm text-iv-muted">
+      {sectionFailedLine(title)}
+    </p>
+  );
+}
+
 export function SectionCollapsed({ title, needs }: { title: string; needs: string }) {
   return (
     <p data-section-collapsed={title} className="px-1 text-sm text-iv-muted">

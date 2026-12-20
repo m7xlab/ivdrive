@@ -17,7 +17,7 @@ import { calculateStatisticsLimit } from "@/lib/periodLimit";
 import type { TimelineRange } from "./StatisticsShell";
 import { useLocale } from "@/lib/locale";
 import { Panel, PanelLoading } from "@/components/ui/Panel";
-import { SectionCollapsed } from "./StatSection";
+import { SectionCollapsed, SectionFailed } from "./StatSection";
 import { CHART_COLORS, chartAxis, chartGrid, chartTooltip, chartValueAxis, lineSeries, seriesMotion } from "@/lib/chartTheme";
 import { usePrefersReducedMotion } from "@/lib/hooks/use-reduced-motion";
 import { isLiveWindow, usePolledData } from "@/lib/hooks/use-polled-data";
@@ -76,6 +76,10 @@ export function MileageKMDashboard({ vehicleId, dateRange }: MileageKMDashboardP
     forecastHorizonDays(fromISO, toISOVal),
     windowCalendarDays(dateRange.from, dateRange.to),
   );
+
+  if (data == null) {
+    return <SectionFailed title="Odometer" />;
+  }
 
   if (series.readings === 0) {
     return <SectionCollapsed title="Odometer" needs="odometer readings in this period" />;

@@ -9,7 +9,7 @@ import type { TimelineRange } from "./StatisticsShell";
 import { calculateStatisticsLimit } from "@/lib/periodLimit";
 import { useLocale } from "@/lib/locale";
 import { Panel, PanelBadge, PanelLoading } from "@/components/ui/Panel";
-import { SectionCollapsed } from "./StatSection";
+import { SectionCollapsed, SectionFailed } from "./StatSection";
 import { StatCard, StatGrid } from "@/components/ui/StatCard";
 import type { StatTone } from "@/lib/statStyle";
 import { cn } from "@/lib/cn";
@@ -202,7 +202,11 @@ export function DrivingStatisticsDashboard({
   if (!latestData) {
     return (
       <div className="space-y-6">
-        <SectionCollapsed title="Driving summary" needs="at least one drive in this period" />
+        {data == null ? (
+          <SectionFailed title="Driving summary" />
+        ) : (
+          <SectionCollapsed title="Driving summary" needs="at least one drive in this period" />
+        )}
         {odometer}
       </div>
     );

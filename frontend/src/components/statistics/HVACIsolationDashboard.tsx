@@ -15,7 +15,7 @@ import {
 } from "recharts";
 
 import { Panel, PanelLoading } from "@/components/ui/Panel";
-import { SectionCollapsed } from "./StatSection";
+import { SectionCollapsed, SectionFailed } from "./StatSection";
 import {
   axisLabel,
   BAR_RADIUS,
@@ -77,7 +77,12 @@ export function HVACIsolationDashboard({ vehicleId, dateRange }: { vehicleId: st
     return <PanelLoading />;
   }
 
-  if (!data || data.metrics.length === 0) {
+  // The request failed (data never arrived): say so instead of claiming the period lacks data.
+  if (!data) {
+    return <SectionFailed title="HVAC isolation" />;
+  }
+
+  if (data.metrics.length === 0) {
     return <SectionCollapsed title="HVAC isolation" needs="trips in both cold and mild weather at similar speeds in this period" />;
   }
 

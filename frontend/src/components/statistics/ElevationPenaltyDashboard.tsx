@@ -4,7 +4,7 @@ import { useState, useEffect } from "react";
 import { api } from "@/lib/api";
 import { BarChart3, Mountain, Route, TrendingDown, TrendingUp } from "lucide-react";
 import { Panel, PanelLoading } from "@/components/ui/Panel";
-import { SectionCollapsed } from "./StatSection";
+import { SectionCollapsed, SectionFailed } from "./StatSection";
 import { StatCard, StatGrid } from "@/components/ui/StatCard";
 import {
   axisLabel,
@@ -86,7 +86,12 @@ export function ElevationPenaltyDashboard({ vehicleId, dateRange }: { vehicleId:
     return <PanelLoading />;
   }
 
-  if (!data || data.trips.length === 0) {
+  // The request failed (data never arrived): say so instead of claiming the period lacks data.
+  if (!data) {
+    return <SectionFailed title="Elevation" />;
+  }
+
+  if (data.trips.length === 0) {
     return <SectionCollapsed title="Elevation" needs="trips with start and end elevation in this period" />;
   }
 

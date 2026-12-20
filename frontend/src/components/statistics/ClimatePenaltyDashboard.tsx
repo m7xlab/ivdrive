@@ -15,7 +15,7 @@ import {
 } from "recharts";
 
 import { Panel, PanelLoading } from "@/components/ui/Panel";
-import { SectionCollapsed } from "./StatSection";
+import { SectionCollapsed, SectionFailed } from "./StatSection";
 import { StatCard, StatGrid } from "@/components/ui/StatCard";
 import {
   axisLabel,
@@ -92,7 +92,12 @@ export function ClimatePenaltyDashboard({
     return <PanelLoading />;
   }
 
-  if (!data || data.trips_heating + data.trips_cooling + data.trips_off === 0) {
+  // The request failed (data never arrived): say so instead of claiming the period lacks data.
+  if (!data) {
+    return <SectionFailed title="Climate penalty" />;
+  }
+
+  if (data.trips_heating + data.trips_cooling + data.trips_off === 0) {
     return <SectionCollapsed title="Climate penalty" needs="trips with a recorded climate state and outside temperature in this period" />;
   }
 

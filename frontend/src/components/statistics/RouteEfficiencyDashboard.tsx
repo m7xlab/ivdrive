@@ -4,7 +4,7 @@ import { useState, useEffect } from "react";
 import { api } from "@/lib/api";
 import { Map } from "lucide-react";
 import { Panel, PanelLoading } from "@/components/ui/Panel";
-import { SectionCollapsed } from "./StatSection";
+import { SectionCollapsed, SectionFailed } from "./StatSection";
 import { axisLabel, chartAxis, chartBarTooltip, chartGrid, chartValueAxis, seriesMotion } from "@/lib/chartTheme";
 import { usePrefersReducedMotion } from "@/lib/hooks/use-reduced-motion";
 import {
@@ -66,7 +66,12 @@ export function RouteEfficiencyDashboard({ vehicleId, dateRange }: { vehicleId: 
     return <PanelLoading />;
   }
 
-  if (!data || data.routes.length === 0) {
+  // The request failed (data never arrived): say so instead of claiming the period lacks data.
+  if (!data) {
+    return <SectionFailed title="Route efficiency" />;
+  }
+
+  if (data.routes.length === 0) {
     return <SectionCollapsed title="Route efficiency" needs="repeated trips between the same places in this period" />;
   }
 
