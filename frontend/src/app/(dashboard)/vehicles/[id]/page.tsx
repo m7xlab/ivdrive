@@ -146,6 +146,7 @@ import { describeCostBasis, formatHours, kpiText, overviewVisibility, visibleNot
 import { VehicleCarousel } from "@/components/vehicle/VehicleCarousel";
 
 import { CommandsPanel } from "@/components/vehicle/CommandsPanel";
+import { CapabilitiesConsole } from "@/components/vehicle/CapabilitiesConsole";
 import { useMounted } from "@/lib/hooks/use-mounted";
 
 
@@ -1669,56 +1670,8 @@ export default function VehicleDetailPage() {
 
 
 
-            {/* Capabilities Panel: what needs attention first, the rest as compact chips. Fifty cards that
-                all said "Enabled and active" buried the one that was not. */}
-            {vehicle.capabilities && vehicle.capabilities.length > 0 && (() => {
-              const caps = vehicle.capabilities.map((cap) => ({
-                id: cap.id,
-                name: cap.id.replace(/_/g, " ").toLowerCase(),
-                ok: !cap.statuses || cap.statuses.length === 0,
-              }));
-              const attention = caps.filter((c) => !c.ok);
-              const active = caps.filter((c) => c.ok);
-              return (
-                <div className="glass rounded-xl p-5 lg:col-span-2 space-y-4">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-medium text-iv-muted flex items-center gap-2">
-                      <Cpu size={14} /> Features & Capabilities
-                    </h3>
-                    <span className="text-xs text-iv-muted tabular-nums">{active.length} of {caps.length} active</span>
-                  </div>
-                  {attention.length > 0 && (
-                    <div className="space-y-2">
-                      <p className="text-[11px] font-semibold uppercase tracking-wider text-iv-warning">Needs attention</p>
-                      <div className="flex flex-wrap gap-2">
-                        {attention.map((c) => (
-                          <span key={c.id} className="inline-flex items-center gap-1.5 rounded-full border border-iv-warning/30 bg-iv-warning/10 px-3 py-1 text-xs capitalize text-iv-text" title="Status conditional or requires attention">
-                            <span className="h-1.5 w-1.5 rounded-full bg-iv-warning" />
-                            {c.name}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                  {active.length > 0 && (
-                  <details className="group">
-                    <summary className="cursor-pointer list-none text-xs text-iv-muted hover:text-iv-text select-none">
-                      <span className="group-open:hidden">Show all {active.length} active features</span>
-                      <span className="hidden group-open:inline">Hide active features</span>
-                    </summary>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      {active.map((c) => (
-                        <span key={c.id} className="inline-flex items-center gap-1.5 rounded-full border border-iv-border/60 bg-iv-surface px-3 py-1 text-xs capitalize text-iv-text">
-                          <CheckCircle2 size={12} className="text-iv-green" />
-                          {c.name}
-                        </span>
-                      ))}
-                    </div>
-                  </details>
-                  )}
-                </div>
-              );
-            })()}
+            {/* Features & Capabilities: every feature at once, as a console (see CapabilitiesConsole). */}
+            <CapabilitiesConsole capabilities={vehicle.capabilities} className="lg:col-span-2" />
 
           </div>
 
