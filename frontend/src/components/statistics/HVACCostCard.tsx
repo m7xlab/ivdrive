@@ -35,22 +35,29 @@ export function hvacTopMetric(data: HVACCostResponse | null | undefined): HVACMe
  * Loads the HVAC cost once per vehicle (GET /analytics/hvac-cost, unchanged) and returns its top
  * band, so the page can leave the card out when there is nothing to show. Nothing is fetched until
  * `enabled` (the Statistics tab is open), as before when the card fetched on mount.
+ *
+ * A failed request is not cached: `failed` is set so the page can say so (a load error is not
+ * "no data"), and the next time the tab opens it is tried again.
  */
-export function useHVACTopMetric(vehicleId: string, enabled = true): { loading: boolean; metric: HVACMetric | null } {
-  const [state, setState] = useState<{ metric: HVACMetric | null; id: string | null }>({ metric: null, id: null });
-  const fetched = state.id === vehicleId;
+export function useHVACTopMetric(
+  vehicleId: string,
+  enabled = true,
+): { loading: boolean; failed: boolean; metric: HVACMetric | null } {
+  const [state, setState] = useState<{ metric: HVACMetric | null; id: string | null; failed: boolean }>({ metric: null, id: null, failed: false });
+  const settled = state.id === vehicleId;
+  const fetched = settled && !state.failed;
   useEffect(() => {
     if (!enabled || fetched) return;
     let alive = true;
     api.getHVACCost(vehicleId)
-      .then((res: HVACCostResponse) => { if (alive) setState({ metric: hvacTopMetric(res), id: vehicleId }); })
+      .then((res: HVACCostResponse) => { if (alive) setState({ metric: hvacTopMetric(res), id: vehicleId, failed: false }); })
       .catch((err: unknown) => {
         console.error("Failed to fetch HVAC cost", err);
-        if (alive) setState({ metric: null, id: vehicleId });
+        if (alive) setState({ metric: null, id: vehicleId, failed: true });
       });
     return () => { alive = false; };
   }, [vehicleId, enabled, fetched]);
-  return fetched ? { loading: false, metric: state.metric } : { loading: true, metric: null };
+  return settled ? { loading: false, failed: state.failed, metric: state.metric } : { loading: true, failed: false, metric: null };
 }
 
 /** The HVAC cost of the costliest temperature band. Rendered only when there is such a band. */

@@ -1953,12 +1953,19 @@ export default function VehicleDetailPage() {
               {!a && !loading && (
                 <span className="text-xs text-iv-warning">analytics could not be loaded</span>
               )}
+              {hvac.failed && (
+                <span className="text-xs text-iv-warning" data-testid="hvac-load-failed">HVAC cost could not be loaded</span>
+              )}
             </div>
 
             <OverviewSection id="driving" title="Driving" cols={KPI_COLS} cards={shown(driving)} />
             <OverviewSection id="charging" title="Charging" cols={KPI_COLS} cards={shown(charging)} />
             <OverviewSection id="economy" title="Efficiency & economy" cols={KPI_COLS} cards={shown(economy)} />
-            <OverviewSection id="details" title="Details" cols={DETAIL_COLS} cards={shown(details)} />
+            {/* Laid out once the HVAC request has settled, so the group's spans are computed for its
+                final set of cards and never re-size after the first paint. */}
+            {!hvac.loading && (
+              <OverviewSection id="details" title="Details" cols={DETAIL_COLS} cards={shown(details)} />
+            )}
 
             {notes.length > 0 && (
               <div className="text-[11px] text-iv-muted" data-testid="analytics-notes">

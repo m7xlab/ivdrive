@@ -16,7 +16,8 @@ vi.mock("@/lib/api", () => ({ api: { getHVACCost: vi.fn() } }));
 
 import { KpiCard } from "@/components/statistics/KpiCard";
 import { ChargingMixCard, ColdWeatherCard, OverviewSection, TripTypesCard } from "@/components/statistics/OverviewDetailCards";
-import { HVACCostCard, hvacTopMetric, type HVACMetric } from "@/components/statistics/HVACCostCard";
+import { HVACCostCard, hvacTopMetric, useHVACTopMetric, type HVACMetric } from "@/components/statistics/HVACCostCard";
+import { api } from "@/lib/api";
 import { StatCard } from "@/components/ui/StatCard";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -138,6 +139,77 @@ describe("detail cards", () => {
       summary: "",
     });
     expect(top?.band).toBe("<-10°C");
+  });
+});
+
+describe("useHVACTopMetric", () => {
+  const getHVACCost = api.getHVACCost as unknown as ReturnType<typeof vi.fn>;
+  const ok = { metrics: [metric()], reference_band: "", reference_kwh_100km: 18, summary: "" };
+  let seen: ReturnType<typeof useHVACTopMetric>[] = [];
+
+  function Probe({ id, enabled }: { id: string; enabled: boolean }) {
+    seen.push(useHVACTopMetric(id, enabled));
+    return null;
+  }
+  const last = () => seen[seen.length - 1];
+  const flush = async () => {
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  };
+
+  beforeEach(() => {
+    seen = [];
+    getHVACCost.mockReset();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.mocked(console.error).mockRestore();
+  });
+
+  it("does not fetch until the tab is open, then fetches once per vehicle", async () => {
+    getHVACCost.mockResolvedValue(ok);
+    render(<Probe id="v1" enabled={false} />);
+    await flush();
+    expect(getHVACCost).not.toHaveBeenCalled();
+    expect(last()).toEqual({ loading: true, failed: false, metric: null });
+
+    render(<Probe id="v1" enabled />);
+    await flush();
+    expect(getHVACCost).toHaveBeenCalledTimes(1);
+    expect(last().loading).toBe(false);
+    expect(last().metric?.band).toBe("-10-0°C");
+
+    // Closing and reopening the tab does not fetch the same vehicle again.
+    render(<Probe id="v1" enabled={false} />);
+    render(<Probe id="v1" enabled />);
+    await flush();
+    expect(getHVACCost).toHaveBeenCalledTimes(1);
+
+    render(<Probe id="v2" enabled />);
+    expect(last().loading).toBe(true);
+    await flush();
+    expect(getHVACCost).toHaveBeenCalledTimes(2);
+    expect(getHVACCost).toHaveBeenLastCalledWith("v2");
+  });
+
+  it("reports a failed request, does not cache it, and retries when the tab opens again", async () => {
+    getHVACCost.mockRejectedValueOnce(new Error("503"));
+    render(<Probe id="v1" enabled />);
+    await flush();
+    expect(last()).toEqual({ loading: false, failed: true, metric: null });
+    // No retry loop while the tab stays open.
+    await flush();
+    expect(getHVACCost).toHaveBeenCalledTimes(1);
+
+    getHVACCost.mockResolvedValueOnce(ok);
+    render(<Probe id="v1" enabled={false} />);
+    render(<Probe id="v1" enabled />);
+    await flush();
+    expect(getHVACCost).toHaveBeenCalledTimes(2);
+    expect(last().failed).toBe(false);
+    expect(last().metric?.band).toBe("-10-0°C");
   });
 });
 
