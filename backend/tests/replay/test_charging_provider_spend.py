@@ -72,7 +72,32 @@ async def test_period_override_and_all_time_window(replay_sessionmaker, vehicle_
                (_at(6, 5), "ProviderA", 20.0, 8.0, "DC"))
     async with replay_sessionmaker() as s:
         all_time = await get_charging_economics(vehicle_id, s, user, None, None)
-        weekly = await get_charging_economics(vehicle_id, s, user, None, None, "month")
+        monthly = await get_charging_economics(vehicle_id, s, user, None, None, "month")
     assert all_time.provider_period_unit == "week"                  # Jan..Jun spans ~5 months
-    assert [p.period for p in weekly.provider_periods] == ["2026-01-01", "2026-06-01"]
-    assert weekly.by_provider[0].total_paid == 18.0
+    assert [p.period for p in monthly.provider_periods] == ["2026-01-01", "2026-06-01"]
+    assert monthly.by_provider[0].total_paid == 18.0
+
+
+@pytest.mark.asyncio
+async def test_a_plan_allocated_session_counts_as_priced_spend(replay_sessionmaker, vehicle_id):
+    """No receipt, but a plan with a per-kWh price: the plan cost is real spend (review of #288)."""
+    from decimal import Decimal
+
+    from app.models.charging_plan import UserChargingPlan
+
+    user = await _owner(replay_sessionmaker, vehicle_id)
+    async with replay_sessionmaker() as s:
+        plan = UserChargingPlan(user_id=user.id, name="Home tariff", plan_type="home", price_per_kwh_eur=Decimal("0.1500"))
+        s.add(plan)
+        await s.flush()
+        s.add(ChargingSession(user_vehicle_id=vehicle_id, session_start=_at(3, 4), session_end=_at(3, 4), energy_kwh=40.0,
+                              base_cost_eur=4.0, provider_name="Home", charging_type="AC", charging_plan_id=plan.id))
+        s.add(ChargingSession(user_vehicle_id=vehicle_id, session_start=_at(3, 6), session_end=_at(3, 6), energy_kwh=20.0,
+                              base_cost_eur=2.0, provider_name="Home", charging_type="AC"))   # grid fallback only
+        await s.commit()
+    async with replay_sessionmaker() as s:
+        econ = await get_charging_economics(vehicle_id, s, user, date(2026, 3, 1), date(2026, 3, 31))
+    [home] = econ.by_provider
+    assert {r.cost_basis for r in econ.sessions} == {"plan", "none"}
+    assert (home.sessions_count, home.priced_sessions, home.priced_kwh, home.total_paid) == (2, 1, 40.0, 6.0)
+    assert home.avg_eur_per_kwh == 0.15

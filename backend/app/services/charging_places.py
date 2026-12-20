@@ -34,6 +34,7 @@ POSITION_WINDOW = timedelta(minutes=10)
 COST_BASIS_RECEIPT = "receipt"
 COST_BASIS_PLACE = "place_tariff"
 COST_BASIS_NONE = "none"
+COST_BASIS_PLAN = "plan"           # set by charging-economics from a plan allocation
 
 
 def _f(value: Any) -> float | None:

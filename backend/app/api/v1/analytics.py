@@ -36,6 +36,7 @@ from app.services.charging_providers import (
 from app.services.charging_places import (
     COST_BASIS_NONE,
     COST_BASIS_PLACE,
+    COST_BASIS_PLAN,
     COST_BASIS_RECEIPT,
     load_user_geofences_by_id,
     place_fields,
@@ -2253,14 +2254,14 @@ async def get_charging_economics(
         place_basis, place_cost = session_cost(s, place)
         # Precedence: plan allocation > receipt > place tariff (#188) > grid-average fallback.
         if alloc.get("plan_cost_eur") is not None:
-            paid, cost_basis = float(alloc["plan_cost_eur"]), "plan"
+            paid, cost_basis = float(alloc["plan_cost_eur"]), COST_BASIS_PLAN
         elif place_basis == COST_BASIS_RECEIPT:
             paid, cost_basis = float(place_cost), COST_BASIS_RECEIPT
         elif place_basis == COST_BASIS_PLACE:
             paid, cost_basis = float(place_cost), COST_BASIS_PLACE
         else:
             paid, cost_basis = float(s.base_cost_eur or 0.0), COST_BASIS_NONE
-        if cost_basis in ("plan", COST_BASIS_RECEIPT):
+        if cost_basis in (COST_BASIS_PLAN, COST_BASIS_RECEIPT):
             kwh_split["priced_kwh"] += energy
         elif cost_basis == COST_BASIS_PLACE:
             kwh_split["estimated_kwh"] += energy
@@ -2308,7 +2309,7 @@ async def get_charging_economics(
         provider_rows.append(ProviderSession(
             provider_name=s.provider_name,
             energy_kwh=energy,
-            paid_eur=paid if cost_basis in ("plan", COST_BASIS_RECEIPT) else None,
+            paid_eur=paid if cost_basis in (COST_BASIS_PLAN, COST_BASIS_RECEIPT) else None,
             charging_type=s.charging_type,
             session_start=s.session_start,
         ))
