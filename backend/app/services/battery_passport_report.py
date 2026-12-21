@@ -104,8 +104,9 @@ class ChargingProfile:
     sessions: int = 0
     ac_sessions: int = 0
     dc_sessions: int = 0
-    ac_kwh: float = 0.0
-    dc_kwh: float = 0.0
+    # None when no session of that type reported its energy: unknown, not 0 kWh.
+    ac_kwh: float | None = None
+    dc_kwh: float | None = None
     avg_power_kw: float | None = None
     ac_avg_kw: float | None = None
     dc_avg_kw: float | None = None
@@ -115,8 +116,11 @@ class ChargingProfile:
     habit_score: float | None = None
 
     @property
-    def total_kwh(self) -> float:
-        return self.ac_kwh + self.dc_kwh
+    def total_kwh(self) -> float | None:
+        """Energy of the sessions that reported it; None when none did."""
+        if self.ac_kwh is None and self.dc_kwh is None:
+            return None
+        return (self.ac_kwh or 0.0) + (self.dc_kwh or 0.0)
 
 
 @dataclass
@@ -186,6 +190,10 @@ def _f(v: Any) -> float | None:
 
 def fmt_pct(v: float | None, digits: int = 1) -> str:
     return "n/a" if v is None else f"{v:.{digits}f} %"
+
+
+def fmt_kwh(v: float | None, digits: int = 1) -> str:
+    return "n/a" if v is None else f"{v:,.{digits}f} kWh"
 
 
 def fmt_km(v: float | None) -> str:
@@ -310,7 +318,7 @@ def charging_profile(sessions: Iterable[Mapping[str, Any]]) -> ChargingProfile:
     Average power only counts sessions with both energy and a duration.
     """
     p = ChargingProfile()
-    energy_by = {"AC": 0.0, "DC": 0.0}
+    energy_by: dict[str, float | None] = {"AC": None, "DC": None}   # None until a session reports energy
     timed = {"AC": [0.0, 0.0], "DC": [0.0, 0.0]}     # kWh, hours
     for s in sessions:
         kind = str(s.get("charging_type") or "").upper()
@@ -321,10 +329,11 @@ def charging_profile(sessions: Iterable[Mapping[str, Any]]) -> ChargingProfile:
             p.ac_sessions += 1
         else:
             p.dc_sessions += 1
-        kwh = _f(s.get("energy_kwh")) or 0.0
-        energy_by[kind] += max(0.0, kwh)
+        kwh = _f(s.get("energy_kwh"))
+        if kwh is not None:
+            energy_by[kind] = (energy_by[kind] or 0.0) + max(0.0, kwh)
         hours = _f(s.get("hours"))
-        if kwh > 0 and hours and hours > 0:
+        if kwh is not None and kwh > 0 and hours and hours > 0:
             timed[kind][0] += kwh
             timed[kind][1] += hours
         end_level = _f(s.get("end_level"))
@@ -333,7 +342,8 @@ def charging_profile(sessions: Iterable[Mapping[str, Any]]) -> ChargingProfile:
             p.high_soc_sessions += 1
         if start_level is not None and start_level <= LOW_SOC_PCT:
             p.deep_discharge_sessions += 1
-    p.ac_kwh, p.dc_kwh = round(energy_by["AC"], 2), round(energy_by["DC"], 2)
+    p.ac_kwh = round(energy_by["AC"], 2) if energy_by["AC"] is not None else None
+    p.dc_kwh = round(energy_by["DC"], 2) if energy_by["DC"] is not None else None
     for kind in ("AC", "DC"):
         kwh, hours = timed[kind]
         if hours > 0:
@@ -432,6 +442,9 @@ def build_passport_view(data: Mapping[str, Any], *, now: datetime | None = None,
     now = now or datetime.now(timezone.utc)
     meta = data["meta"]
     latest = data["latest"]
+    if not latest or latest.get("soh_pct") is None:
+        # The loader already maps a NULL combined result to latest=None; callers check that first.
+        raise ValueError("no combined SoH result to report")
     soh = float(latest["soh_pct"])
     factory_kwh = _f(meta.get("battery_capacity_kwh"))
     est_kwh = _f(latest.get("estimated_kwh"))
@@ -542,7 +555,8 @@ def _sessions_from_habit(habit: Iterable[Mapping[str, Any]]) -> list[dict[str, A
     out: list[dict[str, Any]] = []
     for r in habit:
         n = int(r.get("n") or 0)
-        kwh = (_f(r.get("total_kwh")) or 0.0) / n if n else 0.0
+        total = _f(r.get("total_kwh"))
+        kwh = total / n if (n and total is not None) else None
         out.extend({"charging_type": r.get("charging_type"), "energy_kwh": kwh} for _ in range(n))
     return out
 
@@ -1177,9 +1191,10 @@ def _charging_card(pdf: _PassportPDF, y: float) -> float:
         pdf.text_at(mx, top, mw, "No sessions recorded", 8, bold=True, color=SOFT)
     stats = [
         ("Sessions", f"{c.sessions}"),
-        ("Energy added", f"{c.total_kwh:,.1f} kWh"),
+        ("Energy added", fmt_kwh(c.total_kwh, 1)),
         ("Avg power", f"{c.avg_power_kw:.1f} kW" if c.avg_power_kw else "n/a"),
-        ("AC / DC energy", f"{c.ac_kwh:,.0f} / {c.dc_kwh:,.0f} kWh"),
+        ("AC / DC energy", "n/a" if c.total_kwh is None else
+         f"{'-' if c.ac_kwh is None else f'{c.ac_kwh:,.0f}'} / {'-' if c.dc_kwh is None else f'{c.dc_kwh:,.0f}'} kWh"),
     ]
     if c.ac_avg_kw or c.dc_avg_kw:
         stats[2] = ("Avg power AC / DC",
@@ -1770,7 +1785,7 @@ def render_passport_email(view: PassportView, *, with_ring_gif: bool = True) -> 
         )
     else:
         split = f'<div style="font-size:13px;color:{_E["soft"]};margin-top:8px;">No charging sessions in the last 30 days.</div>'
-    stats = [("Sessions", f"{c.sessions}"), ("Energy", f"{c.total_kwh:,.1f} kWh"),
+    stats = [("Sessions", f"{c.sessions}"), ("Energy", fmt_kwh(c.total_kwh, 1)),
              ("Avg power", f"{c.avg_power_kw:.1f} kW" if c.avg_power_kw else "n/a"),
              ("Habit score", f"{c.habit_score:.1f}/10" if c.habit_score is not None else "n/a")]
     stat_cells = "".join(

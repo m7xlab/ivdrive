@@ -438,3 +438,34 @@ async def test_the_passport_loads_the_methods_charging_and_usage_of_the_month(ap
     assert subject.startswith("Battery health ") and "95.5 %" in subject
     assert "Synthetic anomaly" in body and set(images) == {"soh-ring@ivdrive"}
     assert pdf.startswith(b"%PDF")
+
+
+async def test_one_odometer_reading_in_the_window_is_no_distance_not_zero_km(api, replay_sessionmaker):
+    """Review of #293: MAX - MIN over a single reading gave 0 km, printed as a measured distance."""
+    _su, _plain, ctx = api
+    vid = ctx["vehicle_id"]
+    await _store_combined(replay_sessionmaker, vid, 95.0, "medium")
+    async with replay_sessionmaker() as s:
+        await s.execute(text("""
+            INSERT INTO odometer_readings (user_vehicle_id, captured_at, mileage_in_km)
+            VALUES (CAST(:vid AS uuid), NOW() - INTERVAL '2 days', 12000),
+                   (CAST(:vid AS uuid), NOW() - INTERVAL '50 days', 11000)
+        """), {"vid": vid})
+        await s.commit()
+        data = await battery_passport._load_passport_data(vid, s)
+    assert data["odo_km"] == 12000 and data["usage"]["km_last_30d"] is None
+
+
+async def test_a_combined_result_without_a_value_renders_the_no_data_report(api, replay_sessionmaker):
+    """Review of #293: a stored combined row with soh_pct NULL ("no method had a result") must give the
+    no-data report, not a TypeError in the monthly job or the admin generators."""
+    _su, _plain, ctx = api
+    vid = ctx["vehicle_id"]
+    await _store_combined(replay_sessionmaker, vid, None, "low")
+    async with replay_sessionmaker() as s:
+        subject, body, images = await battery_passport.generate_passport_email(vid, s)
+        _, html_only = await battery_passport.generate_passport_html(vid, db=s)
+        pdf = await battery_passport.generate_passport_pdf(vid, s)
+    assert "No battery health data available yet" in body and images == {}
+    assert "No battery health data available yet" in html_only
+    assert pdf.startswith(b"%PDF")

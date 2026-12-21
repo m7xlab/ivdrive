@@ -143,6 +143,32 @@ def test_charging_tips_without_sessions_and_for_gentle_charging():
     assert len(tips) == 2 and "gentle" in tips[0]
 
 
+def test_sessions_without_an_energy_reading_are_unknown_not_zero_kwh():
+    """Review of #293: a NULL energy_kwh was summed as 0 and printed as "0.0 kWh"."""
+    unknown = r.charging_profile([{"charging_type": "AC", "energy_kwh": None, "hours": 5}] * 3)
+    assert unknown.sessions == 3 and unknown.ac_kwh is None and unknown.dc_kwh is None
+    assert unknown.total_kwh is None and unknown.avg_power_kw is None
+    mixed = r.charging_profile([{"charging_type": "AC", "energy_kwh": None},
+                                {"charging_type": "DC", "energy_kwh": 30.0, "hours": 0.5}])
+    assert mixed.ac_kwh is None and mixed.dc_kwh == 30.0 and mixed.total_kwh == 30.0
+
+    data = _data(1, rich=False)
+    data["charging_sessions"] = [{"charging_type": "AC", "energy_kwh": None, "start_level": 40, "end_level": 80}]
+    view = r.build_passport_view(data, now=NOW)
+    drawn = r.build_passport_pdf(view).drawn_text
+    energy = drawn[drawn.index("ENERGY ADDED") + 1]
+    assert energy == "n/a" and "0.0 kWh" not in drawn
+    _, body = r.render_passport_email(view)
+    assert "0.0 kWh" not in body and re.search(r">Energy</div><div[^>]*>n/a<", body)
+
+
+def test_the_view_refuses_a_missing_soh_instead_of_crashing_on_float():
+    data = _data(1)
+    data["latest"]["soh_pct"] = None
+    with pytest.raises(ValueError, match="no combined SoH"):
+        r.build_passport_view(data, now=NOW)
+
+
 def test_method_rows_split_results_from_methods_still_collecting():
     rows, waiting = r.method_rows([
         {"method": "combined", "soh_pct": 95.0},

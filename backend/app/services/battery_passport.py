@@ -404,7 +404,8 @@ async def _load_passport_data_with(db: AsyncSession, vehicle_id: str) -> dict | 
 
     usage = (await db.execute(text("""
         SELECT
-          (SELECT MAX(mileage_in_km) - MIN(mileage_in_km) FROM odometer_readings
+          -- one reading in the window says nothing about the distance: NULL, not 0 km
+          (SELECT CASE WHEN COUNT(*) > 1 THEN MAX(mileage_in_km) - MIN(mileage_in_km) END FROM odometer_readings
             WHERE user_vehicle_id = :vid AND captured_at >= NOW() - INTERVAL '30 days') AS km_last_30d,
           (SELECT SUM(kwh_consumed) / NULLIF(SUM(distance_km), 0) * 100 FROM trips
             WHERE user_vehicle_id = :vid AND start_date >= NOW() - INTERVAL '30 days'
@@ -447,7 +448,7 @@ async def generate_passport_email(
     if data is None:
         raise ValueError(f"vehicle {vehicle_id} not found")
     meta = data["meta"]
-    if not data["latest"]:
+    if not data["latest"] or data["latest"].get("soh_pct") is None:
         name = meta["vehicle_name"] or "your vehicle"
         return (
             f"Battery report: {name}",
@@ -537,7 +538,7 @@ async def generate_passport_pdf(vehicle_id: str, db: AsyncSession | None = None,
     data = await _load_passport_data(vehicle_id, db)
     if data is None:
         return _minimal_pdf("Vehicle not found.")
-    if not data["meta"] or not data["latest"]:
+    if not data["meta"] or not data["latest"] or data["latest"].get("soh_pct") is None:
         return _minimal_pdf("No battery health data available yet.")
     view = build_passport_view(data, now=now, app_base_url=settings.app_base_url)
     return render_passport_pdf(view)
