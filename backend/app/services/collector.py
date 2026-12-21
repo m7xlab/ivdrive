@@ -384,9 +384,9 @@ class DataCollector:
         """Drop the vehicle's job for good: its MyŠkoda Login is dead and no Public API key takes over.
         Only a successful Reconnect (vehicle_linked) or a usable key (next DB sync) registers it again."""
         already_logged = user_vehicle_id in self._suspended_logged
-        self.unregister_vehicle(user_vehicle_id)
+        self.unregister_vehicle(user_vehicle_id)  # also clears the log-once entry: put it back
+        self._suspended_logged.add(user_vehicle_id)
         if not already_logged:
-            self._suspended_logged.add(user_vehicle_id)
             logger.info(
                 "SUSPENDED vehicle %s: MyŠkoda login %s, no usable public API key; "
                 "no sync until the owner reconnects",

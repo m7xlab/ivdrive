@@ -318,7 +318,8 @@ def test_suspended_log_state_is_dropped_with_the_vehicle(monkeypatch, caplog):
     vid, cs = uuid.uuid4(), _cs()
     caplog.set_level("INFO", logger=collector_mod.logger.name)
     dc.suspend_vehicle(vid, cs)
-    dc.suspend_vehicle(vid, cs)   # the 90 s DB sync calls it again
+    for _ in range(4):
+        dc.suspend_vehicle(vid, cs)   # the 90 s DB sync calls it again and again
     assert sum("SUSPENDED" in r.getMessage() for r in caplog.records) == 1
     dc.unregister_vehicle(vid)
     assert vid not in dc._suspended_logged

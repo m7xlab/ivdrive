@@ -160,7 +160,9 @@ async def test_a_successful_reconnect_registers_the_suspended_vehicle_again(api,
                      json={"skoda_username": "driver@example.com", "skoda_password": "secret-pass"},
                      headers={"X-CSRF-Token": csrf} if csrf else {})
     assert r.status_code == 200, r.text
-    assert events == [("vehicle_linked", str(vid), 900, True), ("vehicle_refresh", str(vid))]
+    # Refresh first (review of #292): if the link publish then fails, the queued refresh still collects
+    # and the 90 s DB sync registers the car, instead of a job whose first run is an interval away.
+    assert events == [("vehicle_refresh", str(vid)), ("vehicle_linked", str(vid), 900, True)]
     async with sm() as s:
         cs = (await s.execute(select(ConnectorSession).where(ConnectorSession.user_vehicle_id == vid))).scalar_one()
         assert cs.status == "active"
