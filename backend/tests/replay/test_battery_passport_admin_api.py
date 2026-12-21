@@ -263,6 +263,11 @@ async def test_test_report_goes_to_the_admin_is_marked_as_a_test_and_does_not_us
     assert subject.startswith("[TEST]") and "Enyaq" in subject and msg["To"] == ctx["admin_email"]
     parts = {p.get_content_type() for p in msg.walk()}
     assert "application/pdf" in parts and "text/html" in parts
+    # the hero ring is an inline GIF the HTML references by Content-ID
+    assert {"multipart/related", "image/gif"} <= parts
+    gif = next(p for p in msg.walk() if p.get_content_type() == "image/gif")
+    html_part = next(p for p in msg.walk() if p.get_content_type() == "text/html").get_payload(decode=True).decode()
+    assert f'cid:{gif["Content-ID"].strip("<>")}' in html_part
     pdf = next(p for p in msg.walk() if p.get_content_type() == "application/pdf").get_payload(decode=True)
     assert pdf.startswith(b"%PDF") and body["delivery"]["pdf_size_bytes"] == len(pdf)
 
@@ -330,7 +335,7 @@ async def test_the_report_reads_the_v2_combined_result_not_the_ops_aggregate(api
     async with replay_sessionmaker() as s:
         subject, html = await battery_passport.generate_passport_html(vid, db=s)
         pdf = await battery_passport.generate_passport_pdf(vid, db=s)
-    assert "95.1%" in html and "99.5%" not in html and "Enyaq" in subject
+    assert "95.1 %" in subject and "95.1<span" in html and "99.5" not in html and "Enyaq" in subject
     assert pdf.startswith(b"%PDF") and len(pdf) > 1000
 
 
@@ -374,3 +379,93 @@ async def test_a_user_without_a_vehicle_keeps_their_override_in_the_users_list(a
     assert row["user_vehicle_id"] is None
     assert row["tier_override"] == "plus" and row["note"] == "no car yet" and row["has_override"] is True
     assert row["effective_tier"] == "plus"
+
+
+async def test_the_passport_loads_the_methods_charging_and_usage_of_the_month(api, replay_sessionmaker):
+    """The redesigned Passport reads the per-method rows of the latest run, the last 30 days of charging,
+    the km driven and the consumption. Synthetic rows only."""
+    _su, _plain, ctx = api
+    vid = ctx["vehicle_id"]
+    now = datetime.now(timezone.utc)
+    async with replay_sessionmaker() as s:
+        s.add(BatteryHealthAnalytics(user_vehicle_id=uuid.UUID(vid), computed_at=now, method="combined", soh_pct=95.5,
+                                     confidence="medium", sample_count=40,
+                                     extra_json={"lookback_days": 365, "anomalies": ["Synthetic anomaly"]}))
+        s.add(BatteryHealthAnalytics(user_vehicle_id=uuid.UUID(vid), computed_at=now, method="cell_imbalance",
+                                     soh_pct=96.0, confidence="high", sample_count=2400,
+                                     extra_json={"median_imbalance_mv": 11.4}))
+        s.add(BatteryHealthAnalytics(user_vehicle_id=uuid.UUID(vid), computed_at=now, method="throughput",
+                                     soh_pct=None, confidence="low", sample_count=0,
+                                     inputs_json={"reason": "no charging energy recorded in lookback window"}))
+        # an older run's method row must not leak into this month's scorecard
+        s.add(BatteryHealthAnalytics(user_vehicle_id=uuid.UUID(vid), computed_at=now - timedelta(days=3),
+                                     method="tesla_capacity", soh_pct=90.0, confidence="low", sample_count=2))
+        params = {"vid": vid}
+        await s.execute(text("""
+            INSERT INTO charging_sessions (user_vehicle_id, session_start, session_end, start_level, end_level,
+                                           charging_type, energy_kwh, place_manual)
+            VALUES (CAST(:vid AS uuid), NOW() - INTERVAL '3 days', NOW() - INTERVAL '3 days' + INTERVAL '30 minutes',
+                    20, 92, 'DC', 40, false),
+                   (CAST(:vid AS uuid), NOW() - INTERVAL '2 days', NOW() - INTERVAL '2 days' + INTERVAL '4 hours',
+                    40, 80, 'AC', 30, false),
+                   (CAST(:vid AS uuid), NOW() - INTERVAL '60 days', NOW() - INTERVAL '60 days' + INTERVAL '1 hour',
+                    10, 90, 'DC', 50, false)
+        """), params)
+        await s.execute(text("""
+            INSERT INTO odometer_readings (user_vehicle_id, captured_at, mileage_in_km)
+            VALUES (CAST(:vid AS uuid), NOW() - INTERVAL '20 days', 10000),
+                   (CAST(:vid AS uuid), NOW() - INTERVAL '1 day', 11200),
+                   (CAST(:vid AS uuid), NOW() - INTERVAL '90 days', 8000)
+        """), params)
+        await s.execute(text("""
+            INSERT INTO trips (user_vehicle_id, start_date, distance_km, kwh_consumed, manually_edited)
+            VALUES (CAST(:vid AS uuid), NOW() - INTERVAL '5 days', 100, 17, false),
+                   (CAST(:vid AS uuid), NOW() - INTERVAL '4 days', 100, 19, false)
+        """), params)
+        await s.commit()
+
+    async with replay_sessionmaker() as s:
+        data = await battery_passport._load_passport_data(vid, s)
+        subject, body, images = await battery_passport.generate_passport_email(vid, s)
+        pdf = await battery_passport.generate_passport_pdf(vid, s)
+    assert sorted(m["method"] for m in data["methods"]) == ["cell_imbalance", "throughput"]
+    assert data["anomalies"] == ["Synthetic anomaly"]
+    assert len(data["charging_sessions"]) == 2                                   # the 60-day-old one is out
+    dc = next(x for x in data["charging_sessions"] if x["charging_type"] == "DC")
+    assert dc["hours"] == pytest.approx(0.5) and dc["end_level"] == 92
+    assert data["usage"]["km_last_30d"] == 1200 and data["usage"]["consumption_kwh_100km"] == pytest.approx(18.0)
+    assert data["odo_km"] == 11200
+    assert subject.startswith("Battery health ") and "95.5 %" in subject
+    assert "Synthetic anomaly" in body and set(images) == {"soh-ring@ivdrive"}
+    assert pdf.startswith(b"%PDF")
+
+
+async def test_one_odometer_reading_in_the_window_is_no_distance_not_zero_km(api, replay_sessionmaker):
+    """Review of #293: MAX - MIN over a single reading gave 0 km, printed as a measured distance."""
+    _su, _plain, ctx = api
+    vid = ctx["vehicle_id"]
+    await _store_combined(replay_sessionmaker, vid, 95.0, "medium")
+    async with replay_sessionmaker() as s:
+        await s.execute(text("""
+            INSERT INTO odometer_readings (user_vehicle_id, captured_at, mileage_in_km)
+            VALUES (CAST(:vid AS uuid), NOW() - INTERVAL '2 days', 12000),
+                   (CAST(:vid AS uuid), NOW() - INTERVAL '50 days', 11000)
+        """), {"vid": vid})
+        await s.commit()
+        data = await battery_passport._load_passport_data(vid, s)
+    assert data["odo_km"] == 12000 and data["usage"]["km_last_30d"] is None
+
+
+async def test_a_combined_result_without_a_value_renders_the_no_data_report(api, replay_sessionmaker):
+    """Review of #293: a stored combined row with soh_pct NULL ("no method had a result") must give the
+    no-data report, not a TypeError in the monthly job or the admin generators."""
+    _su, _plain, ctx = api
+    vid = ctx["vehicle_id"]
+    await _store_combined(replay_sessionmaker, vid, None, "low")
+    async with replay_sessionmaker() as s:
+        subject, body, images = await battery_passport.generate_passport_email(vid, s)
+        _, html_only = await battery_passport.generate_passport_html(vid, db=s)
+        pdf = await battery_passport.generate_passport_pdf(vid, s)
+    assert "No battery health data available yet" in body and images == {}
+    assert "No battery health data available yet" in html_only
+    assert pdf.startswith(b"%PDF")
