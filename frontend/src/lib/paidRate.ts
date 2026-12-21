@@ -29,8 +29,12 @@ type Money = (amountEur: number | null, places?: number) => string;
  */
 function fallbackHint(s: IceTcoRateSummary, goal: string): string {
   const m = s.period_priced_sessions ?? 0;
-  if (m > 0) {
-    return `only ${m} priced charging session${m === 1 ? "" : "s"} in this period, too few to ${goal} (needs 2 covering half the energy)`;
+  if (m === 1) {
+    return `only 1 priced charging session in this period, too few to ${goal} (needs 2 covering half the energy)`;
+  }
+  if (m > 1) {
+    // Enough sessions, so the energy coverage rule failed: say that, never "too few" (review of #290).
+    return `${m} priced charging sessions in this period cover under half of the energy charged, too little to ${goal}`;
   }
   return `add charging prices to ${goal}`;
 }

@@ -23,6 +23,12 @@ describe("savingsRateNote", () => {
     expect(savingsRateNote({ ...thin, electricity_price_eur_kwh: null, electricity_price_source: "unavailable" }, money)).toBe(
       "no electricity price known for your country vs €1.50/L: only 1 priced charging session in this period, too few to compare (needs 2 covering half the energy)",
     );
+    // Enough sessions but under half the energy: the coverage reason, never "too few".
+    const lowCoverage = savingsRateNote({ ...s, priced_sessions: 0, period_priced_sessions: 3, electricity_price_source: "country_average" }, money);
+    expect(lowCoverage).toBe(
+      "country average €0.350/kWh vs €1.50/L: 3 priced charging sessions in this period cover under half of the energy charged, too little to use what you pay",
+    );
+    expect(lowCoverage).not.toContain("too few");
     expect(savingsRateNote({ ...s, period_priced_sessions: 0, electricity_price_source: "country_average" }, money)).toContain(
       "add charging prices to use what you pay",
     );
