@@ -596,7 +596,13 @@ async def reauthenticate_vehicle(
     cs.backoff_until = None
 
     await db.commit()
+    # The collector suspends a car whose Login died (no job, even across restarts). Queue one full
+    # refresh so the owner sees fresh data right away, then register the job again at its normal
+    # interval (its first scheduled run waits one interval; the refresh covers now). Refresh first: if
+    # the link publish fails, the refresh still collects and the 90 s DB sync registers the car.
     await publish_vehicle_refresh(str(vehicle.id))
+    if vehicle.collection_enabled:
+        await publish_vehicle_linked(str(vehicle.id), vehicle.parked_interval_seconds, refresh_queued=True)
     return {
         "status": "success",
         "message": "MyŠkoda login saved and re-authenticated successfully.",

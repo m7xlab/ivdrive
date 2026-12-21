@@ -122,3 +122,56 @@ async def test_a_refused_reconnect_names_the_skoda_reference(api, monkeypatch):
     detail = r.json()["error"]["message"]   # the app's error envelope (main.py http_exception_handler)
     assert "Škoda reference: 18.6f3c1002.1734612345.2a9b3c4d." in detail
     assert "password was not rejected" in detail
+
+
+async def test_a_successful_reconnect_registers_the_suspended_vehicle_again(api, monkeypatch):
+    """A car whose Login died has no collector job, even after a restart. A successful Reconnect
+    publishes vehicle_linked (the collector registers it at its parked interval), then one refresh."""
+    from app.api.v1 import vehicles as vapi
+    from app.services import collector as collector_mod
+
+    class LogsIn:
+        async def login(self, username, password):
+            return {"accessToken": "a", "refreshToken": "r", "expiresIn": 3600}
+
+        async def close(self):
+            pass
+
+    events: list[tuple] = []
+
+    async def linked(vehicle_id, interval, refresh_queued=False):
+        events.append(("vehicle_linked", vehicle_id, interval, refresh_queued))
+
+    async def refresh(vehicle_id):
+        events.append(("vehicle_refresh", vehicle_id))
+
+    monkeypatch.setattr(vapi, "SkodaAuthClient", LogsIn)
+    monkeypatch.setattr(vapi, "publish_vehicle_linked", linked)
+    monkeypatch.setattr(vapi, "publish_vehicle_refresh", refresh)
+    c, vid, sm = api
+    async with sm() as s:
+        s.add(ConnectorSession(user_vehicle_id=vid, status="auth_failed"))
+        veh = await s.get(UserVehicle, vid)
+        veh.collection_enabled, veh.parked_interval_seconds = True, 900
+        await s.commit()
+
+    csrf = c.cookies.get("csrf_token")
+    r = await c.post(f"/api/v1/vehicles/{vid}/reauthenticate",
+                     json={"skoda_username": "driver@example.com", "skoda_password": "secret-pass"},
+                     headers={"X-CSRF-Token": csrf} if csrf else {})
+    assert r.status_code == 200, r.text
+    # Refresh first (review of #292): if the link publish then fails, the queued refresh still collects
+    # and the 90 s DB sync registers the car, instead of a job whose first run is an interval away.
+    assert events == [("vehicle_refresh", str(vid)), ("vehicle_linked", str(vid), 900, True)]
+    async with sm() as s:
+        cs = (await s.execute(select(ConnectorSession).where(ConnectorSession.user_vehicle_id == vid))).scalar_one()
+        assert cs.status == "active"
+
+    # The collector side: the event registers a vehicle it never registered since its restart.
+    dc = collector_mod.DataCollector()
+    added: list[dict] = []
+    dc._scheduler = type("S", (), {"get_job": lambda self, j: None,
+                                   "add_job": lambda self, *a, **k: added.append(k)})()
+    await dc._handle_event({"type": "vehicle_linked", "vehicle_id": str(vid), "interval": 900,
+                            "refresh_queued": True})
+    assert [k["id"] for k in added] == [f"collect_{vid}"] and added[0]["seconds"] == 900
