@@ -40,8 +40,13 @@ from app.services.charging_places import (
     COST_BASIS_RECEIPT,
     load_user_geofences_by_id,
     place_fields,
-    session_cost,
     assign_place_on_close,
+)
+from app.services.paid_rate import (
+    electricity_rate_for_window,
+    is_paid_basis,
+    resolve_session_paid,
+    weighted_paid_rate,
 )
 from app.services.charging_plans import (
     count_overlapping_periods,
@@ -2173,6 +2178,15 @@ class ChargingEconomicsResponse(BaseModel):
     by_provider: list[ChargingEconomicsProviderTotals] = []
     provider_periods: list[ChargingEconomicsProviderPeriod] = []
     provider_period_unit: str = "month"
+    # The overall paid €/kWh, weighted by kWh: rated_paid_eur / rated_kwh over the sessions with a
+    # receipt or plan cost and kWh > 0 (rated_sessions of len(sessions)). None with no such session.
+    # The same figure EV vs ICE prices driving at for the same window (services/paid_rate.py).
+    avg_paid_eur_per_kwh: float | None = None
+    rated_sessions: int = 0
+    rated_kwh: float = 0.0
+    rated_paid_eur: float = 0.0
+    # The user has a charging plan of type "subscription" (the page hides subscription savings otherwise).
+    has_subscription_plan: bool = False
 
 
 @router.get("/{vehicle_id}/analytics/charging-economics", response_model=ChargingEconomicsResponse)
@@ -2254,16 +2268,9 @@ async def get_charging_economics(
         alloc = plan_costs.get(s.id) or {}
         plan = plans_by_id.get(s.charging_plan_id) if s.charging_plan_id else None
         place = places.get(s.geofence_id) if s.geofence_id else None
-        place_basis, place_cost = session_cost(s, place)
         # Precedence: plan allocation > receipt > place tariff (#188) > grid-average fallback.
-        if alloc.get("plan_cost_eur") is not None:
-            paid, cost_basis = float(alloc["plan_cost_eur"]), COST_BASIS_PLAN
-        elif place_basis == COST_BASIS_RECEIPT:
-            paid, cost_basis = float(place_cost), COST_BASIS_RECEIPT
-        elif place_basis == COST_BASIS_PLACE:
-            paid, cost_basis = float(place_cost), COST_BASIS_PLACE
-        else:
-            paid, cost_basis = float(s.base_cost_eur or 0.0), COST_BASIS_NONE
+        # The same rule prices the EV vs ICE rate (services/paid_rate.py), so the two agree.
+        paid, cost_basis = resolve_session_paid(s, alloc, place)
         if cost_basis in (COST_BASIS_PLAN, COST_BASIS_RECEIPT):
             kwh_split["priced_kwh"] += energy
         elif cost_basis == COST_BASIS_PLACE:
@@ -2312,7 +2319,7 @@ async def get_charging_economics(
         provider_rows.append(ProviderSession(
             provider_name=s.provider_name,
             energy_kwh=energy,
-            paid_eur=paid if cost_basis in (COST_BASIS_PLAN, COST_BASIS_RECEIPT) else None,
+            paid_eur=paid if is_paid_basis(cost_basis) else None,
             charging_type=s.charging_type,
             session_start=s.session_start,
         ))
@@ -2394,6 +2401,8 @@ async def get_charging_economics(
         for vals in sorted(place_buckets.values(), key=lambda v: (v["geofence_id"] is None, -v["total_kwh"]))
     ]
     usage_rows = await current_subscription_usage(db, user.id)
+    # The overall paid €/kWh, weighted by kWh: what EV vs ICE uses for the same window.
+    paid_rate = weighted_paid_rate((r.energy_kwh, r.paid_eur) for r in provider_rows)
     period_unit = period or period_unit_for(from_date, to_date, (r.session_start for r in provider_rows if r.session_start))
     try:
         local_tz = ZoneInfo(str(vehicle.home_tz or "Europe/Vilnius"))
@@ -2421,6 +2430,11 @@ async def get_charging_economics(
             ChargingEconomicsProviderPeriod(**row) for row in provider_periods(provider_rows, period_unit, local_tz)
         ],
         provider_period_unit=period_unit,
+        avg_paid_eur_per_kwh=round(paid_rate.eur_per_kwh, 4) if paid_rate.eur_per_kwh is not None else None,
+        rated_sessions=paid_rate.rated_sessions,
+        rated_kwh=round(paid_rate.priced_kwh, 2),
+        rated_paid_eur=round(paid_rate.paid_eur, 2),
+        has_subscription_plan=any(p.plan_type == "subscription" for p in plans),
     )
 
 
@@ -2435,7 +2449,27 @@ async def get_ice_tco(
     from_date: datetime | None = None,
     to_date: datetime | None = None,
 ):
-    """Compare per-trip EV cost vs ICE fuel cost using per-vehicle ice_l_per_100km calibration."""
+    """Compare per-trip EV cost vs ICE fuel cost using per-vehicle ice_l_per_100km calibration.
+
+    Each trip's kwh_consumed is priced at one electricity rate, chosen by services/paid_rate.py:
+    - paid_in_period: the kWh-weighted average the user paid (receipt or plan cost, kWh > 0) over
+      the charging sessions in the same from/to window, when there are at least 2 such sessions
+      and they cover at least half of the window's charged kWh;
+    - paid_last_90_days: otherwise the same average over the 90 days before to_date (or now);
+    - country_average: otherwise the national household price (CountryEconomics), as before;
+    - unavailable: no paid rate and no country price; the EV cost and savings are then None
+      (unknown, never 0), the ICE side is still computed.
+
+    summary.electricity_price_source says which; priced_sessions / priced_kwh are the sessions the
+    rate came from (0 for the country average); charged_energy_kwh / paid_eur are the window's own
+    charged energy and paid total (paid sessions with kWh > 0).
+
+    Simplification: trip kwh_consumed is energy drawn from the battery, while a charging session's
+    kWh (what the paid rate is per) is energy put in, so charging losses are not added on top. The
+    EV cost is "the energy you drove at the price you pay per charged kWh", a slight undercount
+    of the full wall-to-wheel cost. The place charging-loss % is not applied: most sessions are not
+    at a place with a loss set, and the rate already comes from what the receipts say per kWh.
+    """
     vehicle = await get_user_vehicle(user.id, vehicle_id, db)
     cal = _calibration(vehicle)
     ice_l_per_100km = cal["ice_l_per_100km"]
@@ -2444,7 +2478,8 @@ async def get_ice_tco(
 
     from app.models.fuel_price import FuelPrice, CountryEconomics
 
-    elec_price = 0.0
+    # None when the country has no economics row yet: unknown, never 0 €/kWh (review of #290).
+    country_price: float | None = None
     eco_res = await db.execute(
         select(CountryEconomics)
         .where(CountryEconomics.country_code == country_code)
@@ -2453,7 +2488,12 @@ async def get_ice_tco(
     )
     eco = eco_res.scalar_one_or_none()
     if eco and eco.electricity_price_kwh_eur:
-        elec_price = float(eco.electricity_price_kwh_eur)
+        country_price = float(eco.electricity_price_kwh_eur)
+
+    rate, in_period = await electricity_rate_for_window(
+        db, user.id, vehicle_id, from_date, to_date, country_price
+    )
+    elec_price = rate.eur_per_kwh
 
     petrol_price = 1.65
     fuel_res = await db.execute(
@@ -2472,6 +2512,9 @@ async def get_ice_tco(
         Trip.distance_km.is_not(None),
         Trip.distance_km > 1,
         Trip.kwh_consumed.is_not(None),
+        # A trip with distance but 0 kWh has unknown energy, not a free drive: it is left out of
+        # both sides, so it never shows its whole ICE cost as saved (review of #290).
+        Trip.kwh_consumed > 0,
         Trip.start_date.is_not(None)
     )
     if from_date:
@@ -2483,6 +2526,9 @@ async def get_ice_tco(
     res = await db.execute(stmt)
     trips = res.scalars().all()
 
+    def _r(v: float | None, places: int) -> float | None:
+        return round(v, places) if v is not None else None
+
     results = []
     cum_ev = 0.0
     cum_ice = 0.0
@@ -2491,11 +2537,13 @@ async def get_ice_tco(
         distance = trip.distance_km or 0
         kwh = trip.kwh_consumed or 0
 
-        ev_cost = kwh * elec_price
+        # No paid rate and no country price: the EV cost is unknown, never 0 (review of #290).
+        ev_cost = kwh * elec_price if elec_price is not None else None
         ice_cost = (distance * ice_l_per_100km / 100) * petrol_price
-        savings = ice_cost - ev_cost
+        savings = ice_cost - ev_cost if ev_cost is not None else None
 
-        cum_ev += ev_cost
+        if ev_cost is not None:
+            cum_ev += ev_cost
         cum_ice += ice_cost
 
         results.append({
@@ -2503,10 +2551,10 @@ async def get_ice_tco(
             "start_date": trip.start_date.isoformat() if trip.start_date else None,
             "distance_km": round(distance, 1),
             "kwh_consumed": round(kwh, 2),
-            "ev_cost_eur": round(ev_cost, 3),
+            "ev_cost_eur": _r(ev_cost, 3),
             "ice_cost_eur": round(ice_cost, 3),
-            "savings_eur": round(savings, 3),
-            "cumulative_ev_cost_eur": round(cum_ev, 2),
+            "savings_eur": _r(savings, 3),
+            "cumulative_ev_cost_eur": round(cum_ev, 2) if elec_price is not None else None,
             "cumulative_ice_cost_eur": round(cum_ice, 2),
         })
 
@@ -2515,12 +2563,26 @@ async def get_ice_tco(
         "summary": {
             "total_trips": len(results),
             "total_distance_km": round(sum(t.distance_km or 0 for t in trips), 1),
-            "total_ev_cost_eur": round(cum_ev, 2),
+            "total_ev_cost_eur": round(cum_ev, 2) if elec_price is not None else None,
             "total_ice_cost_eur": round(cum_ice, 2),
-            "total_savings_eur": round(cum_ice - cum_ev, 2),
-            "electricity_price_eur_kwh": round(elec_price, 4),
+            "total_savings_eur": round(cum_ice - cum_ev, 2) if elec_price is not None else None,
+            "electricity_price_eur_kwh": _r(elec_price, 4),
             "petrol_price_eur_l": round(petrol_price, 3),
             "ice_l_per_100km": round(ice_l_per_100km, 1),
+            # Where the electricity rate comes from: paid_in_period | paid_last_90_days | country_average,
+            # or unavailable (no paid rate, no country price): then every EV cost and saving is None.
+            "electricity_price_source": rate.source,
+            "country_electricity_price_eur_kwh": _r(country_price, 4),
+            # The sessions the rate is made of (0 / 0.0 for the country average).
+            "priced_sessions": rate.basis.rated_sessions if rate.basis else 0,
+            "priced_kwh": round(rate.basis.priced_kwh, 2) if rate.basis else 0.0,
+            # The window's own charging: energy charged and what was paid (sessions with kWh > 0).
+            "charged_energy_kwh": round(in_period.charged_kwh, 2),
+            "paid_eur": round(in_period.paid_eur, 2),
+            "charging_sessions": in_period.sessions_count,
+            # The window's own priced sessions with energy, even when too few to set the rate: the
+            # page tells "no prices" apart from "prices too thin to use" (review of #290).
+            "period_priced_sessions": in_period.rated_sessions,
         }
     }
 

@@ -3,14 +3,17 @@
 import { useCallback, useRef } from "react";
 import Link from "next/link";
 import { format, parseISO } from "date-fns";
-import { BarChart3, Zap, Battery, Banknote, PieChart, CreditCard, MapPin, PiggyBank, PlugZap } from "lucide-react";
+import { BarChart3, Zap, Battery, Banknote, PieChart, CreditCard, MapPin, PiggyBank, PlugZap, Gauge } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, PieChart as RePieChart, Pie, Cell } from "recharts";
 import { api } from "@/lib/api";
 import { useLocale } from "@/lib/locale";
 import type { TimelineRange } from "./StatisticsShell";
 import { calculateStatisticsLimit } from "@/lib/periodLimit";
 import { Panel, PanelLoading } from "@/components/ui/Panel";
-import { StatCard, StatGrid } from "@/components/ui/StatCard";
+import { StatCard } from "@/components/ui/StatCard";
+import { cn } from "@/lib/cn";
+import { fillSpanClasses } from "@/lib/gridFill";
+import { averagePaidRate, showSubscriptionSavings } from "@/lib/paidRate";
 import {
   axisLabel,
   BAR_RADIUS,
@@ -99,6 +102,13 @@ interface Economics {
   by_provider?: ProviderTotals[];
   provider_periods?: ProviderPeriod[];
   provider_period_unit?: string;
+  // The overall paid €/kWh, weighted by kWh (paid / priced kWh over sessions with a receipt or plan
+  // cost and energy): the rate EV vs ICE prices driving at for the same window.
+  avg_paid_eur_per_kwh?: number | null;
+  rated_sessions?: number;
+  rated_kwh?: number;
+  rated_paid_eur?: number;
+  has_subscription_plan?: boolean;
 }
 
 const PLAN_COLORS = [CHART_COLORS.charging, CHART_COLORS.driving, "#f59e0b", "#818cf8", "#fb7185", CHART_COLORS.neutral];
@@ -280,16 +290,14 @@ export function ChargingStatisticsDashboard({
     return <SectionCollapsed title="Charging sessions" needs="a charging session in this period" />;
   }
   const hasPeriodEnergy = chartData.some((d) => d.energy_kwh > 0);
+  const avg = averagePaidRate(economics);
 
-  return (
-    <div className="space-y-6">
-      <p className="text-sm text-iv-muted">
-        Session energy, named charging-plan usage, and savings versus the public walk-up rate.
-      </p>
-
-      <StatGrid cols={4}>
-        <StatCard label="Total Charges" icon={Zap} tone="charging" accent="text-iv-text" value={totalCharges} context="sessions in range" />
-        <StatCard label="Total Energy" icon={Battery} tone="charging" accent="text-iv-text" value={totalEnergy.toFixed(1)} unit="kWh" context="in range" />
+  const tiles = [
+    { key: "charges", node: <StatCard label="Total Charges" icon={Zap} tone="charging" accent="text-iv-text" value={totalCharges} context="sessions in range" /> },
+    { key: "energy", node: <StatCard label="Total Energy" icon={Battery} tone="charging" accent="text-iv-text" value={totalEnergy.toFixed(1)} unit="kWh" context="in range" /> },
+    {
+      key: "cost",
+      node: (
         <StatCard
           label="Plan cost"
           icon={Banknote}
@@ -298,15 +306,63 @@ export function ChargingStatisticsDashboard({
           value={formatMoneyFromEur(economics?.total_cost_with_fees_eur ?? economics?.total_paid_eur)}
           context="allocated this range"
         />
+      ),
+    },
+    {
+      key: "avg-price",
+      node: (
         <StatCard
-          label="Subscription savings"
-          icon={PiggyBank}
+          label="Average price"
+          icon={Gauge}
           tone="charging"
           accent="text-iv-text"
-          value={economics?.subscription_savings_eur != null ? formatMoneyFromEur(economics.subscription_savings_eur) : null}
-          context="vs public walk-up rate"
+          value={avg.rate != null ? formatMoneyFromEur(avg.rate, 3) : null}
+          unit={avg.rate != null ? "/kWh" : undefined}
+          context={
+            avg.rate != null
+              ? `from ${avg.rated} of ${avg.sessions} sessions`
+              : economics != null
+                ? "add a receipt or plan cost to a charge"
+                : "price data unavailable"
+          }
+          how="Total paid ÷ kWh over the sessions with a receipt or plan cost and energy: weighted by kWh, not a mean of the provider rates. EV vs ICE prices your driving at this rate when at least 2 priced sessions cover half the period's energy; otherwise it says which price it uses."
+          countUp={false}
+          data-testid="charging-average-price"
         />
-      </StatGrid>
+      ),
+    },
+    ...(showSubscriptionSavings(economics)
+      ? [{
+          key: "sub-savings",
+          node: (
+            <StatCard
+              label="Subscription savings"
+              icon={PiggyBank}
+              tone="charging"
+              accent="text-iv-text"
+              value={economics?.subscription_savings_eur != null ? formatMoneyFromEur(economics.subscription_savings_eur) : null}
+              context="vs public walk-up rate"
+            />
+          ),
+        }]
+      : []),
+  ];
+  // Every row full whatever number of tiles shows (5 at 4 per row is 3 + 2, never 4 + 1).
+  const tileSpans = fillSpanClasses(tiles.length, { base: 2, md: 3, xl: 4 });
+
+  return (
+    <div className="space-y-6">
+      <p className="text-sm text-iv-muted">
+        Session energy, named charging-plan usage, and savings versus the public walk-up rate.
+      </p>
+
+      <div className="iv-stagger grid grid-cols-12 gap-3 sm:gap-4 auto-rows-fr" data-charging-tiles="">
+        {tiles.map((t, i) => (
+          <div key={t.key} className={cn("min-w-0 grid", tileSpans[i])} data-tile={t.key}>
+            {t.node}
+          </div>
+        ))}
+      </div>
 
       <ChargingProviderSpend
         byProvider={economics?.by_provider}

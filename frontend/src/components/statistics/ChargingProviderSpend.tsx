@@ -236,6 +236,7 @@ export function ChargingProviderSpend({ byProvider, periods, periodUnit }: Charg
         </div>
         <p className="border-t border-iv-border px-5 py-3 text-xs text-iv-muted sm:px-6">
           Spend and prices count only sessions with a receipt or a plan cost. Spellings of one provider&apos;s name are grouped.
+          The overall Average price above is weighted by kWh (total paid ÷ priced kWh), so it is not the mean of these rows.
         </p>
       </Panel>
 

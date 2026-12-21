@@ -188,3 +188,72 @@ describe("Spend by provider", () => {
     expect(host.querySelector("[data-places-unknown]")).toBeNull();
   });
 });
+
+describe("Average price and subscription savings tiles", () => {
+  const tileEls = () => Array.from(host.querySelectorAll("[data-charging-tiles] > [data-tile]"));
+  const base = (over: Record<string, unknown>) => ({
+    ...economics(
+      [{ plan_id: null, plan_name: "Untagged", plan_type: "unknown", sessions_count: 3, total_kwh: 50, total_paid: 14 }],
+      [{ charging_type: "DC", energy_kwh: 12.5 }, { charging_type: "DC", energy_kwh: 30 }, { charging_type: "AC", energy_kwh: 7.5 }],
+    ),
+    ...over,
+  });
+
+  it("shows the kWh-weighted average paid with its coverage", async () => {
+    await renderWith(base({ avg_paid_eur_per_kwh: 0.3294, rated_sessions: 2, rated_kwh: 42.5, rated_paid_eur: 14 }));
+    const tile = host.querySelector('[data-testid="charging-average-price"]');
+    expect(tile?.textContent).toContain("Average price");
+    expect(tile?.textContent).toMatch(/0\.329/);
+    expect(tile?.textContent).toContain("/kWh");
+    expect(tile?.textContent).toContain("from 2 of 3 sessions");
+    // The tooltip names the EV vs ICE coverage rule instead of claiming that page always uses it (review of #290).
+    const how = tile?.querySelector("[title]")?.getAttribute("title") ?? "";
+    expect(how).toContain("weighted by kWh");
+    expect(how).toContain("when at least 2 priced sessions cover half the period's energy");
+  });
+
+  it("a failed economics load is said as unavailable, never as missing prices (review of #290)", async () => {
+    getStatistics.mockResolvedValue([
+      { period: "2026-12-10T00:00:00Z", drives_count: 1, total_distance_km: 10, charging_sessions_count: 2, total_energy_kwh: 30, avg_energy_per_session_kwh: 15 },
+    ]);
+    getChargingEconomics.mockRejectedValue(new Error("network"));
+    act(() => root.render(<ChargingStatisticsDashboard vehicleId="v1" dateRange={range} />));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    const tile = host.querySelector('[data-testid="charging-average-price"]');
+    expect(tile?.textContent).toContain("price data unavailable");
+    expect(tile?.textContent).not.toContain("add a receipt");
+  });
+
+  it("says how to get a price when no session has one", async () => {
+    await renderWith(base({ avg_paid_eur_per_kwh: null, rated_sessions: 0 }));
+    const tile = host.querySelector('[data-testid="charging-average-price"]');
+    expect(tile?.textContent).toContain("add a receipt or plan cost");
+  });
+
+  it("hides subscription savings without a subscription, and the four tiles fill one row", async () => {
+    await renderWith(base({ avg_paid_eur_per_kwh: 0.33, rated_sessions: 2, subscription_savings_eur: 0, has_subscription_plan: false }));
+    expect(host.textContent).not.toContain("Subscription savings");
+    expect(tileEls().map((el) => el.getAttribute("data-tile"))).toEqual(["charges", "energy", "cost", "avg-price"]);
+    expect(tileEls().every((el) => el.className.includes("xl:col-span-3"))).toBe(true);
+  });
+
+  it("hides subscription savings for a subscription with no savings and no usage", async () => {
+    await renderWith(base({ subscription_savings_eur: 0, has_subscription_plan: true, subscription_usage: [] }));
+    expect(host.textContent).not.toContain("Subscription savings");
+  });
+
+  it("shows subscription savings for a used subscription, and 5 tiles split 3 + 2", async () => {
+    await renderWith(base({
+      subscription_savings_eur: 4.2,
+      has_subscription_plan: true,
+      subscription_usage: [{
+        plan_id: "s1", plan_name: "PlanX", allotment_kwh: 100, used_kwh: 40, remaining_kwh: 60, used_pct: 40,
+        allocated_eur: 8, remaining_fee_eur: 12, period_fee_eur: 20, overage_kwh: 0, saved_vs_public_eur: 4.2,
+        included_rate_eur: 0.2, overage_rate_eur: 0.4, sessions_count: 2,
+      }],
+    }));
+    expect(host.textContent).toContain("Subscription savings");
+    expect(tileEls().map((el) => el.getAttribute("data-tile"))).toEqual(["charges", "energy", "cost", "avg-price", "sub-savings"]);
+    expect(tileEls().map((el) => el.className.match(/xl:col-span-(\d+)/)?.[1])).toEqual(["4", "4", "4", "6", "6"]);
+  });
+});
