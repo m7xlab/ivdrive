@@ -292,3 +292,33 @@ async def test_a_reconnect_leaves_a_live_schedule_alone(monkeypatch):
                             "refresh_queued": True})
     assert register == []
     assert dc._get_job_interval_seconds(f"collect_{vid}") == 180
+
+
+@pytest.mark.asyncio
+async def test_a_reconnect_restores_a_paused_hourly_job_at_once(monkeypatch):
+    """Review of #292 (pass 2): a car paused hourly (Login failed, a key exists) that reconnects gets
+    its parked interval back from the event itself, not only from a later collect."""
+    dc = collector_mod.DataCollector()
+    dc._scheduler = _Scheduler()
+    vid = uuid.uuid4()
+    dc._scheduler.jobs[f"collect_{vid}"] = _Job(900)
+    dc.pause_for_reauth(vid, "status=auth_failed")
+    assert dc._get_job_interval_seconds(f"collect_{vid}") == dc.AUTH_FAILED_INTERVAL_SECONDS
+    await dc._handle_event({"type": "vehicle_linked", "vehicle_id": str(vid), "interval": 900,
+                            "refresh_queued": True})
+    assert dc._get_job_interval_seconds(f"collect_{vid}") == 900
+    assert vid not in dc._auth_paused
+
+
+def test_suspended_log_state_is_dropped_with_the_vehicle(monkeypatch, caplog):
+    """Review of #292 (pass 2): unregistering a vehicle (deleted, collection off) drops its
+    log-once entry like every other per-vehicle state, and suspension still logs only once."""
+    dc = collector_mod.DataCollector()
+    dc._scheduler = _Scheduler()
+    vid, cs = uuid.uuid4(), _cs()
+    caplog.set_level("INFO", logger=collector_mod.logger.name)
+    dc.suspend_vehicle(vid, cs)
+    dc.suspend_vehicle(vid, cs)   # the 90 s DB sync calls it again
+    assert sum("SUSPENDED" in r.getMessage() for r in caplog.records) == 1
+    dc.unregister_vehicle(vid)
+    assert vid not in dc._suspended_logged

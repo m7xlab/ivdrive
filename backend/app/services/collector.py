@@ -383,8 +383,9 @@ class DataCollector:
     def suspend_vehicle(self, user_vehicle_id: UUID, cs) -> None:
         """Drop the vehicle's job for good: its MyŠkoda Login is dead and no Public API key takes over.
         Only a successful Reconnect (vehicle_linked) or a usable key (next DB sync) registers it again."""
+        already_logged = user_vehicle_id in self._suspended_logged
         self.unregister_vehicle(user_vehicle_id)
-        if user_vehicle_id not in self._suspended_logged:
+        if not already_logged:
             self._suspended_logged.add(user_vehicle_id)
             logger.info(
                 "SUSPENDED vehicle %s: MyŠkoda login %s, no usable public API key; "
@@ -542,7 +543,10 @@ class DataCollector:
             refresh_queued = bool(data.get("refresh_queued"))
             if refresh_queued and self._scheduler.get_job(f"collect_{vehicle_id}"):
                 # Reconnect on a car that still has its job: leave the live schedule alone (an Active
-                # interval must not be replaced by a parked one); the queued refresh resumes a paused job.
+                # interval must not be replaced by a parked one), but an hourly paused job gets its
+                # parked interval back now.
+                if vehicle_id in self._auth_paused:
+                    self.resume_after_reauth(vehicle_id, interval)
                 logger.info("Event: vehicle %s reconnected; its job is kept", vehicle_id)
                 return
             self.register_vehicle(vehicle_id, interval, run_now=not refresh_queued)
@@ -1919,6 +1923,7 @@ class DataCollector:
             self._scheduler.remove_job(job_id)
             logger.info("Unregistered collection job %s", job_id)
         self._auth_paused.discard(user_vehicle_id)
+        self._suspended_logged.discard(user_vehicle_id)
         # Drop per-vehicle tracking so removed cars cannot leak memory.
         self._poll_mode.pop(user_vehicle_id, None)
         self._sleep_ticks.pop(user_vehicle_id, None)
