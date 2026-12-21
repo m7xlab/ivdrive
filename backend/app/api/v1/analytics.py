@@ -2512,6 +2512,9 @@ async def get_ice_tco(
         Trip.distance_km.is_not(None),
         Trip.distance_km > 1,
         Trip.kwh_consumed.is_not(None),
+        # A trip with distance but 0 kWh has unknown energy, not a free drive: it is left out of
+        # both sides, so it never shows its whole ICE cost as saved (review of #290).
+        Trip.kwh_consumed > 0,
         Trip.start_date.is_not(None)
     )
     if from_date:

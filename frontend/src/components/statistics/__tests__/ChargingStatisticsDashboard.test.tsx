@@ -212,6 +212,18 @@ describe("Average price and subscription savings tiles", () => {
     expect(how).toContain("when at least 2 priced sessions cover half the period's energy");
   });
 
+  it("a failed economics load is said as unavailable, never as missing prices (review of #290)", async () => {
+    getStatistics.mockResolvedValue([
+      { period: "2026-12-10T00:00:00Z", drives_count: 1, total_distance_km: 10, charging_sessions_count: 2, total_energy_kwh: 30, avg_energy_per_session_kwh: 15 },
+    ]);
+    getChargingEconomics.mockRejectedValue(new Error("network"));
+    act(() => root.render(<ChargingStatisticsDashboard vehicleId="v1" dateRange={range} />));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    const tile = host.querySelector('[data-testid="charging-average-price"]');
+    expect(tile?.textContent).toContain("price data unavailable");
+    expect(tile?.textContent).not.toContain("add a receipt");
+  });
+
   it("says how to get a price when no session has one", async () => {
     await renderWith(base({ avg_paid_eur_per_kwh: null, rated_sessions: 0 }));
     const tile = host.querySelector('[data-testid="charging-average-price"]');

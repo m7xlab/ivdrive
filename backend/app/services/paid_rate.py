@@ -140,14 +140,24 @@ def choose_electricity_rate(
     return ElectricityRate(float(country_eur_per_kwh), SOURCE_COUNTRY_AVERAGE, None)
 
 
-async def paid_rate_between(
+def _aware(dt: datetime | None) -> datetime | None:
+    """A naive bound is read as UTC, so it compares with the timestamptz session starts."""
+    if dt is None or dt.tzinfo is not None:
+        return dt
+    return dt.replace(tzinfo=timezone.utc)
+
+
+async def priced_sessions_between(
     db: AsyncSession,
     user_id: UUID,
     vehicle_id: UUID,
     start: datetime | None,
     end: datetime | None,
-) -> PaidRate:
-    """The paid average over the vehicle's charging sessions with start <= session_start <= end."""
+) -> list[tuple[datetime | None, float | None, float | None]]:
+    """(session_start, energy_kwh, paid_eur or None) per session with start <= session_start <= end.
+
+    One query and one plan/place load for the whole range; callers slice it in memory.
+    """
     stmt = (
         select(ChargingSession)
         .where(ChargingSession.user_vehicle_id == vehicle_id)
@@ -159,7 +169,7 @@ async def paid_rate_between(
         stmt = stmt.where(ChargingSession.session_start <= end)
     sessions = list((await db.execute(stmt)).scalars().all())
     if not sessions:
-        return weighted_paid_rate([])
+        return []
     plans = await load_user_plans(db, user_id)
     plan_costs = await plan_costs_for_sessions(db, user_id, sessions, plans=plans)
     places = await load_user_geofences_by_id(db, user_id)
@@ -167,8 +177,20 @@ async def paid_rate_between(
     for s in sessions:
         place = places.get(s.geofence_id) if s.geofence_id else None
         paid, basis = resolve_session_paid(s, plan_costs.get(s.id), place)
-        rows.append((s.energy_kwh, paid if is_paid_basis(basis) else None))
-    return weighted_paid_rate(rows)
+        rows.append((s.session_start, s.energy_kwh, paid if is_paid_basis(basis) else None))
+    return rows
+
+
+def _slice(
+    rows: list[tuple[datetime | None, float | None, float | None]], start: datetime | None, end: datetime | None
+) -> PaidRate:
+    return weighted_paid_rate(
+        (energy, paid)
+        for when, energy, paid in rows
+        if when is not None
+        and (start is None or _aware(when) >= start)
+        and (end is None or _aware(when) <= end)
+    )
 
 
 async def electricity_rate_for_window(
@@ -180,12 +202,17 @@ async def electricity_rate_for_window(
     country_eur_per_kwh: float | None,
     now: datetime | None = None,
 ) -> tuple[ElectricityRate, PaidRate]:
-    """(the chosen rate, the window's own paid average). The 90 days end at `end`, or now."""
-    in_period = await paid_rate_between(db, user_id, vehicle_id, start, end)
-    last_90 = None
-    if not in_period.is_sufficient():
-        fallback_end = end or now or datetime.now(timezone.utc)
-        last_90 = await paid_rate_between(
-            db, user_id, vehicle_id, fallback_end - timedelta(days=FALLBACK_DAYS), fallback_end
-        )
+    """(the chosen rate, the window's own paid average). The 90 days end at `end`, or now.
+
+    The window and the 90 days before its end are fetched and priced once, as one range, and
+    sliced in memory (review of #290: no second pass over the same sessions).
+    """
+    start, end = _aware(start), _aware(end)
+    fallback_end = end or _aware(now) or datetime.now(timezone.utc)
+    fallback_start = fallback_end - timedelta(days=FALLBACK_DAYS)
+    lo = None if start is None else min(start, fallback_start)
+    # Both ranges end at `end` (the 90 days end there too); an open end needs no upper bound.
+    rows = await priced_sessions_between(db, user_id, vehicle_id, lo, end)
+    in_period = _slice(rows, start, end)
+    last_90 = None if in_period.is_sufficient() else _slice(rows, fallback_start, fallback_end)
     return choose_electricity_rate(in_period, last_90, country_eur_per_kwh), in_period

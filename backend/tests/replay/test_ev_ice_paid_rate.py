@@ -155,6 +155,49 @@ async def test_zero_kwh_sessions_and_sessions_outside_the_window_are_left_out(re
 
 
 @pytest.mark.asyncio
+async def test_a_trip_with_distance_but_no_energy_is_left_out_not_free(replay_sessionmaker, vehicle_id):
+    """0 kWh over 40 km is unknown energy: never a free drive saving its whole ICE cost (review of #290)."""
+    user = await _owner(replay_sessionmaker, vehicle_id)
+    await _prices(replay_sessionmaker)
+    await _charges(replay_sessionmaker, vehicle_id, (_at(6, 3), 10.0, 4.0), (_at(6, 10), 10.0, 3.0))
+    await _trips(replay_sessionmaker, vehicle_id, (_at(6, 4), 20.0, 4.0), (_at(6, 5), 40.0, 0.0))
+
+    out = await _tco(replay_sessionmaker, vehicle_id, user, *JUNE)
+    summ = out["summary"]
+    assert (summ["total_trips"], summ["total_distance_km"]) == (1, 20.0)
+    assert summ["total_ice_cost_eur"] == pytest.approx(2.40)                 # 20 km only
+    assert summ["total_savings_eur"] == pytest.approx(2.40 - 1.40)
+    assert all(t["kwh_consumed"] > 0 for t in out["trips"])
+
+
+@pytest.mark.asyncio
+async def test_the_window_and_the_90_days_are_priced_in_one_pass(replay_sessionmaker, vehicle_id, monkeypatch):
+    """The fallback slices the sessions already fetched; no second query and pricing (review of #290)."""
+    from app.services import paid_rate
+
+    calls = []
+    real = paid_rate.priced_sessions_between
+
+    async def counted(*args, **kwargs):
+        calls.append(args[3:5])
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(paid_rate, "priced_sessions_between", counted)
+    user = await _owner(replay_sessionmaker, vehicle_id)
+    await _prices(replay_sessionmaker)
+    await _charges(replay_sessionmaker, vehicle_id,
+                   (_at(4, 20), 20.0, 10.0), (_at(5, 15), 20.0, 8.0), (_at(6, 10), 10.0, 6.0))
+    await _trips(replay_sessionmaker, vehicle_id, (_at(6, 11), 10.0, 2.0))
+
+    summ = (await _tco(replay_sessionmaker, vehicle_id, user, *JUNE))["summary"]
+    assert summ["electricity_price_source"] == "paid_last_90_days"
+    assert summ["electricity_price_eur_kwh"] == pytest.approx(24.0 / 50.0)
+    assert len(calls) == 1
+    lo, hi = calls[0]
+    assert lo == datetime(2026, 4, 1, 23, 59, 59, tzinfo=timezone.utc) and hi == JUNE[1]
+
+
+@pytest.mark.asyncio
 async def test_no_country_price_and_no_paid_rate_leaves_the_ev_cost_unknown(replay_sessionmaker, vehicle_id):
     """No CountryEconomics row: the EV cost is unknown, never priced at 0 €/kWh (review of #290)."""
     user = await _owner(replay_sessionmaker, vehicle_id)
