@@ -2580,6 +2580,9 @@ async def get_ice_tco(
             "charged_energy_kwh": round(in_period.charged_kwh, 2),
             "paid_eur": round(in_period.paid_eur, 2),
             "charging_sessions": in_period.sessions_count,
+            # The window's own priced sessions with energy, even when too few to set the rate: the
+            # page tells "no prices" apart from "prices too thin to use" (review of #290).
+            "period_priced_sessions": in_period.rated_sessions,
         }
     }
 

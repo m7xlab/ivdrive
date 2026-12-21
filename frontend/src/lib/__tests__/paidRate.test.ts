@@ -15,6 +15,18 @@ describe("savingsRateNote", () => {
       "no electricity price known for your country vs €1.50/L: add charging prices to compare",
     );
   });
+  it("prices too thin to use are said as such, not as missing (review of #290)", () => {
+    const thin = { ...s, priced_sessions: 0, period_priced_sessions: 1 };
+    expect(savingsRateNote({ ...thin, electricity_price_source: "country_average" }, money)).toBe(
+      "country average €0.350/kWh vs €1.50/L: only 1 priced charging session in this period, too few to use what you pay (needs 2 covering half the energy)",
+    );
+    expect(savingsRateNote({ ...thin, electricity_price_eur_kwh: null, electricity_price_source: "unavailable" }, money)).toBe(
+      "no electricity price known for your country vs €1.50/L: only 1 priced charging session in this period, too few to compare (needs 2 covering half the energy)",
+    );
+    expect(savingsRateNote({ ...s, period_priced_sessions: 0, electricity_price_source: "country_average" }, money)).toContain(
+      "add charging prices to use what you pay",
+    );
+  });
   it("an older backend without a source keeps the plain rate", () => {
     expect(savingsRateNote(s, money)).toBe("€0.350/kWh vs €1.50/L");
   });

@@ -16,9 +16,24 @@ export interface IceTcoRateSummary {
   electricity_price_source?: ElectricityPriceSource;
   priced_sessions?: number;
   priced_kwh?: number;
+  /** The window's own priced sessions with energy, also when too few to set the rate. */
+  period_priced_sessions?: number;
 }
 
 type Money = (amountEur: number | null, places?: number) => string;
+
+/**
+ * Why the paid rate was not used. With some prices in the period they were too few or covered too
+ * little of the energy (2 sessions, half the kWh: services/paid_rate.py), which is not the same as
+ * no prices at all (review of #290).
+ */
+function fallbackHint(s: IceTcoRateSummary, goal: string): string {
+  const m = s.period_priced_sessions ?? 0;
+  if (m > 0) {
+    return `only ${m} priced charging session${m === 1 ? "" : "s"} in this period, too few to ${goal} (needs 2 covering half the energy)`;
+  }
+  return `add charging prices to ${goal}`;
+}
 
 /** The text after "saved vs ICE": the electricity rate, where it comes from, and the petrol price. */
 export function savingsRateNote(s: IceTcoRateSummary, money: Money): string {
@@ -33,9 +48,9 @@ export function savingsRateNote(s: IceTcoRateSummary, money: Money): string {
     case "paid_last_90_days":
       return `your last 90 days' average ${rate} from ${priced} vs ${petrol}`;
     case "unavailable":
-      return `no electricity price known for your country vs ${petrol}: add charging prices to compare`;
+      return `no electricity price known for your country vs ${petrol}: ${fallbackHint(s, "compare")}`;
     case "country_average":
-      return `country average ${rate} vs ${petrol}: add charging prices to use what you pay`;
+      return `country average ${rate} vs ${petrol}: ${fallbackHint(s, "use what you pay")}`;
     default:
       return `${rate} vs ${petrol}`;
   }

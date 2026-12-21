@@ -119,6 +119,8 @@ async def test_under_half_the_window_kwh_priced_falls_back(replay_sessionmaker, 
     assert summ["electricity_price_eur_kwh"] == pytest.approx(COUNTRY)
     assert summ["total_ev_cost_eur"] == pytest.approx(2.0 * COUNTRY)
     assert (summ["priced_sessions"], summ["priced_kwh"]) == (0, 0.0)
+    # The period's own prices are still reported, so the page can say "too few", not "add prices".
+    assert summ["period_priced_sessions"] == 2
 
 
 @pytest.mark.asyncio
@@ -132,6 +134,7 @@ async def test_no_receipt_anywhere_uses_the_country_average(replay_sessionmaker,
     assert summ["electricity_price_source"] == "country_average"
     assert summ["electricity_price_eur_kwh"] == pytest.approx(COUNTRY)
     assert summ["total_ev_cost_eur"] == pytest.approx(0.80)
+    assert summ["period_priced_sessions"] == 1
 
 
 @pytest.mark.asyncio
