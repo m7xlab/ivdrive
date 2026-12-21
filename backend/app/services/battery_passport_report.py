@@ -282,10 +282,13 @@ def forecast_soh(soh: float, rate: float, years: Iterable[int] = FORECAST_YEARS)
 
 
 def years_to_threshold(soh: float, rate: float | None, threshold: float = WARRANTY_SOH_PCT) -> float | None:
-    """Years until the SoH reaches the threshold at a steady pace; None when it never does (rate 0) or is unknown."""
-    if rate is None or rate <= 0:
+    """Years until the SoH reaches the threshold at a steady pace.
+
+    None when the battery is already at or below it, when it never does (rate 0) or when the rate is unknown.
+    """
+    if rate is None or rate <= 0 or soh <= threshold:
         return None
-    return max(0.0, (soh - threshold) / rate)
+    return (soh - threshold) / rate
 
 
 def warranty_progress(model_year: int | None, odometer_km: float | None, soh: float, now: datetime) -> WarrantyProgress:
@@ -302,8 +305,13 @@ def warranty_progress(model_year: int | None, odometer_km: float | None, soh: fl
         status, label = "unknown", "Add the model year to see the warranty window"
     elif expired:
         status, label = "outside", "Outside the 8-year / 160,000 km window"
-    else:
+    elif age is not None and odometer_km is not None:
         status, label = "within", "Within the 8-year / 160,000 km window"
+    elif age is not None:
+        # only claim the limit that is known
+        status, label = "within", f"Within {WARRANTY_YEARS} years so far; km unknown"
+    else:
+        status, label = "within", f"Under {WARRANTY_KM:,} km so far; add the model year"
     return WarrantyProgress(
         known=known, years_elapsed=age, years_remaining=years_remaining, years_pct=years_pct,
         km=odometer_km, km_remaining=km_remaining, km_pct=km_pct, soh_margin_pts=margin,
@@ -1076,7 +1084,10 @@ def _forecast_card(pdf: _PassportPDF, x: float, y: float, w: float, h: float) ->
     pdf.text_at(tx - 15, bottom + 0.6, 30, f"warranty {WARRANTY_SOH_PCT:.0f} %", 6, color=BAD, align="C")
     # own pace
     yb = bottom + 5.5
-    if v.forecast_own is not None and v.rate.pct_per_year is not None:
+    if v.soh_pct <= WARRANTY_SOH_PCT:
+        msg = (f"The battery is already at or below the {WARRANTY_SOH_PCT:.0f} % warranty threshold: "
+               "check your warranty terms with the dealer.")
+    elif v.forecast_own is not None and v.rate.pct_per_year is not None:
         five = v.forecast_own[-1].soh_pct
         msg = f"At your own pace ({v.rate.pct_per_year:.1f} %/yr): {five:.1f} % in 5 years."
         if v.years_to_threshold_own is not None:

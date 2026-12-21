@@ -122,6 +122,29 @@ def test_warranty_progress_within_outside_and_unknown():
     assert unknown.status == "unknown" and not unknown.known
 
 
+def test_a_battery_below_the_threshold_is_not_told_it_reaches_70_in_0_years():
+    """Review of #293: the clamp to 0 printed "70 % in about 0 years" for a battery already below 70 %."""
+    assert r.years_to_threshold(68.0, 2.0) is None and r.years_to_threshold(70.0, 2.0) is None
+    data = _data(12)
+    for row in data["trend"]:
+        row["soh_pct"] -= 30.0
+    data["latest"]["soh_pct"] = data["trend"][-1]["soh_pct"]
+    view = r.build_passport_view(data, now=NOW)
+    assert view.soh_pct < 70 and view.years_to_threshold_own is None
+    drawn = "\n".join(r.build_passport_pdf(view).drawn_text)
+    assert "in about 0 years" not in drawn and "already at or below the 70 % warranty threshold" in drawn
+
+
+def test_warranty_claims_only_the_limit_that_is_known():
+    """Review of #293: with no model year, a car under 160,000 km was told it is inside the 8-year window."""
+    km_only = r.warranty_progress(None, 90_000, 95.0, NOW)
+    assert km_only.status == "within" and "8-year" not in km_only.label and "model year" in km_only.label
+    age_only = r.warranty_progress(2024, None, 95.0, NOW)
+    assert age_only.status == "within" and "160,000" not in age_only.label and "km unknown" in age_only.label
+    both = r.warranty_progress(2024, 40_000, 95.0, NOW)
+    assert both.label == "Within the 8-year / 160,000 km window"
+
+
 def test_charging_profile_score_and_tips_for_heavy_dc():
     p = r.charging_profile(_data(1)["charging_sessions"])
     assert (p.sessions, p.dc_sessions, p.ac_sessions) == (10, 9, 1)
