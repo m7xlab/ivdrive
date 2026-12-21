@@ -1,8 +1,26 @@
 # Battery Passport (monthly report)
 
 The Battery Passport is the monthly state-of-health report iVDrive emails to a vehicle's owner: an HTML
-summary with a 12-month trend and a PDF attachment. It goes out on the **1st of each month at 09:00 UTC**
+summary and a two-page PDF attachment. It goes out on the **1st of each month at 09:00 UTC**
 from the API container's scheduler.
+
+## What the report contains
+
+- **PDF, page 1**: the SoH as a gauge with its status, usable capacity against the factory figure and the
+  confidence in words; key figures (SoH change, loss per year, real-world range, warranty left); the
+  12-month SoH history against the fleet-typical path (one month of data shows a "first measurement"
+  state, never a "+0.00 %" change); the forecast at 1, 3 and 5 years against the 70 % warranty threshold;
+  your loss per year against the fleet average (~1.8 %/yr); the warranty (8 years / 160,000 km, counted
+  from the model year) as progress bars.
+- **PDF, page 2**: the last 30 days of charging (AC/DC split, energy, average power, a habit score and
+  two or three tips), usage (odometer, km driven, consumption), cell balance or range retention when
+  measured, anomalies and alerts, the per-method scorecard, DC charging power by state of charge when
+  there is room, and how the figures are measured. Sections without data are left out.
+- **Email**: the same figures in short (hero, key cards, history, forecast, charging tips), a
+  "View full report in iVDrive" button to the vehicle's Battery page (needs `APP_BASE_URL`), and the PDF
+  attached. The SoH ring in the hero is an animated GIF sent inline; in Apple Mail and iOS the cards fade
+  in and the bars fill (CSS animation, off under "reduce motion"). The email reads the same without
+  animation, without CSS and with images blocked.
 
 ## Which SoH figure the report uses
 
