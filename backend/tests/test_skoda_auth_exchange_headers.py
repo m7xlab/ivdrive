@@ -40,6 +40,8 @@ async def test_exchange_code_sends_app_identity_headers():
     assert "myskoda" in seen["headers"].get("user-agent", "").lower()
     assert seen["headers"].get("x-brand") == settings.skoda_app_brand
     assert seen["headers"].get("x-app-version-name") == settings.skoda_app_version_name
+    # guard against UA/version drift: the UA must carry the same version the X-APP-* header claims
+    assert settings.skoda_app_version_name in seen["headers"].get("user-agent", "")
 
 
 @pytest.mark.asyncio
