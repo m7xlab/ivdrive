@@ -109,7 +109,6 @@ import {
 
 
 
-  ReferenceLine,
 
 } from "recharts";
 
@@ -117,12 +116,11 @@ import { api } from "@/lib/api";
 
 import { useLocale } from "@/lib/locale";
 
-import { type DateRangeValue } from "@/components/ui/DateRangePicker";
 import { Button, buttonClasses } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
+import { MaintenancePanel } from "@/components/vehicle/MaintenancePanel";
 import { TabIndicator } from "@/components/ui/TabIndicator";
 
-import { subDays, startOfDay, endOfDay } from "date-fns";
 
 import dynamic from "next/dynamic";
 
@@ -307,17 +305,6 @@ interface Trip {
 
 }
 
-interface MaintenanceItem {
-
-  captured_at: string; mileage_in_km: number | null;
-
-  inspection_due_in_days: number | null; inspection_due_in_km: number | null;
-
-  oil_service_due_in_days: number | null; oil_service_due_in_km: number | null;
-
-}
-
-interface OdometerItem { captured_at: string; mileage_in_km: number }
 
 
 /** GET /vehicles/{id}/analytics/advanced-overview: every figure is for `period` only and null when
@@ -384,12 +371,6 @@ const tabs: { key: Tab; label: string; icon: React.ElementType }[] = [
 function formatTime(ts: string) {
 
   return new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-
-}
-
-function formatDate(ts: string) {
-
-  return new Date(ts).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
 
 }
 
@@ -481,22 +462,6 @@ function ChartTooltipContent({ active, payload, label, unit }: {
 }
 
 
-
-function EmptyState({ icon: Icon, message }: { icon: React.ElementType; message: string }) {
-
-  return (
-
-    <div className="glass rounded-xl p-12 text-center">
-
-      <Icon size={32} className="mx-auto mb-3 text-iv-muted" />
-
-      <p className="text-sm text-iv-muted">{message}</p>
-
-    </div>
-
-  );
-
-}
 
 
 
@@ -652,32 +617,6 @@ function TripsTabContent({ vehicleId }: { vehicleId: string }) {
   return <TripsDashboard vehicleId={vehicleId} dateRange={range} summarySubtitle="Last 30 Days" />;
 }
 
-function InspectionDueLine({ daysUntil }: { daysUntil: number }) {
-  // daysUntil is negative (overdue). Compute the target timestamp client-side
-  // so SSR never produces a Date.
-  const [x, setX] = useState<number | null>(null);
-  useEffect(() => {
-    setX(Date.now() + daysUntil * 24 * 60 * 60 * 1000);
-  }, [daysUntil]);
-  if (x === null) return null;
-  return (
-    <ReferenceLine
-      x={x}
-      stroke="#ef4444"
-      strokeDasharray="4 4"
-      isFront={true}
-      label={{
-        value: "INSPECTION DUE",
-        position: "insideTopLeft",
-        fill: "#ef4444",
-        fontSize: 10,
-        fontWeight: "bold",
-        offset: 10,
-      }}
-    />
-  );
-}
-
 export default function VehicleDetailPage() {
 
   const params = useParams();
@@ -726,9 +665,7 @@ export default function VehicleDetailPage() {
 
   const [trips, setTrips] = useState<Trip[]>([]);
 
-  const [maintenance, setMaintenance] = useState<MaintenanceItem[]>([]);
 
-  const [odometer, setOdometer] = useState<OdometerItem[]>([]);
 
   const [advancedAnalytics, setAdvancedAnalytics] = useState<AdvancedAnalytics | null>(null);
   // The HVAC cost card's figure, fetched when the Statistics tab first opens.
@@ -736,13 +673,6 @@ export default function VehicleDetailPage() {
 
   const [statPeriod] = useState<"day" | "week" | "month" | "year">("day");
 
-  const [, setMaintenanceDateRange] = useState<DateRangeValue | null>(null);
-  useEffect(() => {
-    setMaintenanceDateRange({
-      from: startOfDay(subDays(new Date(), 90)),
-      to: endOfDay(new Date()),
-    });
-  }, []);
 
   
 
@@ -862,57 +792,6 @@ export default function VehicleDetailPage() {
         api.getChargingSessions(vehicleId, 100)
 
       ]).then(([t, s]) => { if (isMounted) { setTrips(t); setSessions(s); } });
-
-    } else if (tab === "maintenance") {
-
-      // Calculate 90 days ago
-
-      const d = new Date();
-
-      d.setDate(d.getDate() - 90);
-
-      const fromStr = d.toISOString();
-
-      
-
-      // Fetch data starting from 90 days ago
-
-      Promise.all([
-
-        api.getMaintenance(vehicleId, 10000, fromStr), 
-
-        api.getOdometer(vehicleId, 10000, fromStr)
-
-      ])
-
-        .then(([m, o]) => {
-          if (!isMounted) return;
-          // Deduplicate to latest record per day
-          const filterByDay = <T extends { captured_at: string }>(items: T[]) => {
-            const latestByDay = new Map<string, T>();
-
-            items.forEach(item => {
-              const date = new Date(item.captured_at);
-              // Use local date string to group by day correctly
-              const dayKey = date.toLocaleDateString();
-
-              // If we haven't seen this day, or this item is newer than what we have
-              if (!latestByDay.has(dayKey) || new Date(item.captured_at) > new Date(latestByDay.get(dayKey)!.captured_at)) {
-                latestByDay.set(dayKey, item);
-              }
-            });
-
-            // Return values sorted by date descending (newest first)
-            return Array.from(latestByDay.values()).sort((a, b) =>
-              new Date(b.captured_at).getTime() - new Date(a.captured_at).getTime()
-            );
-          };
-
-          setMaintenance(filterByDay(m));
-          setOdometer(filterByDay(o));
-        });
-
-
 
 
     }
@@ -1941,449 +1820,7 @@ export default function VehicleDetailPage() {
 
 
 
-      {tab === "maintenance" && (
-
-        <div className="space-y-4">
-
-          <div className="glass rounded-xl p-5">
-
-              <h2 className="text-xl font-bold text-iv-text flex items-center gap-2">
-
-                <Wrench className="w-5 h-5 text-iv-cyan" />
-
-                Maintenance & Odometer
-
-              </h2>
-
-              <p className="text-sm text-iv-muted">Track mileage and upcoming service intervals (Last 90 Days)</p>
-
-          </div>
-
-
-
-          {/* Current status */}
-
-          {maintenance.length > 0 && (
-
-            <div className="glass rounded-xl p-5">
-
-              <h3 className="text-sm font-medium text-iv-muted mb-4">Current Maintenance Status</h3>
-
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-
-                <div>
-
-                  <p className="text-xs text-iv-muted">Odometer</p>
-
-                  <p className="text-lg font-bold text-iv-text">
-
-                    {maintenance[0].mileage_in_km != null ? formatDistance(maintenance[0].mileage_in_km) : "—"}
-
-                  </p>
-
-                </div>
-
-                <div>
-
-                  <p className="text-xs text-iv-muted">Inspection Due</p>
-
-                  <p className="text-lg font-bold text-iv-warning">
-
-                    {maintenance[0].inspection_due_in_days != null ? `${maintenance[0].inspection_due_in_days} days` : "—"}
-
-                  </p>
-
-                </div>
-
-                <div>
-
-                  <p className="text-xs text-iv-muted">Inspection {distanceLabel}</p>
-
-                  <p className="text-lg font-bold text-iv-text">
-
-                    {maintenance[0].inspection_due_in_km != null ? formatDistance(maintenance[0].inspection_due_in_km) : "—"}
-
-                  </p>
-
-                </div>
-
-                <div>
-
-                  <p className="text-xs text-iv-muted">Oil Service</p>
-
-                  <p className="text-lg font-bold text-iv-text">
-
-                    {maintenance[0].oil_service_due_in_days != null ? `${maintenance[0].oil_service_due_in_days} days` : "—"}
-
-                  </p>
-
-                </div>
-
-              </div>
-
-            </div>
-
-          )}
-
-
-
-          {/* Mileage chart */}
-
-          {odometer.length > 0 && (
-
-            <div className="glass rounded-xl p-5">
-
-              <h3 className="text-sm font-medium text-iv-muted mb-4">Mileage Over Time</h3>
-
-              <div className="h-[280px]">
-
-                <ResponsiveContainer width="100%" height="100%">
-
-                  <AreaChart data={(() => {
-
-                    const data = odometer.slice().reverse().map(o => ({
-
-                      time: new Date(o.captured_at).getTime(),
-
-                      km: kmToDisplay(o.mileage_in_km),
-
-                    }));
-
-                    
-
-                    if (statsNow && maintenance.length > 0 && maintenance[0].inspection_due_in_days != null && maintenance[0].inspection_due_in_days < 0) {
-
-                       const dueDate = new Date(statsNow.getTime());
-
-                       dueDate.setDate(dueDate.getDate() + maintenance[0].inspection_due_in_days);
-
-                       const dueTime = dueDate.getTime();
-
-                       
-
-                       if (data.length > 0 && dueTime < data[0].time) {
-
-                          data.unshift({ time: dueTime, km: null as unknown as number });
-
-                       }
-
-                    }
-
-                    return data;
-
-                  })()}>
-
-                    <defs>
-
-                      {/* Stroke Gradient (Solid Color) */}
-
-                      <linearGradient id="mileageStroke" x1="0" y1="0" x2="1" y2="0">
-
-                        {(() => {
-
-                           if (!statsNow || !maintenance.length || maintenance[0].inspection_due_in_days == null) return <stop offset="100%" stopColor="#4BA82E" />;
-
-                           const data = odometer.slice().reverse();
-
-                           if (!data.length) return <stop offset="100%" stopColor="#4BA82E" />;
-
-                           
-
-                           const startTime = new Date(data[0].captured_at).getTime();
-
-                           const endTime = new Date(data[data.length - 1].captured_at).getTime();
-
-                           const dueDate = new Date(statsNow.getTime());
-
-                           dueDate.setDate(dueDate.getDate() + maintenance[0].inspection_due_in_days);
-
-                           const dueTime = dueDate.getTime();
-
-
-
-                           if (dueTime <= startTime) {
-
-                             return (
-
-                               <>
-
-                                 <stop offset="0%" stopColor="#ef4444" />
-
-                                 <stop offset="100%" stopColor="#b91c1c" /> 
-
-                               </>
-
-                             );
-
-                           }
-
-                           if (dueTime >= endTime) return <stop offset="100%" stopColor="#4BA82E" />;
-
-
-
-                           const totalDuration = endTime - startTime;
-
-                           const offset = (dueTime - startTime) / totalDuration;
-
-                           const offsetPct = `${Math.max(0, Math.min(100, offset * 100))}%`;
-
-
-
-                           return (
-
-                             <>
-
-                               <stop offset="0%" stopColor="#4BA82E" />
-
-                               <stop offset={offsetPct} stopColor="#ef4444" />
-
-                               <stop offset="100%" stopColor="#b91c1c" />
-
-                             </>
-
-                           );
-
-                        })()}
-
-                      </linearGradient>
-
-
-
-                      {/* Fill Gradient (Low Opacity) */}
-
-                      <linearGradient id="mileageFill" x1="0" y1="0" x2="1" y2="0">
-
-                        {(() => {
-
-                           if (!statsNow || !maintenance.length || maintenance[0].inspection_due_in_days == null) return <stop offset="100%" stopColor="#4BA82E" stopOpacity={0.2} />;
-
-                           const data = odometer.slice().reverse();
-
-                           if (!data.length) return <stop offset="100%" stopColor="#4BA82E" stopOpacity={0.2} />;
-
-                           
-
-                           const startTime = new Date(data[0].captured_at).getTime();
-
-                           const endTime = new Date(data[data.length - 1].captured_at).getTime();
-
-                           const dueDate = new Date(statsNow.getTime());
-
-                           dueDate.setDate(dueDate.getDate() + maintenance[0].inspection_due_in_days);
-
-                           const dueTime = dueDate.getTime();
-
-
-
-                           if (dueTime <= startTime) {
-
-                             return (
-
-                               <>
-
-                                 <stop offset="0%" stopColor="#ef4444" stopOpacity={0.3} />
-
-                                 <stop offset="100%" stopColor="#b91c1c" stopOpacity={0.3} /> 
-
-                               </>
-
-                             );
-
-                           }
-
-                           if (dueTime >= endTime) return <stop offset="100%" stopColor="#4BA82E" stopOpacity={0.2} />;
-
-
-
-                           const totalDuration = endTime - startTime;
-
-                           const offset = (dueTime - startTime) / totalDuration;
-
-                           const offsetPct = `${Math.max(0, Math.min(100, offset * 100))}%`;
-
-
-
-                           return (
-
-                             <>
-
-                               <stop offset="0%" stopColor="#4BA82E" stopOpacity={0.2} />
-
-                               <stop offset={offsetPct} stopColor="#ef4444" stopOpacity={0.3} />
-
-                               <stop offset="100%" stopColor="#b91c1c" stopOpacity={0.4} />
-
-                             </>
-
-                           );
-
-                        })()}
-
-                      </linearGradient>
-
-                    </defs>
-
-                    <XAxis 
-
-                      dataKey="time" 
-
-                      type="number" 
-
-                      domain={['dataMin', 'dataMax']} 
-
-                      scale="time" 
-
-                      tickFormatter={(ts) => new Date(ts).toLocaleDateString([], { month: "short", day: "numeric" })}
-
-                      stroke="#8b8fa3" 
-
-                      fontSize={11} 
-
-                      tickLine={false} 
-
-                      axisLine={false} 
-
-                    />
-
-                    <YAxis 
-
-                      stroke="#8b8fa3" 
-
-                      fontSize={11} 
-
-                      tickLine={false} 
-
-                      axisLine={false} 
-
-                      domain={['dataMin - 100', 'auto']}
-
-                      tickFormatter={v => `${(v / 1000).toFixed(1)}k`} 
-
-                    />
-
-                    <Tooltip 
-
-                      content={({ active, payload, label }) => {
-
-                        if (!active || !payload?.length) return null;
-
-                        return (
-
-                          <div className="rounded-lg bg-iv-charcoal border border-iv-border px-3 py-2 shadow-xl">
-
-                            <p className="text-xs text-iv-muted">
-
-                              {new Date(label).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })}
-
-                            </p>
-
-                            <p className="text-sm font-semibold text-iv-text">
-
-                              {Number(payload[0].value).toLocaleString()} {distanceLabel}
-
-                            </p>
-
-                          </div>
-
-                        );
-
-                      }}
-
-                    />
-
-                    <Area 
-
-                        type="monotone" 
-
-                        dataKey="km" 
-
-                        stroke="url(#mileageStroke)" 
-
-                        fill="url(#mileageFill)" 
-
-                        strokeWidth={2} 
-
-                        connectNulls 
-
-                    />
-
-                    {mounted && maintenance.length > 0 && maintenance[0].inspection_due_in_days != null && maintenance[0].inspection_due_in_days < 0 && (
-                      <InspectionDueLine daysUntil={maintenance[0].inspection_due_in_days} />
-                    )}
-
-                  </AreaChart>
-
-                </ResponsiveContainer>
-
-              </div>
-
-            </div>
-
-          )}
-
-
-
-          {/* History */}
-
-          {maintenance.length === 0 ? (
-
-            <EmptyState icon={Wrench} message="No maintenance data yet" />
-
-          ) : (
-
-            <div className="glass rounded-xl overflow-hidden">
-
-              <div className="overflow-x-auto">
-
-                <table className="w-full text-sm">
-
-                  <thead>
-
-                    <tr className="border-b border-iv-border text-left text-xs text-iv-muted uppercase tracking-wider">
-
-                      <th className="px-4 py-3">Date</th>
-
-                      <th className="px-4 py-3">Mileage</th>
-
-                      <th className="px-4 py-3">Inspection Due</th>
-
-                      <th className="px-4 py-3">Oil Service Due</th>
-
-                    </tr>
-
-                  </thead>
-
-                  <tbody>
-
-                    {maintenance.map((m, i) => (
-
-                      <tr key={i} className="border-b border-iv-border/50 hover:bg-iv-surface/50">
-
-                        <td className="px-4 py-3 text-iv-text">{formatDate(m.captured_at)}</td>
-
-                        <td className="px-4 py-3 text-iv-text">{m.mileage_in_km != null ? formatDistance(m.mileage_in_km) : "—"}</td>
-
-                        <td className="px-4 py-3 text-iv-warning">{m.inspection_due_in_days != null ? `${m.inspection_due_in_days}d / ${m.inspection_due_in_km != null ? formatDistance(m.inspection_due_in_km) : "—"}` : "—"}</td>
-
-                        <td className="px-4 py-3 text-iv-text">{m.oil_service_due_in_days != null ? `${m.oil_service_due_in_days}d` : "—"}</td>
-
-                      </tr>
-
-                    ))}
-
-                  </tbody>
-
-                </table>
-
-              </div>
-
-            </div>
-
-          )}
-
-        </div>
-
-      )}
+      {tab === "maintenance" && <MaintenancePanel vehicleId={vehicleId} />}
 
 
 
