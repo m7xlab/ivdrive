@@ -37,6 +37,9 @@ from app.schemas.telemetry import (
     VisitedLocationItem,
     AirConditioningItem,
     BatteryHistoryItem,
+    ChargingProviderItem,
+    ChargingProviderMerge,
+    ChargingProviderMergeResult,
     ChargingSessionItem,
     ChargingSessionPlaceSet,
     ChargingStateItem,
@@ -62,8 +65,9 @@ from app.schemas.vehicle import (
     VehicleReauth,
     TopPlaceItem,
 )
-from app.services.cache import invalidate_vehicle_cache
+from app.services.cache import invalidate_user_cache, invalidate_vehicle_cache
 from app.services.charging_places import assign_place, load_charging_places, load_user_geofences_by_id, place_fields
+from app.services.charging_providers import load_user_providers, merge_user_providers
 from app.services.crypto import decrypt_field, encrypt_field, hash_field
 from app.services.events import publish_vehicle_deleted, publish_vehicle_linked, publish_vehicle_refresh, publish_vehicle_updated
 from app.services.external_apis import reverse_geocode_address
@@ -1039,6 +1043,44 @@ async def reset_charging_session_place(
     await invalidate_vehicle_cache(str(row.user_vehicle_id))
     places = await load_user_geofences_by_id(db, user.id)
     return ChargingSessionItem.model_validate(row).model_copy(update=place_fields(row, places))
+
+
+@router.get("/{vehicle_id}/charging/providers", response_model=list[ChargingProviderItem])
+async def get_charging_providers(
+    vehicle_id: uuid.UUID,
+    user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """The charging providers this user already uses (all of their vehicles), most used first.
+
+    Spelling variants of one provider are one row under its most used spelling; the session editor
+    offers these so a provider is picked instead of typed again."""
+    await _get_user_vehicle(vehicle_id, user, db)
+    return [
+        ChargingProviderItem(provider_key=p.key, name=p.name, sessions_count=p.sessions_count,
+                             last_used=p.last_used, spellings=p.spellings)
+        for p in await load_user_providers(db, user.id)
+    ]
+
+
+@router.patch("/{vehicle_id}/charging/providers", response_model=ChargingProviderMergeResult)
+async def merge_charging_providers(
+    vehicle_id: uuid.UUID,
+    body: ChargingProviderMerge,
+    user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Rename every session of provider `source` (all its spellings) to `target`, for this user only."""
+    await _get_user_vehicle(vehicle_id, user, db)
+    try:
+        name, count = await merge_user_providers(db, user.id, body.source, body.target)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Provider not found")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    await db.commit()
+    await invalidate_user_cache(str(user.id))      # the sessions can sit on any of the user's vehicles
+    return ChargingProviderMergeResult(name=name, sessions_updated=count)
 
 
 @router.get("/{vehicle_id}/trips", response_model=list[TripItem])

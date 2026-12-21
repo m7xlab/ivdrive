@@ -3,11 +3,15 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { format, parseISO } from "date-fns";
-import { Plug, Zap, Banknote, Edit, MapPin, Plus, Trash2, X } from "lucide-react";
+import { Plug, Zap, Banknote, Edit, MapPin, Merge, Plus, Trash2, X } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { useLocale } from "@/lib/locale";
 import { useToast } from "@/components/ui/feedback";
+import { Button } from "@/components/ui/Button";
+import { ProviderCombobox } from "@/components/charging/ProviderCombobox";
+import { ProviderMergeDialog } from "@/components/charging/ProviderMergeDialog";
 import { placeLabel, sessionCostDisplay } from "@/lib/chargingCost";
+import { cleanProviderName, type UserProvider } from "@/lib/providerNames";
 import { resolveSessionAddresses } from "@/lib/sessionAddresses";
 
 interface ChargingPlan {
@@ -149,6 +153,8 @@ export function ChargingSessionsDashboard({
   const [sessions, setSessions] = useState<SessionRow[]>([]);
   const [plans, setPlans] = useState<ChargingPlan[]>([]);
   const [places, setPlaces] = useState<ChargingPlace[]>([]);
+  const [providers, setProviders] = useState<UserProvider[]>([]);
+  const [mergeOpen, setMergeOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [formMode, setFormMode] = useState<"create" | "edit" | null>(null);
   const [editingSession, setEditingSession] = useState<SessionRow | null>(null);
@@ -176,6 +182,23 @@ export function ChargingSessionsDashboard({
   useEffect(() => {
     fetchSessions();
   }, [fetchSessions]);
+
+  // The providers this user already uses, for the picker (a failure just leaves it free text).
+  const loadProviders = useCallback(
+    () => api.getChargingProviders(vehicleId).then((rows) => (Array.isArray(rows) ? rows : [])).catch(() => []),
+    [vehicleId],
+  );
+  const fetchProviders = useCallback(async () => setProviders(await loadProviders()), [loadProviders]);
+
+  useEffect(() => {
+    let live = true;
+    loadProviders().then((rows) => {
+      if (live) setProviders(rows);
+    });
+    return () => {
+      live = false;
+    };
+  }, [loadProviders]);
 
   const failedAddressesRef = useRef(new Set<string>());   // survives refetches: a failed lookup is never retried while mounted
   const nextAddressAttemptRef = useRef(new Map<string, number>());   // rate-limited coordinates and when they may be asked again
@@ -347,18 +370,22 @@ export function ChargingSessionsDashboard({
       end_level: parseOptionalNumber(editForm.end_level),
       energy_kwh: parseOptionalNumber(editForm.energy_kwh),
       actual_cost_eur: costEur,
-      provider_name: editForm.provider_name || "",
     };
+    // Sent on an edit only when it changed: saving another field must not re-spell the stored
+    // name. "" clears it; the server trims it and keeps the user's own spelling of that provider.
+    const providerName = cleanProviderName(editForm.provider_name);
+    const providerChanged = providerName !== cleanProviderName(editingSession?.provider_name);
     try {
       if (formMode === "create") {
         await api.createChargingSession(vehicleId, {
           ...body,
-          provider_name: editForm.provider_name || null,
+          provider_name: providerName || null,
         });
         toast.success("Charge added");
       } else if (editingSession) {
         await api.updateChargingSession(vehicleId, editingSession.id, {
           ...body,
+          ...(providerChanged ? { provider_name: providerName } : {}),
           charging_plan_id: editForm.charging_plan_id || null,
         });
         if (editForm.place !== placeFormValue(editingSession)) {
@@ -375,7 +402,7 @@ export function ChargingSessionsDashboard({
         toast.success("Charge updated");
       }
       closeForm();
-      await fetchSessions();
+      await Promise.all([fetchSessions(), fetchProviders()]);
       onChanged?.();
     } catch (err) {
       setFormError(humanError(err, "Could not save this charge. Please try again."));
@@ -402,7 +429,7 @@ export function ChargingSessionsDashboard({
       await api.deleteChargingSession(vehicleId, deleteTarget.id);
       toast.success("Charge deleted");
       setDeleteTarget(null);
-      await fetchSessions();
+      await Promise.all([fetchSessions(), fetchProviders()]);
       onChanged?.();
     } catch (err) {
       toast.error(humanError(err, "Could not delete this charge. Please try again."));
@@ -426,7 +453,25 @@ export function ChargingSessionsDashboard({
           <Plus className="h-4 w-4" />
           Add charge
         </button>
+        {providers.length >= 2 && (
+          <Button variant="ghost" size="sm" onClick={() => setMergeOpen(true)}>
+            <Merge className="h-4 w-4" aria-hidden="true" />
+            Merge providers
+          </Button>
+        )}
       </div>
+
+      <ProviderMergeDialog
+        open={mergeOpen}
+        providers={providers}
+        onClose={() => setMergeOpen(false)}
+        onMerge={async (source, target) => {
+          const out = await api.mergeChargingProviders(vehicleId, source, target);
+          toast.success(`Moved ${out.sessions_updated} ${out.sessions_updated === 1 ? "charge" : "charges"} to ${out.name}`);
+          await Promise.all([fetchSessions(), fetchProviders()]);
+          onChanged?.();
+        }}
+      />
 
       {sessions.length === 0 && (
         <p className="text-sm text-iv-text-muted">No charging sessions recorded yet.</p>
@@ -568,13 +613,11 @@ export function ChargingSessionsDashboard({
               </div>
               <div>
                 <label htmlFor="cs-provider-name" className="block text-sm font-medium text-iv-text-muted mb-1">Provider Name</label>
-                <input
+                <ProviderCombobox
                   id="cs-provider-name"
-                  type="text"
                   value={editForm.provider_name}
-                  onChange={(e) => setEditForm({ ...editForm, provider_name: e.target.value })}
-                  className="w-full rounded-lg bg-iv-surface border border-iv-border px-4 py-2.5 text-iv-text focus:border-iv-cyan focus:ring-1 focus:ring-iv-cyan outline-none transition-all"
-                  placeholder="Provider name"
+                  onChange={(v) => setEditForm((prev) => ({ ...prev, provider_name: v }))}
+                  providers={providers}
                 />
               </div>
               <div className="grid grid-cols-2 gap-4">

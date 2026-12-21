@@ -22,97 +22,106 @@ from app.services.cache import cache_get, cache_set, init_cache, close_cache
 
 from app.security import decode_token
 
+def is_cacheable_vehicle_path(path: str) -> bool:
+    """Expensive per-vehicle analytical GETs are cached (60 s, invalidated per vehicle on writes).
+
+    Not cached: live status, the cost suggestion, and the charging-provider list, which spans all
+    of the user's vehicles, so a session written on another vehicle would leave it stale (#291).
+    """
+    if "/api/v1/vehicles/" not in path:
+        return False
+    if not any(part in path for part in ("overview", "analytics", "statistics", "history", "trips", "charging")):
+        return False
+    return not any(part in path for part in ("/status", "/pulse", "suggest-cost", "/charging/providers"))
+
+
 class CacheMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
-        if request.method == "GET" and "/api/v1/vehicles/" in request.url.path:
-            # We cache expensive analytical routes
+        if request.method == "GET" and is_cacheable_vehicle_path(request.url.path):
             path = request.url.path
-            if "overview" in path or "analytics" in path or "statistics" in path or "history" in path or "trips" in path or "charging" in path:
-                # Exclude live status
-                if "/status" not in path and "/pulse" not in path and "suggest-cost" not in path:
+
+            # Extract user_id from cookie to scope cache keys securely
+            user_id = "anonymous"
+            token = request.cookies.get("access_token")
+            # If there's no token, we do not cache user endpoints to prevent unauthenticated cache poisoning
+            if not token:
+                return await call_next(request)
+            try:
+                # decode_token securely validates signature via python-jose
+                payload = decode_token(token)
+                if payload.get("type") == "access":
+                    user_id = payload.get("sub")
+                    token_version = payload.get("tv")
+                    # A token without a version is a pre-v1.4.0 session that the auth dependency
+                    # will refuse; it must not be served from the cache either.
+                    if not user_id or token_version is None:
+                        return await call_next(request)
+                else:
+                    return await call_next(request)
+            except Exception:
+                return await call_next(request)
                     
-                    # Extract user_id from cookie to scope cache keys securely
-                    user_id = "anonymous"
-                    token = request.cookies.get("access_token")
-                    # If there's no token, we do not cache user endpoints to prevent unauthenticated cache poisoning
-                    if not token:
-                        return await call_next(request)
-                    try:
-                        # decode_token securely validates signature via python-jose
-                        payload = decode_token(token)
-                        if payload.get("type") == "access":
-                            user_id = payload.get("sub")
-                            token_version = payload.get("tv")
-                            # A token without a version is a pre-v1.4.0 session that the auth dependency
-                            # will refuse; it must not be served from the cache either.
-                            if not user_id or token_version is None:
-                                return await call_next(request)
-                        else:
-                            return await call_next(request)
-                    except Exception:
-                        return await call_next(request)
-                            
-                    accept_header = request.headers.get("accept", "application/json")
-                    # The token version is part of the key: a session started after a password change
-                    # never reads what an older session cached, and revocation purges the old entries.
-                    cache_key = f"ivdrive:api:cache:{user_id}:v{token_version}:{path}:{accept_header}"
-                    if request.url.query:
-                        cache_key += f"?{request.url.query}"
+            accept_header = request.headers.get("accept", "application/json")
+            # The token version is part of the key: a session started after a password change
+            # never reads what an older session cached, and revocation purges the old entries.
+            cache_key = f"ivdrive:api:cache:{user_id}:v{token_version}:{path}:{accept_header}"
+            if request.url.query:
+                cache_key += f"?{request.url.query}"
 
-                        
-                    cached_data = await cache_get(cache_key)
-                    if cached_data:
-                        # Cache HIT: rebuild the response from the stored
-                        # body/content-type/status and flag it as a HIT.
-                        return Response(
-                            content=cached_data.get("body", ""),
-                            status_code=cached_data.get("status", 200),
-                            media_type=cached_data.get("media_type", "application/json"),
-                            headers={"X-Cache": "HIT"},
-                        )
+                
+            cached_data = await cache_get(cache_key)
+            if cached_data:
+                # Cache HIT: rebuild the response from the stored
+                # body/content-type/status and flag it as a HIT.
+                return Response(
+                    content=cached_data.get("body", ""),
+                    status_code=cached_data.get("status", 200),
+                    media_type=cached_data.get("media_type", "application/json"),
+                    headers={"X-Cache": "HIT"},
+                )
 
-                    # Cache MISS: run the route. call_next() returns a
-                    # _StreamingResponse, so we must drain its body_iterator,
-                    # then rebuild a fresh Response from the collected bytes
-                    # (consuming the iterator without re-sending it would
-                    # leave the client with an empty body).
-                    response = await call_next(request)
+            # Cache MISS: run the route. call_next() returns a
+            # _StreamingResponse, so we must drain its body_iterator,
+            # then rebuild a fresh Response from the collected bytes
+            # (consuming the iterator without re-sending it would
+            # leave the client with an empty body).
+            response = await call_next(request)
 
-                    content_type = response.headers.get("content-type", "")
-                    body_bytes = b""
-                    async for chunk in response.body_iterator:
-                        if isinstance(chunk, str):
-                            chunk = chunk.encode(response.charset or "utf-8")
-                        body_bytes += chunk
+            content_type = response.headers.get("content-type", "")
+            body_bytes = b""
+            async for chunk in response.body_iterator:
+                if isinstance(chunk, str):
+                    chunk = chunk.encode(response.charset or "utf-8")
+                body_bytes += chunk
 
-                    # Only cache successful JSON responses. Anything else
-                    # (errors, non-JSON, streaming media) is passed through
-                    # untouched aside from being re-materialized.
-                    if response.status_code == 200 and content_type.startswith("application/json"):
-                        try:
-                            await cache_set(
-                                cache_key,
-                                {
-                                    "body": body_bytes.decode(response.charset or "utf-8"),
-                                    "status": response.status_code,
-                                    "media_type": content_type,
-                                },
-                                expire_seconds=60,
-                            )
-                        except Exception as e:
-                            logging.error(f"Cache middleware serialization error: {e}")
-
-                    new_response = Response(
-                        content=body_bytes,
-                        status_code=response.status_code,
-                        media_type=content_type or None,
+            # Only cache successful JSON responses. Anything else
+            # (errors, non-JSON, streaming media) is passed through
+            # untouched aside from being re-materialized.
+            if response.status_code == 200 and content_type.startswith("application/json"):
+                try:
+                    await cache_set(
+                        cache_key,
+                        {
+                            "body": body_bytes.decode(response.charset or "utf-8"),
+                            "status": response.status_code,
+                            "media_type": content_type,
+                        },
+                        expire_seconds=60,
                     )
-                    # Preserve original headers (e.g. set-cookie), then mark MISS.
-                    for k, v in response.headers.items():
-                        if k.lower() not in ("content-length", "x-cache"):
-                            new_response.headers[k] = v
-                    new_response.headers["X-Cache"] = "MISS"
-                    return new_response
+                except Exception as e:
+                    logging.error(f"Cache middleware serialization error: {e}")
+
+            new_response = Response(
+                content=body_bytes,
+                status_code=response.status_code,
+                media_type=content_type or None,
+            )
+            # Preserve original headers (e.g. set-cookie), then mark MISS.
+            for k, v in response.headers.items():
+                if k.lower() not in ("content-length", "x-cache"):
+                    new_response.headers[k] = v
+            new_response.headers["X-Cache"] = "MISS"
+            return new_response
         
         return await call_next(request)
 

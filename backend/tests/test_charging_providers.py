@@ -16,6 +16,62 @@ from app.services.charging_providers import (
 )
 
 
+def test_clean_provider_name_trims_collapses_and_empties_to_none():
+    from app.services.charging_providers import clean_provider_name
+
+    assert clean_provider_name("  Provider \t  A \n") == "Provider A"
+    assert clean_provider_name("ProviderA ") == "ProviderA"
+    assert clean_provider_name("") is None
+    assert clean_provider_name("   ") is None
+    assert clean_provider_name(None) is None
+
+
+def test_user_providers_pick_the_most_used_spelling_then_the_latest():
+    from app.services.charging_providers import group_user_providers, snap_to_existing
+
+    jan, feb, mar = (datetime(2026, m, 1, tzinfo=timezone.utc) for m in (1, 2, 3))
+    groups = group_user_providers([
+        ("ProviderA", 3, jan), ("Provider A ", 1, mar), ("provider a", 1, feb),
+        ("Home", 2, feb), ("home", 2, mar),           # tie: the later one wins
+        ("ProviderB", 4, jan),
+        (None, 9, mar), ("", 9, mar), ("-", 1, mar),   # nothing to snap to
+    ])
+    assert [(g.name, g.sessions_count) for g in groups] == [("ProviderA", 5), ("home", 4), ("ProviderB", 4)]
+    assert groups[0].last_used == mar and groups[0].spellings == {"ProviderA": 3, "Provider A": 1, "provider a": 1}
+    assert snap_to_existing(" provider   A", groups) == "ProviderA"
+    assert snap_to_existing("ProviderC ", groups) == "ProviderC"
+    assert snap_to_existing("  ", groups) is None
+
+
+@pytest.mark.asyncio
+async def test_user_cache_invalidation_drops_every_vehicle_scoped_entry_of_that_user(monkeypatch):
+    """A merge calls invalidate_user_cache: it must drop the per-vehicle session and provider lists
+    of all the user's vehicles (keys from CacheMiddleware in main.py), and nobody else's (review of #291)."""
+    from fnmatch import fnmatchcase
+
+    from app.services import cache
+
+    class FakeValkey:
+        def __init__(self, keys):
+            self.keys = set(keys)
+
+        async def scan(self, cursor, match, count):
+            return 0, [k for k in self.keys if fnmatchcase(k, match)]
+
+        async def delete(self, *keys):
+            self.keys -= set(keys)
+
+    me, other = "u-1", "u-2"
+    fake = FakeValkey({
+        f"ivdrive:api:cache:{me}:v1:/api/v1/vehicles/veh-a/analytics/charging-sessions:application/json?limit=10",
+        f"ivdrive:api:cache:{me}:v1:/api/v1/vehicles/veh-b/charging/providers:application/json",
+        f"ivdrive:api:cache:{other}:v1:/api/v1/vehicles/veh-c/charging/providers:application/json",
+    })
+    monkeypatch.setattr(cache, "valkey_client", fake)
+    await cache.invalidate_user_cache(me)
+    assert fake.keys == {f"ivdrive:api:cache:{other}:v1:/api/v1/vehicles/veh-c/charging/providers:application/json"}
+
+
 def _s(name, kwh, paid, kind="AC", day=1, month=3):
     return ProviderSession(provider_name=name, energy_kwh=kwh, paid_eur=paid, charging_type=kind,
                            session_start=datetime(2026, month, day, 10, tzinfo=timezone.utc))

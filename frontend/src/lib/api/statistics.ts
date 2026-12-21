@@ -1,5 +1,6 @@
 import { apiFetch } from "./core";
 import type { TimeBudget } from "@/lib/time-budget";
+import type { UserProvider } from "@/lib/providerNames";
 
 export const statisticsApi = {
   async getBatteryHistory(id: string, limit = 10000, fromDate?: string, toDate?: string, signal?: AbortSignal) {
@@ -208,6 +209,21 @@ export const statisticsApi = {
   async deleteChargingSession(id: string, sessionId: string | number) {
     const res = await apiFetch(`/api/v1/vehicles/${id}/analytics/charging-sessions/${sessionId}`, {
       method: "DELETE",
+    });
+    return res.json();
+  },
+
+  /** The user's charging providers (all their vehicles), most used first, with counts. */
+  async getChargingProviders(id: string): Promise<UserProvider[]> {
+    const res = await apiFetch(`/api/v1/vehicles/${id}/charging/providers`);
+    return res.json();
+  },
+
+  /** Rename every charge of provider `source` (all its spellings) to `target`, for this user only. */
+  async mergeChargingProviders(id: string, source: string, target: string): Promise<{ name: string; sessions_updated: number }> {
+    const res = await apiFetch(`/api/v1/vehicles/${id}/charging/providers`, {
+      method: "PATCH",
+      body: JSON.stringify({ source, target }),
     });
     return res.json();
   },
