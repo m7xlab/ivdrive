@@ -95,6 +95,27 @@ _BROWSER_HEADERS = {
 }
 
 
+def _app_api_headers() -> dict[str, str]:
+    """Headers that identify the request as the MyŠkoda app.
+
+    Škoda's edge gateway refuses the token exchange / refresh with HTTP 403 "Access Denied"
+    (empty server header, text/plain body) unless the caller presents the app's own identity —
+    chiefly ``x-client-id`` plus the MyŠkoda User-Agent and X-APP-* / X-Brand. The browser
+    headers used for the identity.vwgroup.io login pages are not enough here (#246). Verified
+    against the live token endpoint: with these headers the exchange returns 200 and real tokens.
+    """
+    return {
+        "User-Agent": settings.skoda_client_user_agent,
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+        "x-client-id": settings.skoda_auth_x_client_id,
+        "X-APP-PLATFORM": settings.skoda_app_platform,
+        "X-APP-VERSION-NAME": settings.skoda_app_version_name,
+        "X-APP-VERSION-CODE": settings.skoda_app_version_code,
+        "X-Brand": settings.skoda_app_brand,
+    }
+
+
 def _generate_pkce() -> tuple[str, str]:
     verifier = urlsafe_b64encode(os.urandom(96)).decode("ascii")[:128]
     digest = hashlib.sha256(verifier.encode("ascii")).digest()
@@ -351,6 +372,7 @@ class SkodaAuthClient:
                 "verifier": verifier,
                 "redirectUri": settings.skoda_auth_redirect_uri,
             },
+            headers=_app_api_headers(),
         )
         if exchange_resp.status_code == 403:
             # "Access Denied" (text/plain) from Škoda's token service, not a verdict on the password.
@@ -371,7 +393,7 @@ class SkodaAuthClient:
         )
         await self._reset_session()
         resp = await self._session.post(
-            refresh_url, json={"token": refresh_token}
+            refresh_url, json={"token": refresh_token}, headers=_app_api_headers()
         )
         resp.raise_for_status()
         return resp.json()
