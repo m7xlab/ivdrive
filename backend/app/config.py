@@ -78,7 +78,14 @@ class Settings(BaseSettings):
     skoda_base_url: str = "https://mysmob.api.connect.skoda-auto.cz"
     skoda_auth_client_id: str = "7f045eee-7003-4379-9968-9355ed2adb06@apps_vw-dilab_com"
     skoda_auth_x_client_id: str = "afb0473b-6d82-42b8-bfea-cead338c46ef"
-    skoda_client_user_agent: str = "MySkoda/Android/8.17.0/260911002"
+    skoda_client_user_agent: str = "MySkoda/Android/8.19.0/261106003"
+    # Škoda's edge now rejects the token exchange unless the request carries the app's own
+    # identifying headers (x-client-id + these), returning 403 "Access Denied" (#246). Kept in
+    # sync with skoda_client_user_agent above.
+    skoda_app_platform: str = "Android"
+    skoda_app_version_name: str = "8.19.0"
+    skoda_app_version_code: str = "261106003"
+    skoda_app_brand: str = "SKODA"
     skoda_auth_redirect_uri: str = "myskoda://redirect/login/"
     skoda_auth_token_type: str = "CONNECT"
     skoda_identity_base_url: str = "https://identity.vwgroup.io"

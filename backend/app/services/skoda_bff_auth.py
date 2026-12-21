@@ -63,7 +63,25 @@ def bearer_headers(access_token: str) -> dict[str, str]:
         "user-agent": UA,
         "accept-language": "en",
         "authorization": f"Bearer {access_token}",
+        "x-client-id": X_CLIENT_ID,
         "x-demo-mode": "false",
+    }
+
+
+def _exchange_headers() -> dict[str, str]:
+    """App-identity headers for the token exchange / refresh.
+
+    Škoda's edge returns 403 "Access Denied" without these — chiefly ``x-client-id`` (#246).
+    """
+    return {
+        "accept": "application/json",
+        "content-type": "application/json",
+        "user-agent": UA,
+        "x-client-id": X_CLIENT_ID,
+        "X-APP-PLATFORM": settings.skoda_app_platform,
+        "X-APP-VERSION-NAME": settings.skoda_app_version_name,
+        "X-APP-VERSION-CODE": settings.skoda_app_version_code,
+        "X-Brand": settings.skoda_app_brand,
     }
 
 
@@ -73,7 +91,7 @@ async def exchange_tokens(*, code: str, verifier: str) -> dict:
             f"{MYSMOB_BASE}/api/v1/authentication/exchange-authorization-code",
             params={"tokenType": TOKEN_TYPE},
             json={"code": code, "redirectUri": REDIRECT_URI, "verifier": verifier},
-            headers={"accept": "*/*", "content-type": "application/json", "user-agent": UA},
+            headers=_exchange_headers(),
         )
     if resp.status_code >= 400:
         raise BFFAuthError(f"token exchange failed: HTTP {resp.status_code}")
@@ -89,7 +107,7 @@ async def refresh_tokens(refresh_token: str) -> dict:
             f"{MYSMOB_BASE}/api/v1/authentication/refresh-token",
             params={"tokenType": TOKEN_TYPE},
             json={"token": refresh_token},
-            headers={"accept": "*/*", "content-type": "application/json", "user-agent": UA},
+            headers=_exchange_headers(),
         )
     if resp.status_code >= 400:
         raise BFFAuthExpired(f"refresh failed: HTTP {resp.status_code}")

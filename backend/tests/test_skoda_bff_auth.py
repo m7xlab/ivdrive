@@ -87,3 +87,31 @@ async def test_refresh_tokens_http_error_is_expired(monkeypatch):
     monkeypatch.setattr(httpx, "AsyncClient", fake_client)
     with pytest.raises(BFFAuthExpired):
         await refresh_tokens("rt")
+
+
+@pytest.mark.asyncio
+async def test_exchange_tokens_sends_app_identity_headers(monkeypatch):
+    """Škoda's edge 403s the exchange without the app's x-client-id (#246)."""
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["headers"] = {k.lower(): v for k, v in request.headers.items()}
+        return httpx.Response(200, json={"accessToken": "at", "refreshToken": "rt"})
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda *a, **k: _mock_client(handler))
+    await exchange_tokens(code="abc", verifier="ver")
+    assert seen["headers"].get("x-client-id")
+    assert "myskoda" in seen["headers"].get("user-agent", "").lower()
+
+
+@pytest.mark.asyncio
+async def test_refresh_tokens_sends_app_identity_headers(monkeypatch):
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["headers"] = {k.lower(): v for k, v in request.headers.items()}
+        return httpx.Response(200, json={"accessToken": "at", "refreshToken": "rt"})
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda *a, **k: _mock_client(handler))
+    await refresh_tokens("rt")
+    assert seen["headers"].get("x-client-id")
