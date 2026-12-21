@@ -274,3 +274,21 @@ async def test_a_reconnect_with_a_queued_refresh_does_not_also_collect_now(monke
                             "refresh_queued": True})
     assert added[0]["next_run_time"] >= before + collector_mod.timedelta(seconds=899)
     meta.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_reconnect_leaves_a_live_schedule_alone(monkeypatch):
+    """Review of #292: Reconnect on a car that is collecting (here Active, every 180 s) must not
+    replace its job with a parked one pushed a full interval out."""
+    dc = collector_mod.DataCollector()
+    dc._scheduler = _Scheduler()
+    monkeypatch.setattr(dc, "_fetch_vehicle_metadata", AsyncMock())
+    vid = uuid.uuid4()
+    dc._scheduler.jobs[f"collect_{vid}"] = _Job(180)
+    dc._poll_mode[vid] = "active"
+    register = []
+    monkeypatch.setattr(dc, "register_vehicle", lambda *a, **k: register.append(a))
+    await dc._handle_event({"type": "vehicle_linked", "vehicle_id": str(vid), "interval": 900,
+                            "refresh_queued": True})
+    assert register == []
+    assert dc._get_job_interval_seconds(f"collect_{vid}") == 180

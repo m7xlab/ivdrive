@@ -540,6 +540,11 @@ class DataCollector:
             # Also the way back for a suspended vehicle (Reconnect): it has no job after a restart.
             interval = data.get("interval", settings.default_parked_interval_seconds)
             refresh_queued = bool(data.get("refresh_queued"))
+            if refresh_queued and self._scheduler.get_job(f"collect_{vehicle_id}"):
+                # Reconnect on a car that still has its job: leave the live schedule alone (an Active
+                # interval must not be replaced by a parked one); the queued refresh resumes a paused job.
+                logger.info("Event: vehicle %s reconnected; its job is kept", vehicle_id)
+                return
             self.register_vehicle(vehicle_id, interval, run_now=not refresh_queued)
             logger.info("Event: registered vehicle %s (interval=%ds)", vehicle_id, interval)
             if not refresh_queued:
