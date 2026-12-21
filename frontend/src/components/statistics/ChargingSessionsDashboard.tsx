@@ -370,19 +370,22 @@ export function ChargingSessionsDashboard({
       end_level: parseOptionalNumber(editForm.end_level),
       energy_kwh: parseOptionalNumber(editForm.energy_kwh),
       actual_cost_eur: costEur,
-      // "" clears the provider; the server trims it and keeps the user's own spelling.
-      provider_name: cleanProviderName(editForm.provider_name),
     };
+    // Sent on an edit only when it changed: saving another field must not re-spell the stored
+    // name. "" clears it; the server trims it and keeps the user's own spelling of that provider.
+    const providerName = cleanProviderName(editForm.provider_name);
+    const providerChanged = providerName !== cleanProviderName(editingSession?.provider_name);
     try {
       if (formMode === "create") {
         await api.createChargingSession(vehicleId, {
           ...body,
-          provider_name: cleanProviderName(editForm.provider_name) || null,
+          provider_name: providerName || null,
         });
         toast.success("Charge added");
       } else if (editingSession) {
         await api.updateChargingSession(vehicleId, editingSession.id, {
           ...body,
+          ...(providerChanged ? { provider_name: providerName } : {}),
           charging_plan_id: editForm.charging_plan_id || null,
         });
         if (editForm.place !== placeFormValue(editingSession)) {

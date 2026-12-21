@@ -12,9 +12,15 @@ export interface UserProvider {
   spellings?: Record<string, number>;
 }
 
+/**
+ * Python's str.split() whitespace, the set the backend (clean_provider_name) and migration
+ * d4f6b8a0c2e4 collapse. Not JS `\s`: that also takes U+FEFF and misses U+0085 and U+001C-U+001F.
+ */
+const PY_WHITESPACE = /[\t\n\v\f\r\u001c-\u001f \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/;
+
 /** Trimmed, inner whitespace collapsed; "" when nothing is left. */
 export function cleanProviderName(name: string | null | undefined): string {
-  return (name ?? "").split(/\s+/).filter(Boolean).join(" ");
+  return (name ?? "").split(PY_WHITESPACE).filter(Boolean).join(" ");
 }
 
 /** The grouping key: NFKC, case folded, letters and digits only. "" when there are none. */

@@ -111,6 +111,53 @@ async def test_patch_clears_with_empty_and_snaps_without_counting_itself(replay_
 
 
 @pytest.mark.asyncio
+async def test_saving_other_fields_never_respells_a_kept_legacy_spelling(replay_sessionmaker, vehicle_id):
+    """The form sends provider_name on every save; an unchanged name is not snapped (review of #291)."""
+    sm = replay_sessionmaker
+    user = await _owner(sm, vehicle_id)
+    await _add(sm, vehicle_id, "ProviderA", "ProviderA", "ProviderA")
+    [legacy] = await _add(sm, vehicle_id, "provider a ", start=T0 + timedelta(days=1))
+
+    await _patch(sm, vehicle_id, user, legacy, provider_name="provider a", actual_cost_eur=5.0)
+    assert await _name(sm, legacy) == "provider a"          # cleaned, not merged into ProviderA
+
+    await _patch(sm, vehicle_id, user, legacy, provider_name="PROVIDER A")   # retyped: snaps
+    assert await _name(sm, legacy) == "ProviderA"
+
+
+@pytest.mark.asyncio
+async def test_providers_span_all_vehicles_of_the_same_user(replay_sessionmaker, vehicle_id):
+    sm = replay_sessionmaker
+    user = await _owner(sm, vehicle_id)
+    async with sm() as s:
+        second = UserVehicle(id=uuid.uuid4(), user_id=user.id, vin_hash=uuid.uuid4().hex, vin_encrypted="x",
+                             battery_capacity_kwh=77.0)
+        s.add(second)
+        await s.commit()
+    await _add(sm, vehicle_id, "Home", "Home")
+    await _add(sm, second.id, "ProviderB")
+
+    for vid in (vehicle_id, second.id):           # either car's picker lists both cars' providers
+        async with sm() as s:
+            rows = await get_charging_providers(vid, user, s)
+        assert [(r.name, r.sessions_count) for r in rows] == [("Home", 2), ("ProviderB", 1)]
+    # A charge on the first car typed as the second car's provider snaps to it.
+    new = await _create(sm, vehicle_id, user, "providerb", T0 + timedelta(days=3))
+    assert await _name(sm, new) == "ProviderB"
+
+
+def test_the_user_wide_provider_list_is_never_served_from_the_per_vehicle_cache():
+    """Writes invalidate one vehicle's cache; a list spanning all vehicles must not be cached (#291)."""
+    from app.main import is_cacheable_vehicle_path
+
+    assert not is_cacheable_vehicle_path("/api/v1/vehicles/veh-a/charging/providers")
+    assert is_cacheable_vehicle_path("/api/v1/vehicles/veh-a/charging/sessions")
+    assert is_cacheable_vehicle_path("/api/v1/vehicles/veh-a/analytics/charging-sessions")
+    assert not is_cacheable_vehicle_path("/api/v1/vehicles/veh-a/analytics/charging-sessions/7/suggest-cost")
+    assert not is_cacheable_vehicle_path("/api/v1/vehicles/veh-a/status")
+
+
+@pytest.mark.asyncio
 async def test_providers_endpoint_orders_by_use_with_counts_and_is_owner_only(replay_sessionmaker, vehicle_id):
     sm = replay_sessionmaker
     user = await _owner(sm, vehicle_id)

@@ -109,9 +109,18 @@ describe("Charging session provider picker", () => {
   });
 
   it("an edit sends the cleaned new name, and an emptied field clears it", async () => {
+    // Saving other fields leaves the provider out, so the server never re-spells it (review of #291).
     act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Delete charge"]')!.previousElementSibling!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
     await flush();
     expect(provider().value).toBe("Old Name");
+    setValue(host.querySelector<HTMLInputElement>("#cs-cost-eur")!, "12");
+    await submit();
+    expect(updateChargingSession.mock.calls[0][2]).not.toHaveProperty("provider_name");
+    expect(updateChargingSession.mock.calls[0][2].actual_cost_eur).toBe(12);
+    updateChargingSession.mockClear();
+
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Delete charge"]')!.previousElementSibling!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    await flush();
     setValue(provider(), "  Brand   New ");
     await submit();
     expect(updateChargingSession.mock.calls[0][2].provider_name).toBe("Brand New");

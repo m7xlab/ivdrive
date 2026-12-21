@@ -72,6 +72,12 @@ describe("providerNames", () => {
   it("cleans and keys names like the backend", () => {
     expect(cleanProviderName("  Provider \t A ")).toBe("Provider A");
     expect(cleanProviderName("   ")).toBe("");
+    // The backend's (Python str.split) whitespace: NEL and the separators U+001C-U+001F collapse,
+    // a BOM (U+FEFF) is not whitespace there and is kept (review of #291).
+    const ch = (n: number) => String.fromCharCode(n);
+    expect(cleanProviderName(`A${ch(0x85)}B${ch(0x1e)}${ch(0x1f)}C${ch(0xa0)}`)).toBe("A B C");
+    expect(cleanProviderName(`${ch(0x1c)}${ch(0x85)}`)).toBe("");
+    expect(cleanProviderName(`${ch(0xfeff)}A`)).toBe(`${ch(0xfeff)}A`);
     expect(providerKey(" Provider-A ")).toBe("providera");
     expect(matchingProvider("provider a", PROVIDERS)?.name).toBe("ProviderA");
     expect(matchingProvider("ProviderC", PROVIDERS)).toBeNull();
