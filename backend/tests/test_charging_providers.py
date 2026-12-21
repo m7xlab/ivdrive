@@ -43,6 +43,35 @@ def test_user_providers_pick_the_most_used_spelling_then_the_latest():
     assert snap_to_existing("  ", groups) is None
 
 
+@pytest.mark.asyncio
+async def test_user_cache_invalidation_drops_every_vehicle_scoped_entry_of_that_user(monkeypatch):
+    """A merge calls invalidate_user_cache: it must drop the per-vehicle session and provider lists
+    of all the user's vehicles (keys from CacheMiddleware in main.py), and nobody else's (review of #291)."""
+    from fnmatch import fnmatchcase
+
+    from app.services import cache
+
+    class FakeValkey:
+        def __init__(self, keys):
+            self.keys = set(keys)
+
+        async def scan(self, cursor, match, count):
+            return 0, [k for k in self.keys if fnmatchcase(k, match)]
+
+        async def delete(self, *keys):
+            self.keys -= set(keys)
+
+    me, other = "u-1", "u-2"
+    fake = FakeValkey({
+        f"ivdrive:api:cache:{me}:v1:/api/v1/vehicles/veh-a/analytics/charging-sessions:application/json?limit=10",
+        f"ivdrive:api:cache:{me}:v1:/api/v1/vehicles/veh-b/charging/providers:application/json",
+        f"ivdrive:api:cache:{other}:v1:/api/v1/vehicles/veh-c/charging/providers:application/json",
+    })
+    monkeypatch.setattr(cache, "valkey_client", fake)
+    await cache.invalidate_user_cache(me)
+    assert fake.keys == {f"ivdrive:api:cache:{other}:v1:/api/v1/vehicles/veh-c/charging/providers:application/json"}
+
+
 def _s(name, kwh, paid, kind="AC", day=1, month=3):
     return ProviderSession(provider_name=name, energy_kwh=kwh, paid_eur=paid, charging_type=kind,
                            session_start=datetime(2026, month, day, 10, tzinfo=timezone.utc))
