@@ -47,11 +47,14 @@ async def publish_event(event_type: str, payload: dict[str, Any]) -> None:
         await client.aclose()
 
 
-async def publish_vehicle_linked(vehicle_id: str, interval: int) -> None:
-    await publish_event("vehicle_linked", {
-        "vehicle_id": vehicle_id,
-        "interval": interval,
-    })
+async def publish_vehicle_linked(vehicle_id: str, interval: int, refresh_queued: bool = False) -> None:
+    """The collector (re)registers the vehicle's job. ``refresh_queued``: a manual refresh is queued
+    right behind this event, so the collector starts the schedule one interval later instead of also
+    collecting now (one Škoda round right after a login, not two at once)."""
+    payload: dict[str, Any] = {"vehicle_id": vehicle_id, "interval": interval}
+    if refresh_queued:
+        payload["refresh_queued"] = True
+    await publish_event("vehicle_linked", payload)
 
 
 async def publish_vehicle_updated(

@@ -72,12 +72,45 @@ def backoff_after_unknown_auth_error(cs, now: datetime | None = None) -> int:
     return wait_s
 
 
+#: MyŠkoda Login session states that only the owner can fix (Reconnect in Settings).
+LOGIN_DEAD_STATUSES = ("token_error", "auth_failed")
+
+
 def use_login_source(pref: str, has_login: bool, login_status: str | None, has_public_key: bool) -> bool:
     """MyŠkoda Login wins in "auto" when connected, unless Škoda has stopped accepting that session and a
     Public API key exists: a dead Login session must not shadow a working key."""
     if pref == "login":
         return True
-    return pref == "auto" and has_login and not (login_status == "auth_failed" and has_public_key)
+    return pref == "auto" and has_login and not (login_status in LOGIN_DEAD_STATUSES and has_public_key)
+
+
+def vehicle_has_public_key(vehicle) -> bool:
+    """An official Public API key is saved for this car (connector_config.api_key) or its owner's account.
+    `vehicle.user` must be loaded."""
+    if vehicle.connector_config_encrypted:
+        try:
+            if json.loads(decrypt_field(vehicle.connector_config_encrypted)).get("api_key"):
+                return True
+        except Exception:
+            pass
+    user = getattr(vehicle, "user", None)
+    return bool(user and getattr(user, "skoda_public_api_key_encrypted", None))
+
+
+def login_suspended(vehicle, cs) -> bool:
+    """The MyŠkoda Login is dead and nothing else can sync this car: no job, no wake-up, no Škoda call,
+    across restarts, until the owner reconnects (owner's decision: no automatic retries of any kind).
+
+    Not suspended while a Public API key takes over, i.e. a key exists and the source choice would use it
+    (auto/public). A key behind an explicit "login" choice is never used, so that car is suspended too."""
+    if cs is None or cs.status not in LOGIN_DEAD_STATUSES:
+        return False
+    if not vehicle_has_public_key(vehicle):
+        return True
+    pref = (vehicle.telemetry_source or "auto").lower()
+    if pref == "legacy":
+        pref = "login"
+    return use_login_source(pref, True, cs.status, True)
 
 
 class DataCollector:
@@ -101,6 +134,8 @@ class DataCollector:
         self._ac_probe_hold: dict[UUID, int] = {}
         # Strong reference to the pub/sub listener task so it cannot be GC'd.
         self._listen_task: asyncio.Task | None = None
+        # Suspended vehicles already logged once by this process (the DB sync runs every 90 s).
+        self._suspended_logged: set[UUID] = set()
 
     async def start(self) -> None:
         registered = 0
@@ -118,7 +153,10 @@ class DataCollector:
                     stmt = (
                         select(UserVehicle)
                         .where(UserVehicle.collection_enabled.is_(True))
-                        .options(selectinload(UserVehicle.connector_session))
+                        .options(
+                            selectinload(UserVehicle.connector_session),
+                            selectinload(UserVehicle.user),
+                        )
                     )
                     result = await session.execute(stmt)
                     vehicles = result.scalars().all()
@@ -144,6 +182,9 @@ class DataCollector:
                 raise last_exc
 
         for vehicle in vehicles:
+            if login_suspended(vehicle, vehicle.connector_session):
+                self.suspend_vehicle(vehicle.id, vehicle.connector_session)
+                continue
             if vehicle.connector_session and vehicle.connector_session.access_token_encrypted:
                 self.register_vehicle(vehicle.id, vehicle.parked_interval_seconds)
                 registered += 1
@@ -339,6 +380,19 @@ class DataCollector:
             self.AUTH_FAILED_INTERVAL_SECONDS,
         )
 
+    def suspend_vehicle(self, user_vehicle_id: UUID, cs) -> None:
+        """Drop the vehicle's job for good: its MyŠkoda Login is dead and no Public API key takes over.
+        Only a successful Reconnect (vehicle_linked) or a usable key (next DB sync) registers it again."""
+        self.unregister_vehicle(user_vehicle_id)
+        if user_vehicle_id not in self._suspended_logged:
+            self._suspended_logged.add(user_vehicle_id)
+            logger.info(
+                "SUSPENDED vehicle %s: MyŠkoda login %s, no usable public API key; "
+                "no sync until the owner reconnects",
+                user_vehicle_id,
+                getattr(cs, "status", None),
+            )
+
     def resume_after_reauth(self, user_vehicle_id: UUID, parked_interval: int) -> None:
         """Restore normal polling after successful credential update."""
         self._auth_paused.discard(user_vehicle_id)
@@ -428,6 +482,9 @@ class DataCollector:
         updated = 0
         for vehicle in vehicles:
             job_id = f"collect_{vehicle.id}"
+            if login_suspended(vehicle, vehicle.connector_session):
+                self.suspend_vehicle(vehicle.id, vehicle.connector_session)
+                continue
             current = self._get_job_interval_seconds(job_id)
             # v2.3.2: If the job already exists with a valid interval (either parked or active),
             # leave it alone. Re-registering with parked_interval_seconds here would reset
@@ -438,18 +495,7 @@ class DataCollector:
             has_login = bool(
                 vehicle.connector_session and vehicle.connector_session.access_token_encrypted
             )
-            has_public = False
-            if vehicle.connector_config_encrypted:
-                try:
-                    has_public = bool(
-                        json.loads(decrypt_field(vehicle.connector_config_encrypted)).get("api_key")
-                    )
-                except Exception:
-                    has_public = False
-            if not has_public:
-                has_public = bool(
-                    vehicle.user and getattr(vehicle.user, "skoda_public_api_key_encrypted", None)
-                )
+            has_public = vehicle_has_public_key(vehicle)
             if not has_login and not has_public:
                 continue
             self.register_vehicle(vehicle.id, vehicle.parked_interval_seconds)
@@ -491,10 +537,14 @@ class DataCollector:
         vehicle_id = UUID(vehicle_id_str)
 
         if event_type == "vehicle_linked":
+            # Also the way back for a suspended vehicle (Reconnect): it has no job after a restart.
             interval = data.get("interval", settings.default_parked_interval_seconds)
-            self.register_vehicle(vehicle_id, interval)
+            refresh_queued = bool(data.get("refresh_queued"))
+            self.register_vehicle(vehicle_id, interval, run_now=not refresh_queued)
             logger.info("Event: registered vehicle %s (interval=%ds)", vehicle_id, interval)
-            asyncio.ensure_future(self._fetch_vehicle_metadata(vehicle_id))
+            if not refresh_queued:
+                # The queued manual refresh backfills missing metadata itself.
+                asyncio.ensure_future(self._fetch_vehicle_metadata(vehicle_id))
 
         elif event_type == "vehicle_updated":
             enabled = data.get("enabled", True)
@@ -533,8 +583,8 @@ class DataCollector:
                 return
 
             cs = vehicle.connector_session
-            if not cs.access_token_encrypted:
-                return
+            if not cs.access_token_encrypted or cs.status in LOGIN_DEAD_STATUSES:
+                return  # a dead Login is never asked anything; the owner must reconnect
 
             access_token = decrypt_field(cs.access_token_encrypted)
             vin = decrypt_field(vehicle.vin_encrypted)
@@ -630,17 +680,21 @@ class DataCollector:
                 pref = "login"
                 vehicle.telemetry_source = "login"
 
+            # A dead Login with nothing else to sync through: no Škoda call of any kind (metadata
+            # backfill included), no job; a manual refresh is skipped too. The owner must reconnect.
+            if login_suspended(vehicle, vehicle.connector_session):
+                if force:
+                    logger.info(
+                        "Manual refresh skipped for vehicle %s: MyŠkoda login is suspended (%s); "
+                        "the owner must reconnect",
+                        user_vehicle_id,
+                        vehicle.connector_session.status,
+                    )
+                self.suspend_vehicle(user_vehicle_id, vehicle.connector_session)
+                return
+
             has_login = vehicle.connector_session is not None
-            has_public = False
-            if vehicle.connector_config_encrypted:
-                try:
-                    has_public = bool(json.loads(decrypt_field(vehicle.connector_config_encrypted)).get("api_key"))
-                except Exception:
-                    has_public = False
-            if not has_public:
-                has_public = bool(
-                    vehicle.user and getattr(vehicle.user, "skoda_public_api_key_encrypted", None)
-                )
+            has_public = vehicle_has_public_key(vehicle)
             use_login = use_login_source(
                 pref, has_login, vehicle.connector_session.status if has_login else None, has_public
             )
@@ -718,7 +772,10 @@ class DataCollector:
                         "Update your login in Settings → Vehicles → Login."
                     )
                 cs.last_error_text = str(e)[:255]
-                self.pause_for_reauth(user_vehicle_id, str(e))
+                if login_suspended(vehicle, cs):
+                    self.suspend_vehicle(user_vehicle_id, cs)
+                else:
+                    self.pause_for_reauth(user_vehicle_id, str(e))
                 logger.warning("Auth failed for vehicle %s: %s", user_vehicle_id, e)
                 await session.commit()
                 return
@@ -1803,10 +1860,12 @@ class DataCollector:
 
         return snap
 
-    def register_vehicle(self, user_vehicle_id: UUID, interval: int) -> None:
+    def register_vehicle(self, user_vehicle_id: UUID, interval: int, run_now: bool = True) -> None:
         job_id = f"collect_{user_vehicle_id}"
+        self._suspended_logged.discard(user_vehicle_id)
         if self._scheduler.get_job(job_id):
             self._scheduler.remove_job(job_id)
+        first_run = datetime.now(UTC) + (timedelta(0) if run_now else timedelta(seconds=interval))
         self._scheduler.add_job(
             self.collect_vehicle,
             "interval",
@@ -1816,9 +1875,12 @@ class DataCollector:
             replace_existing=True,
             max_instances=1,
             misfire_grace_time=60,
-            next_run_time=datetime.now(UTC),
+            next_run_time=first_run,
         )
-        logger.info("Registered collection job %s every %ds (first run NOW)", job_id, interval)
+        logger.info(
+            "Registered collection job %s every %ds (first run %s)",
+            job_id, interval, "NOW" if run_now else f"in {interval}s",
+        )
 
     def update_vehicle_intervals(
         self,
@@ -1851,6 +1913,7 @@ class DataCollector:
         if self._scheduler.get_job(job_id):
             self._scheduler.remove_job(job_id)
             logger.info("Unregistered collection job %s", job_id)
+        self._auth_paused.discard(user_vehicle_id)
         # Drop per-vehicle tracking so removed cars cannot leak memory.
         self._poll_mode.pop(user_vehicle_id, None)
         self._sleep_ticks.pop(user_vehicle_id, None)

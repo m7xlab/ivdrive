@@ -596,6 +596,10 @@ async def reauthenticate_vehicle(
     cs.backoff_until = None
 
     await db.commit()
+    # The collector suspends a car whose Login died (no job, even across restarts): register it again
+    # at its normal interval, then queue one full refresh so the owner sees fresh data right away.
+    if vehicle.collection_enabled:
+        await publish_vehicle_linked(str(vehicle.id), vehicle.parked_interval_seconds, refresh_queued=True)
     await publish_vehicle_refresh(str(vehicle.id))
     return {
         "status": "success",
