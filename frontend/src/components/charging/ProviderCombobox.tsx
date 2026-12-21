@@ -178,7 +178,8 @@ export function ProviderCombobox({ id, value, onChange, providers, placeholder =
       <div role="status" aria-live="polite" className="min-h-0">
         {nearMatch && (
           <p id={hintId} className="mt-1 flex flex-wrap items-center gap-2 text-xs text-amber-500">
-            <span>Looks like {nearMatch.name} ({chargesLabel(nearMatch.sessions_count)}); it is saved under that name.</span>
+            {/* No claim about what is stored: an unchanged legacy spelling keeps its own name (review of #291). */}
+            <span>Looks like {nearMatch.name} ({chargesLabel(nearMatch.sessions_count)}).</span>
             <Button
               size="sm"
               variant="ghost"

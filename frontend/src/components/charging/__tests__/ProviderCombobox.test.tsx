@@ -144,7 +144,9 @@ describe("ProviderCombobox", () => {
     typeInto(input(), "provider a");
     expect(optionTexts()).toEqual(["ProviderA12 charges"]);      // no Add: it is that provider
     const hint = host.querySelector('[role="status"]')!;
-    expect(hint.textContent).toContain("Looks like ProviderA");
+    expect(hint.textContent).toContain("Looks like ProviderA (12 charges).");
+    // It promises nothing about saving: an unchanged legacy spelling is kept on save (review of #291).
+    expect(hint.textContent).not.toMatch(/saved/i);
     expect(input().getAttribute("aria-describedby")).toBe(hint.querySelector("p")!.id);
     const use = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Use ProviderA")!;
     act(() => use.click());
