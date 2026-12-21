@@ -73,6 +73,24 @@ describe("EV vs ICE savings banner says where the electricity price comes from",
     expect(text).not.toContain("your average");
   });
 
+  it("driving that cost more than petrol is said as more, in red, never as saved (review of #290)", async () => {
+    const text = await bannerFor({
+      electricity_price_eur_kwh: 0.65, electricity_price_source: "paid_in_period", priced_sessions: 3, priced_kwh: 30,
+      total_ev_cost_eur: 6.5, total_ice_cost_eur: 6, total_savings_eur: -0.5,
+    });
+    expect(text).toMatch(/^more than ICE \(your average .*0\.650\/kWh/);
+    expect(text).not.toContain("saved");
+    const amount = host.querySelector("[data-ice-tco-savings]");
+    expect(amount?.className).toContain("text-iv-red");
+    expect(amount?.textContent).toMatch(/0\.50/);
+    expect(amount?.textContent).not.toContain("-");
+  });
+
+  it("a saving stays green and says saved", async () => {
+    await bannerFor({ electricity_price_eur_kwh: 0.35, electricity_price_source: "paid_in_period", priced_sessions: 2, priced_kwh: 20 });
+    expect(host.querySelector("[data-ice-tco-savings]")?.className).toContain("text-iv-green");
+  });
+
   it("no known price: the saving is unknown, never a full ICE cost saved at 0 €/kWh (review of #290)", async () => {
     getIceTco.mockResolvedValue({
       trips: [{

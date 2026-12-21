@@ -128,11 +128,21 @@ export function IceTcoDashboard({ vehicleId, dateRange }: { vehicleId: string; d
       <Panel padding="compact" className="text-center">
         <p className="flex flex-wrap items-baseline justify-center gap-x-2 gap-y-1">
           <PiggyBank size={18} className="self-center text-iv-green" aria-hidden="true" />
+          {/* At the price you pay, driving can cost more than petrol: said as such, never a "saving" (review of #290). */}
           {summary.total_savings_eur != null && (
-            <span className="iv-stat-value text-3xl font-semibold text-iv-green">{formatMoneyFromEur(summary.total_savings_eur)}</span>
+            <span
+              className={`iv-stat-value text-3xl font-semibold ${summary.total_savings_eur >= 0 ? "text-iv-green" : "text-iv-red"}`}
+              data-ice-tco-savings=""
+            >
+              {formatMoneyFromEur(Math.abs(summary.total_savings_eur))}
+            </span>
           )}
           <span className="text-sm text-iv-muted tabular-nums" data-ice-tco-rate={summary.electricity_price_source ?? ""}>
-            {summary.total_savings_eur != null ? "saved vs ICE " : "Savings vs ICE unknown "}
+            {summary.total_savings_eur == null
+              ? "Savings vs ICE unknown "
+              : summary.total_savings_eur >= 0
+                ? "saved vs ICE "
+                : "more than ICE "}
             ({savingsRateNote(summary, (v, places) => formatMoneyFromEur(v, places))})
           </span>
         </p>
