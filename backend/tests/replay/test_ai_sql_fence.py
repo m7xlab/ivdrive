@@ -171,7 +171,9 @@ async def test_the_role_can_read_only_the_allow_listed_relations_after_the_migra
     s, _, _ = fenced_db
     from app.services.ai_sql_guard import ALLOWED_TABLES
     import re as _re
-    migration_list = set(_re.findall(r'"([a-z_]+)"', open(_MIGRATIONS[1]).read().split("ALLOWED = [")[1].split("]")[0]))
+    with open(_MIGRATIONS[1]) as _mf:
+        _migration_src = _mf.read()
+    migration_list = set(_re.findall(r'"([a-z_]+)"', _migration_src.split("ALLOWED = [")[1].split("]")[0]))
     assert migration_list == set(ALLOWED_TABLES), "migration ALLOWED and ai_sql_guard.ALLOWED_TABLES drifted"
     rows = (await s.execute(text(
         "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "

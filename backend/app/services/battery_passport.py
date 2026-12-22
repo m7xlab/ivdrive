@@ -58,6 +58,11 @@ from app.services.storage import StorageProvider
 log = logging.getLogger("app.battery_passport")
 
 
+def _logsafe(value: object) -> str:
+    """Neutralize CR/LF so request-derived values (e.g. vehicle_id) cannot forge log lines."""
+    return str(value).replace("\r", "\\r").replace("\n", "\\n")
+
+
 # ─── Eligibility (single source of truth for the scheduler and the admin page) ──
 
 REASON_PDF_DISABLED = "pdf_disabled"
@@ -567,7 +572,7 @@ def _get_storage() -> StorageProvider | None:
         _STORAGE = StorageProvider(use_gcs=use_gcs)
         return _STORAGE
     except Exception as e:
-        log.warning(f"[storage] init failed: {e}")
+        log.warning(f"[storage] init failed: {_logsafe(e)}")
         return None
 
 
@@ -605,14 +610,14 @@ async def upload_passport_pdf(vehicle_id: str, pdf_bytes: bytes) -> str | None:
         )
         if ok:
             log.info(
-                f"[storage] uploaded Passport PDF: s3://{bucket_name}/{key} "
+                f"[storage] uploaded Passport PDF: s3://{_logsafe(bucket_name)}/{_logsafe(key)} "
                 f"({len(pdf_bytes)} bytes)"
             )
             return key
-        log.warning(f"[storage] upload returned False for s3://{bucket_name}/{key}")
+        log.warning(f"[storage] upload returned False for s3://{_logsafe(bucket_name)}/{_logsafe(key)}")
         return None
     except Exception as e:
-        log.exception(f"[storage] upload failed for s3://{bucket_name}/{key}: {e}")
+        log.exception(f"[storage] upload failed for s3://{_logsafe(bucket_name)}/{_logsafe(key)}: {_logsafe(e)}")
         return None
 
 
@@ -631,7 +636,7 @@ async def generate_passport_download_url(key: str, expiration_days: int = 7) -> 
         )
         return url
     except Exception as e:
-        log.exception(f"[storage] presign failed for {key}: {e}")
+        log.exception(f"[storage] presign failed for {_logsafe(key)}: {_logsafe(e)}")
         return None
 
 
@@ -678,7 +683,7 @@ async def send_passport_email(
             row = (await session.execute(lookup, {"vid": vehicle_id})).first()
 
     if not row:
-        log.error(f"send_passport_email: vehicle {vehicle_id} not found")
+        log.error(f"send_passport_email: vehicle {_logsafe(vehicle_id)} not found")
         return False
 
     to_email = to_email or row[0]
