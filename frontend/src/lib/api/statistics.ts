@@ -83,7 +83,16 @@ export const statisticsApi = {
   async editTrip(
     vehicleId: string,
     tripId: number,
-    body: { start_date?: string; end_date?: string; distance_km?: number; kwh_consumed?: number },
+    body: {
+      start_date?: string;
+      end_date?: string;
+      distance_km?: number;
+      kwh_consumed?: number;
+      start_lat?: number;
+      start_lon?: number;
+      end_lat?: number;
+      end_lon?: number;
+    },
   ) {
     const res = await apiFetch(`/api/v1/vehicles/${vehicleId}/trips/${tripId}`, {
       method: "PATCH",

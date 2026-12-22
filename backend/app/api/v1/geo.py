@@ -6,7 +6,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 import httpx
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -45,6 +45,22 @@ class GeoRequest(BaseModel):
 
 class GeoResponse(BaseModel):
     display_name: str
+    retry_after_seconds: int | None = None
+
+
+class GeoSearchRequest(BaseModel):
+    query: str = Field(max_length=120)   # bound the text forwarded to the external provider
+    limit: int = Field(default=6, ge=1, le=10)
+
+
+class GeoSearchHit(BaseModel):
+    display_name: str
+    latitude: float
+    longitude: float
+
+
+class GeoSearchResponse(BaseModel):
+    results: list[GeoSearchHit] = []
     retry_after_seconds: int | None = None
 
 
@@ -303,6 +319,143 @@ async def _resolve(lat: Decimal, lon: Decimal, db: AsyncSession) -> tuple[str, i
 
     retry = max(8, math.ceil(await _remaining_cooldown()) or 8)
     return "Location", retry
+
+
+async def _search_nominatim(query: str, limit: int) -> list[GeoSearchHit] | None:
+    """Forward address search via Nominatim. Returns None if cooling down or refused.
+
+    Shares the reverse flow's Nominatim rate limit (one provider, one budget)."""
+    global _next_allowed
+    async with _nominatim_lock:
+        wait = await _remaining_cooldown()
+        if wait > 0:
+            logger.info("Nominatim cooldown %.1fs — skip search", wait)
+            return None
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                response = await client.get(
+                    "https://nominatim.openstreetmap.org/search",
+                    params={"format": "jsonv2", "q": query, "limit": limit, "addressdetails": 0},
+                    headers={"User-Agent": "iVDrive-Backend-Cache (info@ivdrive.eu)"},
+                )
+        except Exception:
+            logger.exception("Nominatim search failed")
+            _next_allowed = time.time() + _expand_delay(max(_failures, 1))
+            return None
+        if response.status_code == 429:
+            await _note_nominatim_429()
+            return None
+        if response.status_code != 200:
+            logger.warning("Nominatim search HTTP %s", response.status_code)
+            _next_allowed = time.time() + NOMINATIM_MIN_INTERVAL
+            return None
+        await _note_nominatim_success()
+        try:
+            return _parse_search_hits(response.json())
+        except Exception:
+            logger.exception("Nominatim search parse failed")
+            return []
+
+
+async def _search_photon(query: str, limit: int) -> list[GeoSearchHit] | None:
+    """Komoot Photon forward-search fallback while Nominatim is cooling down."""
+    global _photon_next_allowed
+    async with _photon_lock:
+        wait = _photon_next_allowed - time.time()
+        if wait > 0:
+            await asyncio.sleep(wait)
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                response = await client.get(
+                    "https://photon.komoot.io/api",
+                    params={"q": query, "limit": limit},
+                    headers={"User-Agent": "iVDrive-Backend-Cache (info@ivdrive.eu)"},
+                )
+        except Exception:
+            logger.exception("Photon search failed")
+            _photon_next_allowed = time.time() + PHOTON_MIN_INTERVAL
+            return None
+        _photon_next_allowed = time.time() + PHOTON_MIN_INTERVAL
+        if response.status_code != 200:
+            logger.warning("Photon search HTTP %s", response.status_code)
+            return None
+        try:
+            return _parse_photon_hits(response.json())
+        except Exception:
+            logger.exception("Photon search parse failed")
+            return []
+
+
+def _parse_search_hits(data: list) -> list[GeoSearchHit]:
+    hits: list[GeoSearchHit] = []
+    for row in data if isinstance(data, list) else []:
+        try:
+            hits.append(GeoSearchHit(
+                display_name=str(row["display_name"]),
+                latitude=float(row["lat"]),
+                longitude=float(row["lon"]),
+            ))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return hits
+
+
+def _parse_photon_hits(data: dict) -> list[GeoSearchHit]:
+    hits: list[GeoSearchHit] = []
+    for feat in (data.get("features") or []):
+        try:
+            lon, lat = feat["geometry"]["coordinates"][:2]
+            props = feat.get("properties", {})
+            label = ", ".join(
+                str(props[k]) for k in ("name", "street", "city", "country") if props.get(k)
+            ) or "Location"
+            hits.append(GeoSearchHit(display_name=label, latitude=float(lat), longitude=float(lon)))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return hits
+
+
+SEARCH_RL_WINDOW_SECONDS = 60
+SEARCH_RL_MAX_PER_WINDOW = 30
+
+
+async def _search_rate_limited(user_id: str) -> bool:
+    """Per-user fair-use cap so one account can't drain the shared geocoding budget. Fixed window:
+    the key is bucketed by time window, so the count resets each window instead of sliding forward
+    forever as the TTL is refreshed. Approximate (a get/incr race is harmless here); the global
+    Nominatim cooldown still protects the provider."""
+    window = int(time.time()) // SEARCH_RL_WINDOW_SECONDS
+    key = f"ivdrive:geo:search:rl:{user_id}:{window}"
+    count = await cache_get(key)
+    count = count if isinstance(count, int) else 0
+    if count >= SEARCH_RL_MAX_PER_WINDOW:
+        return True
+    await cache_set(key, count + 1, expire_seconds=SEARCH_RL_WINDOW_SECONDS)
+    return False
+
+
+@router.post("/search", response_model=GeoSearchResponse)
+async def search_places(
+    req: GeoSearchRequest,
+    user: User = Depends(get_current_active_user),
+):
+    """Forward geocode: an address/place query → candidate coordinates (#298).
+
+    Nominatim first, Photon on cooldown. An empty query or a provider miss returns no results."""
+    query = req.query.strip()
+    if len(query) < 3:
+        return {"results": [], "retry_after_seconds": None}
+    if await _search_rate_limited(str(user.id)):
+        return {"results": [], "retry_after_seconds": SEARCH_RL_WINDOW_SECONDS}
+    limit = max(1, min(req.limit, 10))
+
+    hits = await _search_nominatim(query, limit)
+    if hits is None:
+        hits = await _search_photon(query, limit)
+    if hits is None:
+        retry = max(8, math.ceil(await _remaining_cooldown()) or 8)
+        return {"results": [], "retry_after_seconds": retry}
+    return {"results": hits, "retry_after_seconds": None}
 
 
 @router.post("/reverse", response_model=GeoResponse)

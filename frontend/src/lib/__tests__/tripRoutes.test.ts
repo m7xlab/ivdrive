@@ -46,6 +46,16 @@ describe("tripGeometry", () => {
     });
   });
 
+  it("editing endpoint coordinates with no positions keeps a direct trip dashed (#298 invariant)", () => {
+    // Correcting start/destination coordinates must never fabricate a route: with an empty positions
+    // array and two distinct ends, the geometry stays `direct` (the dashed line), only moved.
+    const C: [number, number] = [55.0, 24.0];
+    const D: [number, number] = [55.5, 23.0];
+    expect(tripGeometry(trip(1, "2026-12-10T08:00:00Z", "2026-12-10T09:00:00Z", C, D), [])).toEqual({
+      kind: "direct", start: C, end: D,
+    });
+  });
+
   it("positions that only repeat the endpoints (parked polls) do not make a route", () => {
     const sorted = sortPositions([pos("2026-12-10T08:00:00Z", A[0], A[1]), pos("2026-12-10T09:00:00Z", B[0], B[1])]);
     expect(tripGeometry(trip(1, "2026-12-10T08:00:00Z", "2026-12-10T09:00:00Z", A, B), sorted).kind).toBe("direct");

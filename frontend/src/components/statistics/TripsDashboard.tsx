@@ -789,7 +789,7 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
                       <div className="flex justify-end gap-2 px-1 -mt-1">
 
-                        <button type="button" onClick={() => setEditing(trip)} className="px-2.5 py-1 rounded-lg text-[11px] font-medium text-iv-cyan bg-iv-cyan/10 hover:bg-iv-cyan/20">Edit</button>
+                        <button type="button" onClick={() => setEditing({ ...trip, start_lat: trip.start_latitude, start_lon: trip.start_longitude, end_lat: trip.destination_latitude, end_lon: trip.destination_longitude })} className="px-2.5 py-1 rounded-lg text-[11px] font-medium text-iv-cyan bg-iv-cyan/10 hover:bg-iv-cyan/20">Edit</button>
 
                         <button type="button" onClick={() => setDeleting(trip)} className="px-2.5 py-1 rounded-lg text-[11px] font-medium text-red-400 bg-red-500/10 hover:bg-red-500/20">Delete</button>
 

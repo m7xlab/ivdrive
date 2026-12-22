@@ -1,7 +1,7 @@
 from datetime import datetime
 import uuid
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class TimeRangeParams(BaseModel):
@@ -115,11 +115,28 @@ class TripItem(BaseModel):
 
 
 class TripEdit(BaseModel):
-    """Fields a user may correct. Anything left out stays as it is."""
+    """Fields a user may correct. Anything left out stays as it is.
+
+    The endpoint coordinates move only the start/end pins and their reverse-geocoded place label;
+    they never add position samples, so a dashed "direct" trip stays dashed (#298)."""
     start_date: datetime | None = None
     end_date: datetime | None = None
     distance_km: float | None = Field(default=None, ge=0, le=5000)
     kwh_consumed: float | None = Field(default=None, ge=0, le=1000)
+    start_lat: float | None = Field(default=None, ge=-90, le=90)
+    start_lon: float | None = Field(default=None, ge=-180, le=180)
+    end_lat: float | None = Field(default=None, ge=-90, le=90)
+    end_lon: float | None = Field(default=None, ge=-180, le=180)
+
+    @model_validator(mode="after")
+    def _coords_in_pairs(self) -> "TripEdit":
+        # A place is a point: moving one axis without the other would leave an endpoint half on the
+        # old spot. Require lat+lon together (both or neither) for each end.
+        if (self.start_lat is None) != (self.start_lon is None):
+            raise ValueError("start_lat and start_lon must be provided together.")
+        if (self.end_lat is None) != (self.end_lon is None):
+            raise ValueError("end_lat and end_lon must be provided together.")
+        return self
 
 
 class TripAnalyticsItem(BaseModel):
