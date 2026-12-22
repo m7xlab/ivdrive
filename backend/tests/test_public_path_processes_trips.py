@@ -101,3 +101,4 @@ async def test_public_snapshot_stamps_last_fetch_at(monkeypatch):
     assert cs.last_fetch_at is None
     assert await dc._try_collect_public(session, vehicle) is True
     assert cs.last_fetch_at is not None  # stamped on success
+    session.commit.assert_awaited()  # and the stamp is committed, not left in the session

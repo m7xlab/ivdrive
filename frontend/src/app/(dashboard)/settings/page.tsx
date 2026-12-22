@@ -3,6 +3,7 @@
 
 
 import { vehicleConnectionAlert } from "@/lib/connectionAlert";
+import { reauthErrorMessage } from "@/lib/reauthError";
 import { useEffect, useState, useCallback, type ReactNode } from "react";
 
 import {
@@ -683,10 +684,7 @@ export default function SettingsPage() {
       setReauthModalId(null);
       await loadVehicles();
     } catch (err) {
-      const msg = ctrl.signal.aborted
-        ? "Sign-in timed out. MyŠkoda may be rate-limiting this account — wait a while before trying once more."
-        : err instanceof Error ? err.message : "Re-authentication failed.";
-      setReauthError(msg);
+      setReauthError(reauthErrorMessage(ctrl.signal.aborted, err));
     } finally {
       clearTimeout(timer);
       setReauthLoading(false);
