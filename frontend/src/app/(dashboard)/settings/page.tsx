@@ -3,7 +3,7 @@
 
 
 import { vehicleConnectionAlert } from "@/lib/connectionAlert";
-import { reauthErrorMessage } from "@/lib/reauthError";
+import { runReauthWithTimeout } from "@/lib/reauthError";
 import { useEffect, useState, useCallback, type ReactNode } from "react";
 
 import {
@@ -672,22 +672,22 @@ export default function SettingsPage() {
     setReauthLoading(true);
     // Never spin forever: MyŠkoda's login flow (or a rate-limit) can stall, so cap it and
     // always resolve the dialog with a message (#246).
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 45000);
-    try {
-      await api.reauthenticateVehicle(id, {
+    const res = await runReauthWithTimeout((signal) =>
+      api.reauthenticateVehicle(id, {
         skoda_username: creds.username.trim() || undefined,
         skoda_password: creds.password || undefined,
         skoda_spin: creds.spin.trim() || undefined,
-      }, ctrl.signal);
+      }, signal),
+    );
+    setReauthLoading(false);
+    if (res.ok) {
       showToast("success", "Re-authenticated successfully");
       setReauthModalId(null);
-      await loadVehicles();
-    } catch (err) {
-      setReauthError(reauthErrorMessage(ctrl.signal.aborted, err));
-    } finally {
-      clearTimeout(timer);
-      setReauthLoading(false);
+      // The vehicle-list refresh is best-effort: a failure here must not look like a failed
+      // re-auth (the sign-in already succeeded).
+      loadVehicles().catch(() => {});
+    } else {
+      setReauthError(res.message);
     }
   };
 
