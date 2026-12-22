@@ -572,7 +572,7 @@ def _get_storage() -> StorageProvider | None:
         _STORAGE = StorageProvider(use_gcs=use_gcs)
         return _STORAGE
     except Exception as e:
-        log.warning(f"[storage] init failed: {e}")
+        log.warning(f"[storage] init failed: {_logsafe(e)}")
         return None
 
 
@@ -617,7 +617,7 @@ async def upload_passport_pdf(vehicle_id: str, pdf_bytes: bytes) -> str | None:
         log.warning(f"[storage] upload returned False for s3://{_logsafe(bucket_name)}/{_logsafe(key)}")
         return None
     except Exception as e:
-        log.exception(f"[storage] upload failed for s3://{_logsafe(bucket_name)}/{_logsafe(key)}: {e}")
+        log.exception(f"[storage] upload failed for s3://{_logsafe(bucket_name)}/{_logsafe(key)}: {_logsafe(e)}")
         return None
 
 
@@ -636,7 +636,7 @@ async def generate_passport_download_url(key: str, expiration_days: int = 7) -> 
         )
         return url
     except Exception as e:
-        log.exception(f"[storage] presign failed for {_logsafe(key)}: {e}")
+        log.exception(f"[storage] presign failed for {_logsafe(key)}: {_logsafe(e)}")
         return None
 
 
