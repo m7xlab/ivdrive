@@ -6,7 +6,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 import httpx
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -49,8 +49,8 @@ class GeoResponse(BaseModel):
 
 
 class GeoSearchRequest(BaseModel):
-    query: str
-    limit: int = 6
+    query: str = Field(max_length=120)   # bound the text forwarded to the external provider
+    limit: int = Field(default=6, ge=1, le=10)
 
 
 class GeoSearchHit(BaseModel):
@@ -420,9 +420,12 @@ SEARCH_RL_MAX_PER_WINDOW = 30
 
 
 async def _search_rate_limited(user_id: str) -> bool:
-    """Per-user fair-use cap so one account can't drain the shared geocoding budget. Approximate
-    (a get/incr race is harmless here); the global Nominatim cooldown still protects the provider."""
-    key = f"ivdrive:geo:search:rl:{user_id}"
+    """Per-user fair-use cap so one account can't drain the shared geocoding budget. Fixed window:
+    the key is bucketed by time window, so the count resets each window instead of sliding forward
+    forever as the TTL is refreshed. Approximate (a get/incr race is harmless here); the global
+    Nominatim cooldown still protects the provider."""
+    window = int(time.time()) // SEARCH_RL_WINDOW_SECONDS
+    key = f"ivdrive:geo:search:rl:{user_id}:{window}"
     count = await cache_get(key)
     count = count if isinstance(count, int) else 0
     if count >= SEARCH_RL_MAX_PER_WINDOW:

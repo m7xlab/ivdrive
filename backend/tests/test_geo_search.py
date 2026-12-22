@@ -46,7 +46,7 @@ async def test_search_places_returns_provider_hits(monkeypatch):
         assert limit <= 10
         return [hit]
     monkeypatch.setattr(geo, "_search_nominatim", _hits)
-    out = await search_places(GeoSearchRequest(query="vilnius", limit=50), user=SimpleNamespace(id="u1"))
+    out = await search_places(GeoSearchRequest(query="vilnius", limit=10), user=SimpleNamespace(id="u1"))
     assert out["results"] == [hit] and out["retry_after_seconds"] is None
 
 
@@ -81,3 +81,30 @@ async def test_search_places_throttles_per_user(monkeypatch):
     out = await search_places(GeoSearchRequest(query="vilnius"), user=SimpleNamespace(id="u1"))
     assert out == {"results": [], "retry_after_seconds": geo.SEARCH_RL_WINDOW_SECONDS}
     assert called is False       # throttled before any provider call
+
+
+def test_geosearch_query_length_is_bounded():
+    import pytest as _pytest
+    from pydantic import ValidationError
+    with _pytest.raises(ValidationError):
+        GeoSearchRequest(query="x" * 121)
+    GeoSearchRequest(query="x" * 120)   # at the limit is fine
+
+
+@pytest.mark.asyncio
+async def test_rate_limiter_uses_a_fixed_window_that_resets(monkeypatch):
+    store: dict = {}
+    async def _get(k): return store.get(k)
+    async def _set(k, v, expire_seconds=60): store[k] = v
+    monkeypatch.setattr(geo, "cache_get", _get)
+    monkeypatch.setattr(geo, "cache_set", _set)
+
+    now = [1_000_000]
+    monkeypatch.setattr(geo.time, "time", lambda: now[0])
+    # Fill the window: the first MAX pass, the next is limited.
+    for _ in range(geo.SEARCH_RL_MAX_PER_WINDOW):
+        assert await geo._search_rate_limited("u1") is False
+    assert await geo._search_rate_limited("u1") is True
+    # Advance past the window → new bucket → allowed again.
+    now[0] += geo.SEARCH_RL_WINDOW_SECONDS
+    assert await geo._search_rate_limited("u1") is False
