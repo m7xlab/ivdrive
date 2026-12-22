@@ -85,11 +85,11 @@ export const vehiclesApi = {
     return res.json();
   },
 
-  async reauthenticateVehicle(id: string, body: { skoda_username?: string, skoda_password?: string, skoda_spin?: string }) {
-    const res = await apiFetch(`/api/v1/vehicles/${id}/reauthenticate`, { 
+  async reauthenticateVehicle(id: string, body: { skoda_username?: string, skoda_password?: string, skoda_spin?: string }, signal?: AbortSignal) {
+    const res = await apiFetch(`/api/v1/vehicles/${id}/reauthenticate`, {
       method: "POST",
       body: JSON.stringify(body),
-    });
+    }, signal);
     return res.json();
   },
 

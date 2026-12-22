@@ -1593,6 +1593,12 @@ class DataCollector:
         snap = snapshot_from_public(resp, now=now, vin=vin)
         try:
             await self._persist_public_snapshot(session, vehicle, snap)
+            # Keep Settings' "Last fetch" current for Public-API-only cars. The Login full-fetch
+            # path stamps last_fetch_at; without this the label stays stale (showing the last
+            # MyŠkoda-Login fetch) while Public snapshots keep arriving (#246).
+            cs_for_fetch = getattr(vehicle, "connector_session", None)
+            if cs_for_fetch is not None:
+                cs_for_fetch.last_fetch_at = now
             expires = parse_expires_at(meta)
             if expires and user.skoda_public_key_expires_at != expires:
                 user.skoda_public_key_expires_at = expires

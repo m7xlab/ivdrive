@@ -3,6 +3,7 @@
 
 
 import { vehicleConnectionAlert } from "@/lib/connectionAlert";
+import { runReauthWithTimeout } from "@/lib/reauthError";
 import { useEffect, useState, useCallback, type ReactNode } from "react";
 
 import {
@@ -400,6 +401,8 @@ export default function SettingsPage() {
 
   const [reauthLoading, setReauthLoading] = useState(false);
 
+  const [reauthError, setReauthError] = useState<string | null>(null);
+
   const [editingInterval, setEditingInterval] = useState<string | null>(null);
 
   const [editForms, setEditForms] = useState<Record<string, {
@@ -665,37 +668,27 @@ export default function SettingsPage() {
 
 
   const handleReauthVehicle = async (id: string, creds: MyskodaCredentials) => {
-
+    setReauthError(null);
     setReauthLoading(true);
-
-    try {
-
-      await api.reauthenticateVehicle(id, {
-
+    // Never spin forever: MyŠkoda's login flow (or a rate-limit) can stall, so cap it and
+    // always resolve the dialog with a message (#246).
+    const res = await runReauthWithTimeout((signal) =>
+      api.reauthenticateVehicle(id, {
         skoda_username: creds.username.trim() || undefined,
-
         skoda_password: creds.password || undefined,
-
         skoda_spin: creds.spin.trim() || undefined,
-
-      });
-
+      }, signal),
+    );
+    setReauthLoading(false);
+    if (res.ok) {
       showToast("success", "Re-authenticated successfully");
-
       setReauthModalId(null);
-
-      await loadVehicles();
-
-    } catch (err) {
-
-      showToast("error", err instanceof Error ? err.message : "Re-auth failed");
-
-    } finally {
-
-      setReauthLoading(false);
-
+      // The vehicle-list refresh is best-effort: a failure here must not look like a failed
+      // re-auth (the sign-in already succeeded).
+      loadVehicles().catch(() => {});
+    } else {
+      setReauthError(res.message);
     }
-
   };
 
 
@@ -1195,7 +1188,7 @@ export default function SettingsPage() {
                 alert={
                   <ConnectionAlert
                     v={v}
-                    onReconnect={() => setReauthModalId(v.id)}
+                    onReconnect={() => { setReauthError(null); setReauthModalId(v.id); }}
                   />
                 }
                 syncForm={
@@ -2428,7 +2421,8 @@ export default function SettingsPage() {
       <MyskodaLoginDialog
         open={reauthModalId != null}
         loading={reauthLoading}
-        onClose={() => setReauthModalId(null)}
+        error={reauthError}
+        onClose={() => { setReauthModalId(null); setReauthError(null); }}
         onSubmit={(creds) => { if (reauthModalId) handleReauthVehicle(reauthModalId, creds); }}
       />
 
