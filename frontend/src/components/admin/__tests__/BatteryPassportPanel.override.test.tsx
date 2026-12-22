@@ -35,10 +35,13 @@ import { BatteryPassportPanel } from "../BatteryPassportPanel";
 let host: HTMLDivElement;
 let root: Root;
 let scrollSpy: ReturnType<typeof vi.fn>;
+let focusSpy: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   scrollSpy = vi.fn();
   Element.prototype.scrollIntoView = scrollSpy as unknown as typeof Element.prototype.scrollIntoView;
+  focusSpy = vi.fn();
+  HTMLElement.prototype.focus = focusSpy as unknown as typeof HTMLElement.prototype.focus;
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -60,6 +63,7 @@ describe("Battery Passport Override editor (#297)", () => {
     expect(override).toBeTruthy();
     act(() => override!.click());
     expect(scrollSpy).toHaveBeenCalled();
+    expect(focusSpy).toHaveBeenCalled();  // keyboard focus moves into the editor
     // the active editor renders with the cyan border
     expect(host.innerHTML).toContain("border-iv-cyan/40");
   });

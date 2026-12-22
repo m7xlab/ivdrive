@@ -113,7 +113,12 @@ export function BatteryPassportPanel() {
   const overrideRef = useRef<HTMLElement>(null);
   const reducedMotion = usePrefersReducedMotion();
   useEffect(() => {
-    if (draft) overrideRef.current?.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "center" });
+    if (!draft) return;
+    const el = overrideRef.current;
+    el?.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "center" });
+    // Also move keyboard focus into the editor so keyboard/screen-reader users land there, not
+    // just sighted users (the section is focusable via tabIndex=-1).
+    el?.focus({ preventScroll: true });
   }, [draft?.userId, reducedMotion]);
   const [savingOverride, setSavingOverride] = useState(false);
   const [selectedVehicle, setSelectedVehicle] = useState<string | null>(null);
@@ -416,7 +421,7 @@ export function BatteryPassportPanel() {
       {draft && (() => {
         const u = users.find((x) => x.user_id === draft.userId);
         return (
-          <section ref={overrideRef} className="bg-iv-surface/40 border border-iv-cyan/40 rounded-lg p-4 scroll-mt-20">
+          <section ref={overrideRef} tabIndex={-1} aria-label="Override editor" className="bg-iv-surface/40 border border-iv-cyan/40 rounded-lg p-4 scroll-mt-20 outline-none">
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-sm font-semibold text-iv-text">Override for {u?.email ?? draft.userId}</h3>
               <button type="button" onClick={() => setDraft(null)} className="text-iv-muted hover:text-iv-text"><X className="w-4 h-4" /></button>
