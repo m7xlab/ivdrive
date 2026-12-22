@@ -23,10 +23,12 @@ const FIELD =
  */
 function MyskodaLoginForm({
   loading,
+  error,
   onCancel,
   onSubmit,
 }: {
   loading: boolean;
+  error?: string | null;
   onCancel: () => void;
   onSubmit: (c: MyskodaCredentials) => void;
 }) {
@@ -72,6 +74,11 @@ function MyskodaLoginForm({
           className={FIELD}
         />
       </div>
+      {error ? (
+        <p role="alert" className="mb-4 rounded-lg border border-iv-danger/40 bg-iv-danger/10 px-3 py-2 text-xs text-iv-danger">
+          {error}
+        </p>
+      ) : null}
       <div className="flex gap-3">
         <Button variant="secondary" className="flex-1 rounded-xl" onClick={onCancel} disabled={loading}>
           Cancel
@@ -88,11 +95,13 @@ function MyskodaLoginForm({
 export function MyskodaLoginDialog({
   open,
   loading,
+  error,
   onClose,
   onSubmit,
 }: {
   open: boolean;
   loading: boolean;
+  error?: string | null;
   onClose: () => void;
   onSubmit: (c: MyskodaCredentials) => void;
 }) {
@@ -100,7 +109,7 @@ export function MyskodaLoginDialog({
   const dropForm = useCallback(() => setFormKey((k) => k + 1), []);
   return (
     <Dialog open={open} onClose={onClose} onExited={dropForm} dismissible={!loading} labelledBy="reauth-title">
-      <MyskodaLoginForm key={formKey} loading={loading} onCancel={onClose} onSubmit={onSubmit} />
+      <MyskodaLoginForm key={formKey} loading={loading} error={error} onCancel={onClose} onSubmit={onSubmit} />
     </Dialog>
   );
 }

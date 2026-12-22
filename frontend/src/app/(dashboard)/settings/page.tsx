@@ -400,6 +400,8 @@ export default function SettingsPage() {
 
   const [reauthLoading, setReauthLoading] = useState(false);
 
+  const [reauthError, setReauthError] = useState<string | null>(null);
+
   const [editingInterval, setEditingInterval] = useState<string | null>(null);
 
   const [editForms, setEditForms] = useState<Record<string, {
@@ -665,37 +667,30 @@ export default function SettingsPage() {
 
 
   const handleReauthVehicle = async (id: string, creds: MyskodaCredentials) => {
-
+    setReauthError(null);
     setReauthLoading(true);
-
+    // Never spin forever: MyŠkoda's login flow (or a rate-limit) can stall, so cap it and
+    // always resolve the dialog with a message (#246).
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 45000);
     try {
-
       await api.reauthenticateVehicle(id, {
-
         skoda_username: creds.username.trim() || undefined,
-
         skoda_password: creds.password || undefined,
-
         skoda_spin: creds.spin.trim() || undefined,
-
-      });
-
+      }, ctrl.signal);
       showToast("success", "Re-authenticated successfully");
-
       setReauthModalId(null);
-
       await loadVehicles();
-
     } catch (err) {
-
-      showToast("error", err instanceof Error ? err.message : "Re-auth failed");
-
+      const msg = ctrl.signal.aborted
+        ? "Sign-in timed out. MyŠkoda may be rate-limiting this account — wait a while before trying once more."
+        : err instanceof Error ? err.message : "Re-authentication failed.";
+      setReauthError(msg);
     } finally {
-
+      clearTimeout(timer);
       setReauthLoading(false);
-
     }
-
   };
 
 
@@ -1195,7 +1190,7 @@ export default function SettingsPage() {
                 alert={
                   <ConnectionAlert
                     v={v}
-                    onReconnect={() => setReauthModalId(v.id)}
+                    onReconnect={() => { setReauthError(null); setReauthModalId(v.id); }}
                   />
                 }
                 syncForm={
@@ -2428,7 +2423,8 @@ export default function SettingsPage() {
       <MyskodaLoginDialog
         open={reauthModalId != null}
         loading={reauthLoading}
-        onClose={() => setReauthModalId(null)}
+        error={reauthError}
+        onClose={() => { setReauthModalId(null); setReauthError(null); }}
         onSubmit={(creds) => { if (reauthModalId) handleReauthVehicle(reauthModalId, creds); }}
       />
 

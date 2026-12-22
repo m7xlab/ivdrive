@@ -96,3 +96,19 @@ describe("MyŠkoda login dialog (review of #280: credential retention)", () => {
     expect(submitted).toEqual([{ username: "user@example.com", password: "synthetic-secret", spin: "1234" }]);
   });
 });
+
+describe("MyŠkoda login dialog: error surfacing (#246)", () => {
+  function ErrHarness({ error }: { error: string | null }) {
+    return <MyskodaLoginDialog open loading={false} error={error} onClose={() => {}} onSubmit={(c) => submitted.push(c)} />;
+  }
+  it("shows the error inside the dialog as an alert, not behind it", () => {
+    act(() => root.render(<ErrHarness error="MyŠkoda refused the sign-in (HTTP 403)." />));
+    const alert = dialog()!.querySelector('[role="alert"]') as HTMLElement;
+    expect(alert).not.toBeNull();
+    expect(alert.textContent).toContain("refused the sign-in");
+  });
+  it("renders no alert when there is no error", () => {
+    act(() => root.render(<ErrHarness error={null} />));
+    expect(dialog()!.querySelector('[role="alert"]')).toBeNull();
+  });
+});
