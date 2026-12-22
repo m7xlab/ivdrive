@@ -34,6 +34,11 @@ env:
   REGISTRY: docker.io
   IMAGE_NAMESPACE: m7xlab
 
+# Least privilege: the job only checks out code and pushes to Docker Hub (via secrets),
+# so the GITHUB_TOKEN needs no write scopes.
+permissions:
+  contents: read
+
 jobs:
   build-and-push:
     runs-on: ubuntu-latest
@@ -64,17 +69,17 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
       - name: Log in to Docker Hub
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           username: m7xlab
           password: ${{ secrets.DOCKERHUB_ACCESS_KEY }}
 
       - name: Build and push API image
         if: github.event_name != 'workflow_dispatch' || github.event.inputs.services == 'all'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: ./backend
           file: ./backend/Dockerfile
@@ -87,7 +92,7 @@ jobs:
 
       - name: Build and push Collector image
         if: github.event_name != 'workflow_dispatch' || github.event.inputs.services == 'all'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: ./backend
           file: ./backend/Dockerfile
@@ -112,7 +117,7 @@ jobs:
       # http://localhost:8000 makes production login hit the visitor's machine and
       # CSP connect-src 'self' blocks it. CARTO key is client-side by design.
       - name: Build and push Web image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: ./frontend
           file: ./frontend/Dockerfile

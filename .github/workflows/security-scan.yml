@@ -25,7 +25,7 @@ jobs:
           fetch-depth: 0   # full history for accurate secret scanning
 
       - name: Run Gitleaks
-        uses: gitleaks/gitleaks-action@v3
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Optional: set if you have a Gitleaks org license (v3 works without it
