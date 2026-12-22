@@ -201,3 +201,35 @@ async def test_edit_and_delete_drop_the_cached_statistics_of_that_vehicle(replay
         assert dropped == [str(vehicle_id)]
         await delete_trip(vehicle_id, tid, user, s)
     assert dropped == [str(vehicle_id)] * 2
+
+
+@pytest.mark.asyncio
+async def test_edit_moves_endpoint_coords_keeps_history_and_stays_corrected(replay_sessionmaker, vehicle_id):
+    """#298: correcting the start/destination place writes the four coord columns, records the
+    old→new in edit_history, and marks the trip manually_corrected — without upgrading its quality
+    to a recorded route (the dashed-vs-recorded decision is position-driven, not coord-driven)."""
+    tid = await _add(replay_sessionmaker, _tr(vehicle_id, "08:00", "08:30", 1000, 1022,
+                                              quality="reconstructed", day="2026-11-05"))
+    user = await _owner(replay_sessionmaker, vehicle_id)
+    async with replay_sessionmaker() as s:
+        out = await edit_trip(
+            vehicle_id, tid,
+            TripEdit(start_lat=54.68720, start_lon=25.27970, end_lat=54.90000, end_lon=23.90000),
+            user, s,
+        )
+    assert (out.start_lat, out.start_lon, out.end_lat, out.end_lon) == (54.6872, 25.2797, 54.9, 23.9)
+    assert out.manually_edited is True and out.data_quality == "manually_corrected"
+    async with replay_sessionmaker() as s:
+        t = await s.get(Trip, tid)
+        assert t.edit_history[0]["changes"]["start_lat"] == [None, 54.6872]
+        assert t.edit_history[0]["changes"]["end_lon"] == [None, 23.9]
+        # endpoint edit must not touch the odometer span (that only follows distance_km)
+        assert t.start_odometer == 1000 and t.end_odometer == 1022
+
+
+def test_tripedit_rejects_out_of_range_coordinates():
+    import pytest as _pytest
+    from pydantic import ValidationError
+    for bad in (dict(start_lat=91), dict(start_lon=181), dict(end_lat=-91), dict(end_lon=-181)):
+        with _pytest.raises(ValidationError):
+            TripEdit(**bad)

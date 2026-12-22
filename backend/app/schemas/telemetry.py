@@ -115,11 +115,18 @@ class TripItem(BaseModel):
 
 
 class TripEdit(BaseModel):
-    """Fields a user may correct. Anything left out stays as it is."""
+    """Fields a user may correct. Anything left out stays as it is.
+
+    The endpoint coordinates move only the start/end pins and their reverse-geocoded place label;
+    they never add position samples, so a dashed "direct" trip stays dashed (#298)."""
     start_date: datetime | None = None
     end_date: datetime | None = None
     distance_km: float | None = Field(default=None, ge=0, le=5000)
     kwh_consumed: float | None = Field(default=None, ge=0, le=1000)
+    start_lat: float | None = Field(default=None, ge=-90, le=90)
+    start_lon: float | None = Field(default=None, ge=-180, le=180)
+    end_lat: float | None = Field(default=None, ge=-90, le=90)
+    end_lon: float | None = Field(default=None, ge=-180, le=180)
 
 
 class TripAnalyticsItem(BaseModel):
