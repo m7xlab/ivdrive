@@ -112,14 +112,18 @@ export function BatteryPassportPanel() {
   // and clicking "Override" looked like it did nothing. Bring it into view when it opens.
   const overrideRef = useRef<HTMLElement>(null);
   const reducedMotion = usePrefersReducedMotion();
+  // Read the motion preference through a ref so toggling it mid-edit cannot re-fire the effect
+  // and steal focus — the editor is only scrolled/focused when it actually opens.
+  const reducedMotionRef = useRef(reducedMotion);
+  reducedMotionRef.current = reducedMotion;
   useEffect(() => {
     if (!draft) return;
     const el = overrideRef.current;
-    el?.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "center" });
+    el?.scrollIntoView({ behavior: reducedMotionRef.current ? "auto" : "smooth", block: "center" });
     // Also move keyboard focus into the editor so keyboard/screen-reader users land there, not
     // just sighted users (the section is focusable via tabIndex=-1).
     el?.focus({ preventScroll: true });
-  }, [draft?.userId, reducedMotion]);
+  }, [draft?.userId]);
   const [savingOverride, setSavingOverride] = useState(false);
   const [selectedVehicle, setSelectedVehicle] = useState<string | null>(null);
   const [testing, setTesting] = useState<string | null>(null);

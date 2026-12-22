@@ -36,6 +36,8 @@ let host: HTMLDivElement;
 let root: Root;
 let scrollSpy: ReturnType<typeof vi.fn>;
 let focusSpy: ReturnType<typeof vi.fn>;
+const realScroll = Element.prototype.scrollIntoView;
+const realFocus = HTMLElement.prototype.focus;
 
 beforeEach(() => {
   scrollSpy = vi.fn();
@@ -49,6 +51,8 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  Element.prototype.scrollIntoView = realScroll;
+  HTMLElement.prototype.focus = realFocus;
 });
 
 const flush = async () => { await act(async () => { await Promise.resolve(); await Promise.resolve(); }); };
