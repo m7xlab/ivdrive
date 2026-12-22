@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import {
   BatteryCharging, Crown, Zap, Sparkles, Edit2, Save, X, Loader2, RefreshCw,
   Mail, MailX, FileText, Send, Check, AlertCircle, Eraser, Info,
@@ -107,6 +107,12 @@ export function BatteryPassportPanel() {
   const [editingTier, setEditingTier] = useState<Tier | null>(null);
   const [savingTier, setSavingTier] = useState(false);
   const [draft, setDraft] = useState<OverrideDraft | null>(null);
+  // The override editor renders as a section below the table; without this it opened off-screen
+  // and clicking "Override" looked like it did nothing. Bring it into view when it opens.
+  const overrideRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (draft) overrideRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [draft?.userId]);
   const [savingOverride, setSavingOverride] = useState(false);
   const [selectedVehicle, setSelectedVehicle] = useState<string | null>(null);
   const [testing, setTesting] = useState<string | null>(null);
@@ -408,7 +414,7 @@ export function BatteryPassportPanel() {
       {draft && (() => {
         const u = users.find((x) => x.user_id === draft.userId);
         return (
-          <section className="bg-iv-surface/40 border border-iv-border/50 rounded-lg p-4">
+          <section ref={overrideRef} className="bg-iv-surface/40 border border-iv-cyan/40 rounded-lg p-4 scroll-mt-20">
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-sm font-semibold text-iv-text">Override for {u?.email ?? draft.userId}</h3>
               <button type="button" onClick={() => setDraft(null)} className="text-iv-muted hover:text-iv-text"><X className="w-4 h-4" /></button>
