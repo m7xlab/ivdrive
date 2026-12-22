@@ -52,20 +52,19 @@ function ClickCapture({
   return null;
 }
 
-/** Recentre the map when the coordinate is set from search or a geofence, not from a map gesture. */
+/** Recentre the map only when `target` changes — i.e. a search/geofence pick, never a map gesture
+ *  (dragging or clicking the pin leaves the view where the user put it). */
 function Recenter({
   useMapHook,
-  lat,
-  lon,
+  target,
 }: {
   useMapHook: MapParts["useMap"];
-  lat: number;
-  lon: number;
+  target: [number, number] | null;
 }) {
   const map = useMapHook();
   useEffect(() => {
-    map.setView([lat, lon]);
-  }, [map, lat, lon]);
+    if (target) map.setView(target);
+  }, [map, target]);
   return null;
 }
 
@@ -81,6 +80,9 @@ export function PlacePicker({ label, lat, lon, onChange }: PlacePickerProps) {
   const [searching, setSearching] = useState(false);
   const [placeLabel, setPlaceLabel] = useState<string | null>(null);
   const [labelFailed, setLabelFailed] = useState(false);
+  // Set to a coordinate only when the user picks from search or a saved place, so the map recentres
+  // then but not when they drag/click the pin. A fresh array each time re-triggers the recentre.
+  const [recenterTarget, setRecenterTarget] = useState<[number, number] | null>(null);
   const geofenceSelectRef = useRef<HTMLSelectElement | null>(null);
 
   // react-leaflet is client-only (Next.js SSR). Load it after mount, like the other map cards.
@@ -184,13 +186,17 @@ export function PlacePicker({ label, lat, lon, onChange }: PlacePickerProps) {
 
   const onSelectResult = (r: PlaceSearchResult) => {
     pick(r.latitude, r.longitude);
+    setRecenterTarget([r.latitude, r.longitude]);
     setQuery("");
     setResults([]);
   };
 
   const onSelectGeofence = (id: string) => {
     const gf = geofences.find((g) => g.id === id);
-    if (gf) pick(gf.latitude, gf.longitude);
+    if (gf) {
+      pick(gf.latitude, gf.longitude);
+      setRecenterTarget([gf.latitude, gf.longitude]);
+    }
     // Reset back to the placeholder so the same place can be re-selected.
     if (geofenceSelectRef.current) geofenceSelectRef.current.value = "";
   };
@@ -291,7 +297,7 @@ export function PlacePicker({ label, lat, lon, onChange }: PlacePickerProps) {
                 <ClickCapture useMapEventsHook={useMapEvents} onPick={pick} />
                 {hasCoord && (
                   <>
-                    <Recenter useMapHook={useMap} lat={lat as number} lon={lon as number} />
+                    <Recenter useMapHook={useMap} target={recenterTarget} />
                     <Marker
                       position={center}
                       draggable

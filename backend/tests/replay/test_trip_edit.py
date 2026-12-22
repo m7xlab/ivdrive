@@ -233,3 +233,9 @@ def test_tripedit_rejects_out_of_range_coordinates():
     for bad in (dict(start_lat=91), dict(start_lon=181), dict(end_lat=-91), dict(end_lon=-181)):
         with _pytest.raises(ValidationError):
             TripEdit(**bad)
+    # a place is a point: lat without lon (or vice versa) is rejected
+    for half in (dict(start_lat=54.6), dict(start_lon=25.2), dict(end_lat=54.9), dict(end_lon=23.9)):
+        with _pytest.raises(ValidationError):
+            TripEdit(**half)
+    # both together is fine
+    TripEdit(start_lat=54.6, start_lon=25.2)
