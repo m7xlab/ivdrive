@@ -5,6 +5,7 @@ import { format, parseISO } from "date-fns";
 import { Loader2, X } from "lucide-react";
 
 import { api } from "@/lib/api";
+import { PlacePicker } from "./PlacePicker";
 
 export interface EditableTrip {
   trip_id: number;
@@ -12,6 +13,10 @@ export interface EditableTrip {
   end_time: string;
   distance_km: number;
   kwh_used?: number | null;
+  start_lat?: number | null;
+  start_lon?: number | null;
+  end_lat?: number | null;
+  end_lon?: number | null;
 }
 
 // --- Data-quality badge --------------------------------------------------------------------
@@ -105,20 +110,48 @@ export function TripEditDialog({
     km: String(trip.distance_km ?? ""),
     kwh: trip.kwh_used != null ? String(Math.round(trip.kwh_used * 100) / 100) : "",
   };
+  const initialStartLat = trip.start_lat ?? null;
+  const initialStartLon = trip.start_lon ?? null;
+  const initialEndLat = trip.end_lat ?? null;
+  const initialEndLon = trip.end_lon ?? null;
   const [start, setStart] = useState(initial.start);
   const [end, setEnd] = useState(initial.end);
   const [km, setKm] = useState(initial.km);
   const [kwh, setKwh] = useState(initial.kwh);
+  const [startLat, setStartLat] = useState<number | null>(initialStartLat);
+  const [startLon, setStartLon] = useState<number | null>(initialStartLon);
+  const [endLat, setEndLat] = useState<number | null>(initialEndLat);
+  const [endLon, setEndLon] = useState<number | null>(initialEndLon);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const save = async () => {
     // Send only what changed, so untouched times keep their seconds.
-    const body: { start_date?: string; end_date?: string; distance_km?: number; kwh_consumed?: number } = {};
+    const body: {
+      start_date?: string;
+      end_date?: string;
+      distance_km?: number;
+      kwh_consumed?: number;
+      start_lat?: number;
+      start_lon?: number;
+      end_lat?: number;
+      end_lon?: number;
+    } = {};
     if (start !== initial.start) body.start_date = new Date(start).toISOString();
     if (end !== initial.end) body.end_date = new Date(end).toISOString();
     if (km !== initial.km && km.trim() !== "") body.distance_km = Number(km);
     if (kwh !== initial.kwh && kwh.trim() !== "") body.kwh_consumed = Number(kwh);
+    // Endpoint coordinates move as a pair; send them only when the user moved this end. Correcting
+    // a place improves the endpoint, it never fabricates a route — the dashed/direct decision is
+    // still made from position samples in tripGeometry().
+    if ((startLat !== initialStartLat || startLon !== initialStartLon) && startLat != null && startLon != null) {
+      body.start_lat = startLat;
+      body.start_lon = startLon;
+    }
+    if ((endLat !== initialEndLat || endLon !== initialEndLon) && endLat != null && endLon != null) {
+      body.end_lat = endLat;
+      body.end_lon = endLon;
+    }
     if (Object.values(body).some((v) => typeof v === "number" && !Number.isFinite(v))) {
       setError("Enter numbers for distance and energy.");
       return;
@@ -160,8 +193,24 @@ export function TripEditDialog({
             <input inputMode="decimal" value={kwh} onChange={(e) => setKwh(e.target.value)} className={field} />
           </label>
         </div>
+        <PlacePicker
+          label="Start place"
+          lat={startLat}
+          lon={startLon}
+          onChange={(la, lo) => { setStartLat(la); setStartLon(lo); }}
+        />
+        <PlacePicker
+          label="Destination place"
+          lat={endLat}
+          lon={endLon}
+          onChange={(la, lo) => { setEndLat(la); setEndLon(lo); }}
+        />
         <p className="text-[10px] text-iv-muted">
           The original values are kept in the trip&apos;s history. Automatic syncs will not change an edited trip.
+        </p>
+        <p className="text-[10px] text-iv-muted">
+          Correcting a place improves the endpoint label and position. It does not turn a dashed direct line into a
+          recorded route.
         </p>
         {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
         <div className="flex justify-end gap-2 pt-1">

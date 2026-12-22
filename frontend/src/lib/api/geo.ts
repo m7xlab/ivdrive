@@ -9,6 +9,12 @@ export type ReverseGeocodeResult = {
   retry_after_seconds?: number | null;
 };
 
+export type PlaceSearchResult = {
+  display_name: string;
+  latitude: number;
+  longitude: number;
+};
+
 const memory = new Map<string, string>();
 const inflight = new Map<string, Promise<ReverseGeocodeResult>>();
 const retryAfter = new Map<string, number>();
@@ -141,6 +147,40 @@ async function requestName(latitude: number, longitude: number): Promise<Reverse
 
 export const geoApi = {
   coordKey: geoCoordKey,
+
+  /**
+   * Forward address search for the trip endpoint editor. Plain POST (no reverse-geocode queue):
+   * the editor already debounces the input. The server returns [] for queries under 3 chars and a
+   * `retry_after_seconds` on a rate limit; a failure just yields an empty list so the box stays usable.
+   */
+  async searchPlaces(query: string, limit?: number): Promise<PlaceSearchResult[]> {
+    const q = query.trim();
+    if (q.length < 3) return [];
+    try {
+      const res = await apiFetch("/api/v1/geo/search", {
+        method: "POST",
+        body: JSON.stringify(limit != null ? { query: q, limit } : { query: q }),
+      });
+      const data: unknown = await res.json();
+      const record = data && typeof data === "object" ? (data as Record<string, unknown>) : {};
+      const rows = Array.isArray(record.results) ? record.results : [];
+      const out: PlaceSearchResult[] = [];
+      for (const row of rows) {
+        if (!row || typeof row !== "object") continue;
+        const r = row as Record<string, unknown>;
+        if (
+          typeof r.display_name === "string" &&
+          typeof r.latitude === "number" &&
+          typeof r.longitude === "number"
+        ) {
+          out.push({ display_name: r.display_name, latitude: r.latitude, longitude: r.longitude });
+        }
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  },
 
   peekReverseGeocode(latitude: number, longitude: number): string | null {
     const key = geoCoordKey(latitude, longitude);
