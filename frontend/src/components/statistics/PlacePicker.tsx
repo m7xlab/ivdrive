@@ -63,7 +63,9 @@ function Recenter({
 }) {
   const map = useMapHook();
   useEffect(() => {
-    if (target) map.setView(target);
+    // setView keeps the current zoom, so a pick from a zoomed-out map (no coord yet, zoom 6) would
+    // recentre but never zoom in. Zoom to street level, but never zoom further out than the user is.
+    if (target) map.setView(target, Math.max(map.getZoom(), 14));
   }, [map, target]);
   return null;
 }

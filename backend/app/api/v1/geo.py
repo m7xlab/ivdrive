@@ -415,10 +415,26 @@ def _parse_photon_hits(data: dict) -> list[GeoSearchHit]:
     return hits
 
 
+SEARCH_RL_WINDOW_SECONDS = 60
+SEARCH_RL_MAX_PER_WINDOW = 30
+
+
+async def _search_rate_limited(user_id: str) -> bool:
+    """Per-user fair-use cap so one account can't drain the shared geocoding budget. Approximate
+    (a get/incr race is harmless here); the global Nominatim cooldown still protects the provider."""
+    key = f"ivdrive:geo:search:rl:{user_id}"
+    count = await cache_get(key)
+    count = count if isinstance(count, int) else 0
+    if count >= SEARCH_RL_MAX_PER_WINDOW:
+        return True
+    await cache_set(key, count + 1, expire_seconds=SEARCH_RL_WINDOW_SECONDS)
+    return False
+
+
 @router.post("/search", response_model=GeoSearchResponse)
 async def search_places(
     req: GeoSearchRequest,
-    _user: User = Depends(get_current_active_user),
+    user: User = Depends(get_current_active_user),
 ):
     """Forward geocode: an address/place query → candidate coordinates (#298).
 
@@ -426,6 +442,8 @@ async def search_places(
     query = req.query.strip()
     if len(query) < 3:
         return {"results": [], "retry_after_seconds": None}
+    if await _search_rate_limited(str(user.id)):
+        return {"results": [], "retry_after_seconds": SEARCH_RL_WINDOW_SECONDS}
     limit = max(1, min(req.limit, 10))
 
     hits = await _search_nominatim(query, limit)

@@ -1,6 +1,8 @@
 """#298: forward geocode (address → coordinates) for the trip place picker."""
 import pytest
 
+from types import SimpleNamespace
+
 from app.api.v1 import geo
 from app.api.v1.geo import GeoSearchHit, GeoSearchRequest, search_places, _parse_search_hits, _parse_photon_hits
 
@@ -26,28 +28,31 @@ def test_parse_photon_hits_builds_label_from_properties():
 
 @pytest.mark.asyncio
 async def test_search_places_short_query_returns_nothing(monkeypatch):
+    monkeypatch.setattr(geo, "_search_rate_limited", lambda uid: _async_false())
     called = False
     async def _boom(*a, **k):
         nonlocal called; called = True; return []
     monkeypatch.setattr(geo, "_search_nominatim", _boom)
-    out = await search_places(GeoSearchRequest(query="ab"), _user=None)
+    out = await search_places(GeoSearchRequest(query="ab"), user=SimpleNamespace(id="u1"))
     assert out == {"results": [], "retry_after_seconds": None}
     assert called is False       # provider is never hit for a 2-char query
 
 
 @pytest.mark.asyncio
 async def test_search_places_returns_provider_hits(monkeypatch):
+    monkeypatch.setattr(geo, "_search_rate_limited", lambda uid: _async_false())
     hit = GeoSearchHit(display_name="Vilnius", latitude=54.6872, longitude=25.2797)
     async def _hits(query, limit):
         assert limit <= 10
         return [hit]
     monkeypatch.setattr(geo, "_search_nominatim", _hits)
-    out = await search_places(GeoSearchRequest(query="vilnius", limit=50), _user=None)
+    out = await search_places(GeoSearchRequest(query="vilnius", limit=50), user=SimpleNamespace(id="u1"))
     assert out["results"] == [hit] and out["retry_after_seconds"] is None
 
 
 @pytest.mark.asyncio
 async def test_search_places_falls_back_to_photon_on_cooldown(monkeypatch):
+    monkeypatch.setattr(geo, "_search_rate_limited", lambda uid: _async_false())
     async def _cooling(query, limit):
         return None               # Nominatim cooling down
     hit = GeoSearchHit(display_name="Photon place", latitude=1.0, longitude=2.0)
@@ -55,5 +60,24 @@ async def test_search_places_falls_back_to_photon_on_cooldown(monkeypatch):
         return [hit]
     monkeypatch.setattr(geo, "_search_nominatim", _cooling)
     monkeypatch.setattr(geo, "_search_photon", _photon)
-    out = await search_places(GeoSearchRequest(query="somewhere"), _user=None)
+    out = await search_places(GeoSearchRequest(query="somewhere"), user=SimpleNamespace(id="u1"))
     assert out["results"] == [hit]
+
+
+async def _async_false():
+    return False
+
+
+@pytest.mark.asyncio
+async def test_search_places_throttles_per_user(monkeypatch):
+    async def _limited(uid):
+        assert uid == "u1"
+        return True
+    monkeypatch.setattr(geo, "_search_rate_limited", _limited)
+    called = False
+    async def _boom(*a, **k):
+        nonlocal called; called = True; return []
+    monkeypatch.setattr(geo, "_search_nominatim", _boom)
+    out = await search_places(GeoSearchRequest(query="vilnius"), user=SimpleNamespace(id="u1"))
+    assert out == {"results": [], "retry_after_seconds": geo.SEARCH_RL_WINDOW_SECONDS}
+    assert called is False       # throttled before any provider call

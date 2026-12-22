@@ -26,7 +26,7 @@ let clickHandler: ((e: { latlng: { lat: number; lng: number } }) => void) | null
 vi.mock("react-leaflet", () => ({
   MapContainer: ({ children }: { children: ReactNode }) => <div data-testid="map">{children}</div>,
   TileLayer: () => null,
-  useMap: () => ({ setView: () => {} }),
+  useMap: () => ({ setView: () => {}, getZoom: () => 6 }),
   useMapEvents: (handlers: { click?: (e: { latlng: { lat: number; lng: number } }) => void }) => {
     clickHandler = handlers.click ?? null;
     return {};
