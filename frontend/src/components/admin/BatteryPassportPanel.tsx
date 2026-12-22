@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { useConfirm, useToast } from "@/components/ui/feedback";
+import { usePrefersReducedMotion } from "@/lib/hooks/use-reduced-motion";
 import {
   eligibilitySummary, formatSoh, reasonAction, reasonLabel, testReportRefusedText, type PassportEligibility,
 } from "./passportEligibility";
@@ -110,9 +111,10 @@ export function BatteryPassportPanel() {
   // The override editor renders as a section below the table; without this it opened off-screen
   // and clicking "Override" looked like it did nothing. Bring it into view when it opens.
   const overrideRef = useRef<HTMLElement>(null);
+  const reducedMotion = usePrefersReducedMotion();
   useEffect(() => {
-    if (draft) overrideRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-  }, [draft?.userId]);
+    if (draft) overrideRef.current?.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "center" });
+  }, [draft?.userId, reducedMotion]);
   const [savingOverride, setSavingOverride] = useState(false);
   const [selectedVehicle, setSelectedVehicle] = useState<string | null>(null);
   const [testing, setTesting] = useState<string | null>(null);
