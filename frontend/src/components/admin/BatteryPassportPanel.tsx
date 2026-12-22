@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import {
   BatteryCharging, Crown, Zap, Sparkles, Edit2, Save, X, Loader2, RefreshCw,
   Mail, MailX, FileText, Send, Check, AlertCircle, Eraser, Info,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { useConfirm, useToast } from "@/components/ui/feedback";
+import { usePrefersReducedMotion } from "@/lib/hooks/use-reduced-motion";
 import {
   eligibilitySummary, formatSoh, reasonAction, reasonLabel, testReportRefusedText, type PassportEligibility,
 } from "./passportEligibility";
@@ -107,6 +108,23 @@ export function BatteryPassportPanel() {
   const [editingTier, setEditingTier] = useState<Tier | null>(null);
   const [savingTier, setSavingTier] = useState(false);
   const [draft, setDraft] = useState<OverrideDraft | null>(null);
+  // The override editor renders as a section below the table; without this it opened off-screen
+  // and clicking "Override" looked like it did nothing. Bring it into view when it opens.
+  const overrideRef = useRef<HTMLElement>(null);
+  const reducedMotion = usePrefersReducedMotion();
+  // Read the motion preference through a ref so toggling it mid-edit cannot re-fire the effect
+  // and steal focus — the editor is only scrolled/focused when it actually opens. The ref is
+  // written in an effect (not during render) to satisfy react-hooks lint.
+  const reducedMotionRef = useRef(reducedMotion);
+  useEffect(() => { reducedMotionRef.current = reducedMotion; }, [reducedMotion]);
+  useEffect(() => {
+    if (!draft) return;
+    const el = overrideRef.current;
+    el?.scrollIntoView({ behavior: reducedMotionRef.current ? "auto" : "smooth", block: "center" });
+    // Also move keyboard focus into the editor so keyboard/screen-reader users land there, not
+    // just sighted users (the section is focusable via tabIndex=-1).
+    el?.focus({ preventScroll: true });
+  }, [draft?.userId]);
   const [savingOverride, setSavingOverride] = useState(false);
   const [selectedVehicle, setSelectedVehicle] = useState<string | null>(null);
   const [testing, setTesting] = useState<string | null>(null);
@@ -408,7 +426,7 @@ export function BatteryPassportPanel() {
       {draft && (() => {
         const u = users.find((x) => x.user_id === draft.userId);
         return (
-          <section className="bg-iv-surface/40 border border-iv-border/50 rounded-lg p-4">
+          <section ref={overrideRef} tabIndex={-1} aria-label="Override editor" className="bg-iv-surface/40 border border-iv-cyan/40 rounded-lg p-4 scroll-mt-20 outline-none">
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-sm font-semibold text-iv-text">Override for {u?.email ?? draft.userId}</h3>
               <button type="button" onClick={() => setDraft(null)} className="text-iv-muted hover:text-iv-text"><X className="w-4 h-4" /></button>
