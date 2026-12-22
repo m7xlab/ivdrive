@@ -113,9 +113,10 @@ export function BatteryPassportPanel() {
   const overrideRef = useRef<HTMLElement>(null);
   const reducedMotion = usePrefersReducedMotion();
   // Read the motion preference through a ref so toggling it mid-edit cannot re-fire the effect
-  // and steal focus — the editor is only scrolled/focused when it actually opens.
+  // and steal focus — the editor is only scrolled/focused when it actually opens. The ref is
+  // written in an effect (not during render) to satisfy react-hooks lint.
   const reducedMotionRef = useRef(reducedMotion);
-  reducedMotionRef.current = reducedMotion;
+  useEffect(() => { reducedMotionRef.current = reducedMotion; }, [reducedMotion]);
   useEffect(() => {
     if (!draft) return;
     const el = overrideRef.current;
