@@ -43,3 +43,24 @@ async def test_dead_login_user_ids_flags_failed_and_reauth_but_not_active(replay
 async def _run(sm):
     async with sm() as s:
         return await dead_login_user_ids(s)
+
+
+@pytest.mark.asyncio
+async def test_process_login_reminders_commits_per_send_without_expiring(replay_sessionmaker, vehicle_id, monkeypatch):
+    """Real-DB: with per-send commit, the sweep must not expire the loaded ORM users mid-loop
+    (that would raise MissingGreenlet on the next attribute access). One dead user → reminded,
+    committed, no exception. Exercises the expire_on_commit=False guard with a real AsyncSession."""
+    from app.services import login_reminders
+
+    # make the owner's car a dead login
+    async with replay_sessionmaker() as s:
+        s.add(ConnectorSession(user_vehicle_id=vehicle_id, status="auth_failed"))
+        await s.commit()
+
+    sent = []
+    monkeypatch.setattr(login_reminders, "send_login_reminder_email",
+                        lambda email, name, n: sent.append(n) or True)
+
+    async with replay_sessionmaker() as s:
+        summary = await login_reminders.process_login_reminders(s)   # must not raise
+    assert summary["reminded"] == 1 and sent == [1]
