@@ -95,7 +95,7 @@ def _run(users, dead_ids, monkeypatch, *, send_result=True, now=None):
 
     session = _FakeSession(users)
     summary = asyncio.run(process_login_reminders(session))
-    assert session.commits == 1  # commits exactly once at the end
+    assert session.commits >= 1  # at least the final commit (plus one per successful send)
     return summary, send_calls
 
 
@@ -168,9 +168,20 @@ def test_recovered_user_is_reset(monkeypatch):
 
     assert summary == {"reminded": 0, "flagged": 0, "reset": 1}
     assert u.login_reminder_count == 0
-    assert u.login_reminder_last_at is None
+    assert u.login_reminder_last_at == last  # watermark kept so a flapping login can't re-remind early
     assert u.login_removal_flagged is False
     assert calls == []
+
+
+def test_flap_recovered_then_dead_again_respects_cadence(monkeypatch):
+    # Reminded once, then recovered (count reset, watermark kept), then dead again 2 days later:
+    # must NOT re-remind before 14 days from the last email.
+    last = datetime(2026, 1, 1, tzinfo=UTC)
+    u = _make_user(count=1, last_at=last)
+    _run([u], set(), monkeypatch, now=last + timedelta(days=1))          # recovered
+    assert u.login_reminder_count == 0 and u.login_reminder_last_at == last
+    summary, calls = _run([u], {u.id}, monkeypatch, now=last + timedelta(days=2))  # dead again, day 2
+    assert summary["reminded"] == 0 and calls == []                       # cadence respected
 
 
 def test_recovered_user_without_state_is_noop(monkeypatch):

@@ -74,11 +74,16 @@ async def process_login_reminders(db) -> dict:
                 if user.login_reminder_count >= MAX_REMINDERS:
                     user.login_removal_flagged = True
                     flagged += 1
+                # Commit immediately after a successful send so a crash later in the batch cannot
+                # replay this email next run (the email already went out). Bounds any duplicate to
+                # a single crash between this send and this commit.
+                await db.commit()
         else:
-            # Login recovered → clear any reminder state.
+            # Login recovered → reset the escalation, but KEEP login_reminder_last_at as the
+            # cadence watermark, so a login that flaps dead→ok→dead can't be re-reminded before the
+            # 14-day interval elapses.
             if user.login_reminder_count > 0 or user.login_removal_flagged:
                 user.login_reminder_count = 0
-                user.login_reminder_last_at = None
                 user.login_removal_flagged = False
                 reset += 1
 
