@@ -15,6 +15,8 @@ Run:
 """
 
 import asyncio
+import pytest
+
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -190,3 +192,12 @@ def test_counter_only_advances_when_send_returns_true(monkeypatch):
     assert u.login_reminder_last_at is None
     assert u.login_removal_flagged is False
     assert calls == [("user@example.com", None, 1)]  # it was attempted once
+
+
+@pytest.mark.asyncio
+async def test_reminder_email_returns_false_when_smtp_unconfigured(monkeypatch):
+    """SMTP not configured → no email, so the function returns False and the counter must not
+    advance / nobody is flagged (regression for the #300 flag-without-email bug)."""
+    from app.services import email as email_mod
+    monkeypatch.setattr(email_mod.settings, "smtp_host", None, raising=False)
+    assert email_mod.send_login_reminder_email("user@example.com", "User", 1) is False

@@ -372,8 +372,10 @@ def send_login_reminder_email(
             server.sendmail(msg["From"], [to_email], msg.as_string())
         logger.info("Login reminder email sent (reminder #%d)", reminder_number)
         return True
-    except Exception:
-        logger.exception("Failed to send login reminder email")
+    except Exception as exc:
+        # Log only the exception class — smtplib errors (e.g. SMTPRecipientsRefused) embed the
+        # recipient address, and a full traceback would leak it into the logs.
+        logger.warning("Failed to send login reminder email: %s", type(exc).__name__)
         return False
 
 

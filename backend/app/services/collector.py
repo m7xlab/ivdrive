@@ -307,6 +307,7 @@ class DataCollector:
             "cron",
             hour=9,
             minute=0,
+            timezone="UTC",
             id="login_reminders",
             replace_existing=True,
             max_instances=1,
