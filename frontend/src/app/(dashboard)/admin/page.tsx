@@ -56,6 +56,8 @@ import {
 
   RefreshCw,
 
+  AlertTriangle,
+
 
   Activity,
 
@@ -111,6 +113,16 @@ interface AdminUser {
   created_at: string | null;
 
   vehicle_count: number;
+
+  // ── Activeness (MyŠkoda Login + Public-API health) ──
+
+  login_status?: "ok" | "failed" | "none";
+
+  api_status?: "ok" | "failed" | "none";
+
+  login_reminder_count?: number;
+
+  login_removal_flagged?: boolean;
 
 }
 
@@ -1728,7 +1740,64 @@ function AnnouncementsPanel({
 
 
 
-function UsersTable({
+type ActivenessStatus = "ok" | "failed" | "none";
+
+const ACTIVENESS_DOT: Record<ActivenessStatus, string> = {
+  ok: "bg-iv-green",
+  failed: "bg-iv-danger",
+  none: "bg-iv-muted",
+};
+
+function ActivenessDot({
+  label,
+  status,
+  titles,
+}: {
+  label: string;
+  status?: ActivenessStatus;
+  titles: Record<ActivenessStatus, string>;
+}) {
+  const s: ActivenessStatus = status ?? "none";
+  return (
+    <span className="inline-flex items-center gap-1.5" title={titles[s]}>
+      <span className={`h-2 w-2 rounded-full ${ACTIVENESS_DOT[s]}`} aria-hidden="true" />
+      <span className="text-[10px] font-semibold uppercase tracking-wider text-iv-muted">{label}</span>
+    </span>
+  );
+}
+
+export function ActivenessCell({
+  loginStatus,
+  apiStatus,
+}: {
+  loginStatus?: ActivenessStatus;
+  apiStatus?: ActivenessStatus;
+}) {
+  return (
+    <div className="flex items-center gap-3">
+      <ActivenessDot
+        label="Login"
+        status={loginStatus}
+        titles={{
+          ok: "Login: active",
+          failed: "Login: needs reconnect",
+          none: "Login: not set",
+        }}
+      />
+      <ActivenessDot
+        label="API"
+        status={apiStatus}
+        titles={{
+          ok: "API key: working",
+          failed: "API key: error",
+          none: "API key: none",
+        }}
+      />
+    </div>
+  );
+}
+
+export function UsersTable({
 
   users,
 
@@ -1805,6 +1874,12 @@ function UsersTable({
               <th className="text-left px-5 py-3 text-xs font-semibold text-iv-muted uppercase tracking-wider">
 
                 Vehicle
+
+              </th>
+
+              <th className="text-left px-5 py-3 text-xs font-semibold text-iv-muted uppercase tracking-wider">
+
+                Activeness
 
               </th>
 
@@ -1892,6 +1967,12 @@ function UsersTable({
 
                 <td className="px-5 py-3.5">
 
+                  <ActivenessCell loginStatus={u.login_status} apiStatus={u.api_status} />
+
+                </td>
+
+                <td className="px-5 py-3.5">
+
                   {u.is_superuser ? (
 
                     <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-purple-500/10 border border-purple-500/20 text-purple-400">
@@ -1931,6 +2012,28 @@ function UsersTable({
                   ) : (
 
                     <div className="flex items-center justify-end gap-2">
+
+                      {u.login_removal_flagged && (
+
+                        <span
+
+                          title="Flagged for removal: 3 dead-login reminders sent with no fix"
+
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-iv-danger/10 border border-iv-danger/20 text-iv-danger"
+
+                        >
+
+                          <AlertTriangle className="w-3 h-3" />
+
+                          {u.login_reminder_count
+
+                            ? `Flagged · ${u.login_reminder_count} reminder${u.login_reminder_count === 1 ? "" : "s"}`
+
+                            : "Flagged for removal"}
+
+                        </span>
+
+                      )}
 
                       <button type="button"
 
