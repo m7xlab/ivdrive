@@ -9,43 +9,21 @@ Mirrors the "dead login" rule used by the admin Activeness column
 (`app.api.v1.admin._login_status_by_user` / `_LOGIN_DEAD_STATUSES`).
 """
 
+import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 
 from app.models.user import User
-from app.models.vehicle import ConnectorSession, UserVehicle
 from app.services.email import send_login_reminder_email
+from app.services.login_status import dead_login_user_ids
 
 logger = logging.getLogger(__name__)
 
 # Remind a dead-login user this often; stop sending and flag after this many reminders.
 REMINDER_INTERVAL = timedelta(days=14)
 MAX_REMINDERS = 3
-
-# MyŠkoda login is "dead" for a user when any of their cars needs re-auth or was suspended.
-_LOGIN_DEAD_STATUSES = {"auth_failed", "suspended"}
-
-
-async def _dead_login_user_ids(db) -> set[str]:
-    """User ids whose MyŠkoda Login is dead — same rule as the admin Activeness column.
-
-    A user is dead-login if at least one of their cars' connector sessions is in a
-    dead status or has `needs_user_reauth_reason` set.
-    """
-    rows = (await db.execute(
-        select(
-            UserVehicle.user_id,
-            ConnectorSession.status,
-            ConnectorSession.needs_user_reauth_reason,
-        ).join(ConnectorSession, ConnectorSession.user_vehicle_id == UserVehicle.id)
-    )).all()
-    dead: set[str] = set()
-    for uid, status_, needs_reauth in rows:
-        if status_ in _LOGIN_DEAD_STATUSES or bool(needs_reauth):
-            dead.add(str(uid))
-    return dead
 
 
 async def process_login_reminders(db) -> dict:
@@ -57,7 +35,7 @@ async def process_login_reminders(db) -> dict:
     counter/timestamp only advance when the send returns truthy. Commits once at the end.
     """
     now = datetime.now(UTC)
-    dead_ids = await _dead_login_user_ids(db)
+    dead_ids = await dead_login_user_ids(db)
     users = (await db.execute(select(User))).scalars().all()
 
     reminded = 0
@@ -75,8 +53,10 @@ async def process_login_reminders(db) -> dict:
             due = last is None or (now - last) >= REMINDER_INTERVAL
             if user.login_reminder_count < MAX_REMINDERS and due:
                 try:
-                    sent = send_login_reminder_email(
-                        user.email, user.display_name, user.login_reminder_count + 1
+                    # send is blocking smtplib; offload so the collector's event loop isn't stalled.
+                    sent = await asyncio.to_thread(
+                        send_login_reminder_email,
+                        user.email, user.display_name, user.login_reminder_count + 1,
                     )
                 except Exception:
                     logger.exception(

@@ -10,6 +10,7 @@ from app.models.announcement import Announcement
 from app.models.invite import InviteRequest
 from app.models.user import User
 from app.models.vehicle import UserVehicle, ConnectorSession
+from app.services.login_status import LOGIN_DEAD_STATUSES
 from app.models.telemetry import Trip, ChargingSession
 from app.api.v1.dependencies import get_current_superuser
 from app.schemas.announcement import AnnouncementCreate, AnnouncementResponse
@@ -145,15 +146,12 @@ async def reject_invite(
     return {"message": f"Invite for {body.email} rejected"}
 
 
-# MyŠkoda login is "dead" for a user when any of their cars needs re-auth or was suspended.
-_LOGIN_DEAD_STATUSES = {"auth_failed", "suspended"}
-
-
 async def _login_status_by_user(db: AsyncSession) -> dict[str, str]:
     """Per-user MyŠkoda Login health from their cars' connector sessions.
 
     "failed" = at least one car needs re-auth / is suspended; "ok" = has a session, none failed;
-    "none" = no login session at all. Used for the admin Activeness column and the reminder job."""
+    "none" = no login session at all. The "dead" rule is shared with the reminder job via
+    `app.services.login_status`. Used for the admin Activeness column."""
     rows = (await db.execute(
         select(UserVehicle.user_id, ConnectorSession.status, ConnectorSession.needs_user_reauth_reason)
         .join(ConnectorSession, ConnectorSession.user_vehicle_id == UserVehicle.id)
@@ -161,7 +159,7 @@ async def _login_status_by_user(db: AsyncSession) -> dict[str, str]:
     out: dict[str, str] = {}
     for uid, status_, needs_reauth in rows:
         key = str(uid)
-        dead = status_ in _LOGIN_DEAD_STATUSES or bool(needs_reauth)
+        dead = status_ in LOGIN_DEAD_STATUSES or bool(needs_reauth)
         if dead:
             out[key] = "failed"
         elif out.get(key) != "failed":

@@ -1,5 +1,6 @@
 """Reusable SMTP email service for iVDrive."""
 
+import html
 import logging
 import smtplib
 from email.mime.multipart import MIMEMultipart
@@ -236,7 +237,8 @@ def _login_reminder_links() -> tuple[str | None, str | None]:
 
 def _build_login_reminder_html(display_name: str | None, reminder_number: int) -> str:
     """Build a friendly HTML dead-login reminder email."""
-    greeting = f"Hi {display_name}," if display_name else "Hi there,"
+    # display_name is user-controlled; escape it before interpolating into HTML.
+    greeting = f"Hi {html.escape(display_name)}," if display_name else "Hi there,"
     vehicles_link, settings_link = _login_reminder_links()
     reconnect_href = vehicles_link or "#"
     settings_href = settings_link or "#"
@@ -342,15 +344,16 @@ def send_login_reminder_email(
 ) -> bool:
     """Send a dead-login reminder email. Returns True on success, False on failure.
 
-    If SMTP is not configured, logs a generic warning and returns True
-    (graceful degradation for dev/testing).
+    Returns **False** when SMTP is not configured: no email went out, so the caller must not
+    advance the reminder counter or flag the account (otherwise a self-host without SMTP would
+    flag users for removal having never emailed them).
     """
     if not all([settings.smtp_host, settings.smtp_user, settings.smtp_pass]):
         logger.warning(
-            "SMTP not configured — login reminder email not sent to %s",
+            "SMTP not configured — login reminder email not sent to %s; reminder not counted",
             to_email,
         )
-        return True  # non-blocking in dev/testing
+        return False
 
     msg = MIMEMultipart("alternative")
     msg["Subject"] = "Reconnect your MyŠkoda login to keep iVDrive running"

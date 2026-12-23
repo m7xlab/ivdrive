@@ -18,7 +18,6 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-import pytest
 
 from app.services import login_reminders
 from app.services.login_reminders import process_login_reminders
@@ -35,7 +34,7 @@ class _FakeResult:
 class _FakeSession:
     """Only ``execute(select(User))`` and ``commit()`` are exercised.
 
-    ``_dead_login_user_ids`` is monkeypatched in every test, so its own
+    ``dead_login_user_ids`` is monkeypatched in every test, so its own
     ``execute`` call never reaches this stub.
     """
 
@@ -84,7 +83,7 @@ def _run(users, dead_ids, monkeypatch, *, send_result=True, now=None):
         return set(dead_ids)
 
     monkeypatch.setattr(login_reminders, "send_login_reminder_email", fake_send)
-    monkeypatch.setattr(login_reminders, "_dead_login_user_ids", fake_dead)
+    monkeypatch.setattr(login_reminders, "dead_login_user_ids", fake_dead)
     if now is not None:
         class _FixedDatetime(datetime):
             @classmethod
