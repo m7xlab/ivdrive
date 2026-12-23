@@ -350,8 +350,7 @@ def send_login_reminder_email(
     """
     if not all([settings.smtp_host, settings.smtp_user, settings.smtp_pass]):
         logger.warning(
-            "SMTP not configured — login reminder email not sent to %s; reminder not counted",
-            to_email,
+            "SMTP not configured — login reminder not sent; reminder not counted",
         )
         return False
 
@@ -371,10 +370,10 @@ def send_login_reminder_email(
                 server.ehlo()
             server.login(settings.smtp_user, settings.smtp_pass)
             server.sendmail(msg["From"], [to_email], msg.as_string())
-        logger.info("Login reminder email sent to %s (reminder #%d)", to_email, reminder_number)
+        logger.info("Login reminder email sent (reminder #%d)", reminder_number)
         return True
     except Exception:
-        logger.exception("Failed to send login reminder email to %s", to_email)
+        logger.exception("Failed to send login reminder email")
         return False
 
 

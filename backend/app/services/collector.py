@@ -299,16 +299,20 @@ class DataCollector:
         # Dead MyŠkoda-login reminder sweep — emails users whose login is dead every
         # 14 days, flags them for admin removal after 3 (never auto-deletes), and resets
         # the state when a login recovers. Daily is plenty for a 14-day cadence.
+        # Cron (not interval): fires at a fixed daily time, so frequent restarts can't keep
+        # resetting a 24h interval timer and starve the sweep. The 14-day gate prevents duplicate
+        # emails even though it runs daily.
         self._scheduler.add_job(
             self._run_login_reminders,
-            "interval",
-            hours=24,
+            "cron",
+            hour=9,
+            minute=0,
             id="login_reminders",
             replace_existing=True,
             max_instances=1,
             coalesce=True,
         )
-        logger.info("Dead-login reminder sweep scheduled: every 24h")
+        logger.info("Dead-login reminder sweep scheduled: daily at 09:00 UTC")
 
         # Also run it once on startup if the table is empty
         asyncio.create_task(self._initial_energy_prices_check())

@@ -60,12 +60,12 @@ async def process_login_reminders(db) -> dict:
                     )
                 except Exception:
                     logger.exception(
-                        "Login reminder email raised for %s; counter not advanced", user.email
+                        "Login reminder email raised for user %s; counter not advanced", user.id
                     )
                     continue
                 if not sent:
                     logger.warning(
-                        "Login reminder email not sent to %s; counter not advanced", user.email
+                        "Login reminder email not sent for user %s; counter not advanced", user.id
                     )
                     continue
                 user.login_reminder_count += 1

@@ -243,7 +243,8 @@ _PRESENT = text("""
           AND column_name IN ('user_vehicle_id', 'captured_at', 'soc_pct', 'source')) AS blcol,
       (SELECT count(*) FROM information_schema.columns
         WHERE table_schema = current_schema() AND table_name = 'users'
-          AND column_name IN ('show_commands', 'token_version')) AS ucol,
+          AND column_name IN ('show_commands', 'token_version',
+                               'login_reminder_count', 'login_reminder_last_at', 'login_removal_flagged')) AS ucol,
       (SELECT count(*) FROM information_schema.columns
         WHERE table_schema = current_schema() AND table_name = 'battery_health_analytics'
           AND column_name = 'soh_pct' AND is_nullable = 'YES') AS soh_nullable,
@@ -292,7 +293,7 @@ async def ensure_trip_edit_schema(engine: AsyncEngine, attempts: int = 3) -> boo
         try:
             async with engine.connect() as conn:
                 row = (await conn.execute(_PRESENT)).one()
-            core_ok = (row.cols == 3 and row.tbl == 2 and row.ucol == 2 and row.soh_nullable == 1
+            core_ok = (row.cols == 3 and row.tbl == 2 and row.ucol == 5 and row.soh_nullable == 1
                        and row.reason_text == 1                # refusal reason fits (#246)
                        and row.gcol == 3 and row.cscol == 2    # charging places (#188)
                        and row.blcol == 4)                     # deleted_trips + battery_levels with its four columns (#247)
