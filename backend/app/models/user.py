@@ -59,6 +59,11 @@ class User(TimestampMixin, Base):
     skoda_login_password_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
     skoda_login_access_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
     skoda_login_refresh_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
+    # Dead-login reminder tracking (admin monitoring): a user whose MyŠkoda Login is dead gets a
+    # reminder every 14 days; after 3 they are flagged for the admin to remove (never auto-deleted).
+    login_reminder_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    login_reminder_last_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    login_removal_flagged: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
 
     vehicles: Mapped[list["UserVehicle"]] = relationship(  # noqa: F821
         back_populates="user", cascade="all, delete-orphan", lazy="selectin"

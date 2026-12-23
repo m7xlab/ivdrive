@@ -35,6 +35,10 @@ _STATEMENTS = (
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS show_commands BOOLEAN NOT NULL DEFAULT FALSE",
     # v1.4.0 (migration d2b5f1c8e3a0): session revocation; tokens carry this number.
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1",
+    # admin monitoring (migration e7a1c2d3f4b5): dead-login reminder tracking
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS login_reminder_count INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS login_reminder_last_at TIMESTAMPTZ",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS login_removal_flagged BOOLEAN NOT NULL DEFAULT FALSE",
     # v1.3.15 (migration e7f9a1b3c5d7): a method with no result is stored as NULL, not 0 %
     "ALTER TABLE battery_health_analytics ALTER COLUMN soh_pct DROP NOT NULL",
     # #246: the refused-sign-in reason is 291 chars; VARCHAR(255) made the refusal path crash.

@@ -296,8 +296,31 @@ class DataCollector:
         )
         logger.info("ABRP flusher scheduled: every 10s")
 
+        # Dead MyŠkoda-login reminder sweep — emails users whose login is dead every
+        # 14 days, flags them for admin removal after 3 (never auto-deletes), and resets
+        # the state when a login recovers. Daily is plenty for a 14-day cadence.
+        self._scheduler.add_job(
+            self._run_login_reminders,
+            "interval",
+            hours=24,
+            id="login_reminders",
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+        )
+        logger.info("Dead-login reminder sweep scheduled: every 24h")
+
         # Also run it once on startup if the table is empty
         asyncio.create_task(self._initial_energy_prices_check())
+
+    async def _run_login_reminders(self) -> None:
+        from app.services.login_reminders import process_login_reminders
+        try:
+            async with async_session() as session:
+                summary = await process_login_reminders(session)
+            logger.info("Dead-login reminder sweep: %s", summary)
+        except Exception:
+            logger.warning("Dead-login reminder sweep failed", exc_info=True)
 
     async def _initial_energy_prices_check(self) -> None:
         from app.scripts.fetch_fuel_prices import fetch_and_store_fuel_prices

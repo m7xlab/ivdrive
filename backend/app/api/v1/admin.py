@@ -145,6 +145,38 @@ async def reject_invite(
     return {"message": f"Invite for {body.email} rejected"}
 
 
+# MyŠkoda login is "dead" for a user when any of their cars needs re-auth or was suspended.
+_LOGIN_DEAD_STATUSES = {"auth_failed", "suspended"}
+
+
+async def _login_status_by_user(db: AsyncSession) -> dict[str, str]:
+    """Per-user MyŠkoda Login health from their cars' connector sessions.
+
+    "failed" = at least one car needs re-auth / is suspended; "ok" = has a session, none failed;
+    "none" = no login session at all. Used for the admin Activeness column and the reminder job."""
+    rows = (await db.execute(
+        select(UserVehicle.user_id, ConnectorSession.status, ConnectorSession.needs_user_reauth_reason)
+        .join(ConnectorSession, ConnectorSession.user_vehicle_id == UserVehicle.id)
+    )).all()
+    out: dict[str, str] = {}
+    for uid, status_, needs_reauth in rows:
+        key = str(uid)
+        dead = status_ in _LOGIN_DEAD_STATUSES or bool(needs_reauth)
+        if dead:
+            out[key] = "failed"
+        elif out.get(key) != "failed":
+            out[key] = "ok"
+    return out
+
+
+def _api_status(user: User) -> str:
+    """Official Public-API key health: "failed" if a key is set but its last call errored,
+    "ok" if a key works, "none" if no key."""
+    if not getattr(user, "skoda_public_api_key_encrypted", None):
+        return "none"
+    return "failed" if getattr(user, "skoda_public_last_error", None) else "ok"
+
+
 @router.get("/users")
 async def list_users(
     db: AsyncSession = Depends(get_db),
@@ -156,6 +188,7 @@ async def list_users(
         select(UserVehicle.user_id, func.count(UserVehicle.id)).group_by(UserVehicle.user_id)
     )
     vehicle_counts = {str(uid): n for uid, n in count_rows.all()}
+    login_status = await _login_status_by_user(db)
     return [
         {
             "id": str(u.id),
@@ -165,6 +198,12 @@ async def list_users(
             "is_superuser": u.is_superuser,
             "created_at": u.created_at.isoformat() if u.created_at else None,
             "vehicle_count": vehicle_counts.get(str(u.id), 0),
+            # Activeness: "ok" | "failed" | "none"
+            "login_status": login_status.get(str(u.id), "none"),
+            "api_status": _api_status(u),
+            # Dead-login reminders (admin monitoring)
+            "login_reminder_count": u.login_reminder_count,
+            "login_removal_flagged": u.login_removal_flagged,
         }
         for u in users
     ]
