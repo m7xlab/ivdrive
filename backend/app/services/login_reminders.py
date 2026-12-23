@@ -35,6 +35,14 @@ async def process_login_reminders(db) -> dict:
     counter/timestamp only advance when the send returns truthy. Commits once at the end.
     """
     now = datetime.now(UTC)
+    # We commit per successful send (for crash-safety), but still iterate the loaded user list.
+    # Without this, a commit would expire the remaining ORM users, and the next loop's attribute
+    # access would trigger implicit async IO (MissingGreenlet). The collector gives us a fresh
+    # per-run session, so scoping this off is safe.
+    sync = getattr(db, "sync_session", None)
+    if sync is not None:
+        sync.expire_on_commit = False
+
     dead_ids = await dead_login_user_ids(db)
     users = (await db.execute(select(User))).scalars().all()
 

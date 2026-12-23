@@ -69,6 +69,24 @@ def _make_user(
     )
 
 
+def _patch(monkeypatch, dead_ids, *, send_result=True, now=None):
+    """Same monkeypatching as _run, for tests that drive process_login_reminders directly."""
+    send_calls = []
+    def fake_send(email, name, n):
+        send_calls.append((email, name, n)); return send_result
+    monkeypatch.setattr(login_reminders, "send_login_reminder_email", fake_send)
+    async def fake_dead(_db):
+        return set(dead_ids)
+    monkeypatch.setattr(login_reminders, "dead_login_user_ids", fake_dead)
+    if now is not None:
+        class _FixedDatetime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return now
+        monkeypatch.setattr(login_reminders, "datetime", _FixedDatetime)
+    return send_calls
+
+
 def _run(users, dead_ids, monkeypatch, *, send_result=True, now=None):
     """Drive process_login_reminders with a fake session + patched helpers.
 
@@ -212,3 +230,16 @@ async def test_reminder_email_returns_false_when_smtp_unconfigured(monkeypatch):
     from app.services import email as email_mod
     monkeypatch.setattr(email_mod.settings, "smtp_host", None, raising=False)
     assert email_mod.send_login_reminder_email("user@example.com", "User", 1) is False
+
+
+def test_each_successful_send_is_committed_before_the_final_commit(monkeypatch):
+    # Crash-safety: a sent reminder is committed immediately, so a crash later in the batch can't
+    # replay it. One reminded user => one per-send commit + the final commit = 2.
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    u = _make_user()
+    session = _FakeSession([u])
+    _patch(monkeypatch, {u.id}, now=now)
+    import asyncio as _asyncio
+    summary = _asyncio.run(process_login_reminders(session))
+    assert summary["reminded"] == 1
+    assert session.commits == 2  # per-send commit happened before the end-of-batch commit
