@@ -79,7 +79,9 @@ function Shell({ title, onClose, children }: { title: string; onClose: () => voi
       {/* Cap to the viewport and scroll inside — with two map pickers the Edit dialog is tall and
           must never run off the top/bottom of the screen on small devices (dvh handles mobile chrome). */}
       <div
-        className="glass rounded-2xl w-full max-w-md bg-iv-surface flex flex-col max-h-[90dvh]"
+        // vh caps the dialog on every browser (dvh isn't universal); the body scrolls inside, so
+        // the content always fits and the fields stay reachable on phones and short windows.
+        className="glass rounded-2xl w-full max-w-md bg-iv-surface flex flex-col max-h-[90vh]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-5 pt-5 pb-4 shrink-0">
