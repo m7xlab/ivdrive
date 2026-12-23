@@ -11,9 +11,10 @@ Mirrors the "dead login" rule used by the admin Activeness column
 
 import asyncio
 import logging
+import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from app.models.user import User
 from app.services.email import send_login_reminder_email
@@ -44,7 +45,17 @@ async def process_login_reminders(db) -> dict:
         sync.expire_on_commit = False
 
     dead_ids = await dead_login_user_ids(db)
-    users = (await db.execute(select(User))).scalars().all()
+    # Only the users who can change state this run: those with a dead login (to remind/flag) and
+    # those carrying reminder state that must be reset on recovery. Healthy, never-reminded users
+    # are skipped entirely rather than scanned.
+    dead_uuids = [uuid.UUID(x) for x in dead_ids]
+    users = (await db.execute(
+        select(User).where(or_(
+            User.id.in_(dead_uuids) if dead_uuids else False,
+            User.login_reminder_count > 0,
+            User.login_removal_flagged.is_(True),
+        ))
+    )).scalars().all()
 
     reminded = 0
     flagged = 0
