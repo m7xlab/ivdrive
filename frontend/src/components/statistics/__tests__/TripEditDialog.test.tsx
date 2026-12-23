@@ -92,3 +92,16 @@ describe("TripEditDialog place editing", () => {
     expect(onClose).toHaveBeenCalled();
   });
 });
+
+describe("TripEditDialog fits the screen (#301)", () => {
+  it("caps the panel to the viewport and scrolls the body", () => {
+    act(() => root.render(<TripEditDialog vehicleId="v1" trip={TRIP} onClose={() => {}} onDone={() => {}} />));
+    // the dialog panel is height-capped so it can't run off the top/bottom
+    const panel = host.querySelector(".max-h-\\[90vh\\]") as HTMLElement | null;
+    expect(panel).not.toBeNull();
+    expect(panel!.className).toContain("flex-col");
+    // and its content area scrolls within that cap
+    const scrollBody = host.querySelector(".overflow-y-auto") as HTMLElement | null;
+    expect(scrollBody).not.toBeNull();
+  });
+});
