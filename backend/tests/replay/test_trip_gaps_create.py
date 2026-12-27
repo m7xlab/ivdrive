@@ -105,6 +105,12 @@ def test_tripcreate_validates_fields():
         TripCreate(start_date=_f("09:00"), end_date=_f("09:20"), distance_km=1.0, kwh_consumed=0.0)
     with pytest.raises(ValidationError):  # half a point (lat without lon)
         TripCreate(start_date=_f("09:00"), end_date=_f("09:20"), distance_km=1.0, start_lat=47.5)
+    # timezone-naive timestamps are rejected up front (the columns are TIMESTAMPTZ) → 422, not 500
+    naive = datetime.fromisoformat("2026-11-05T09:00:00")
+    with pytest.raises(ValidationError):
+        TripCreate(start_date=naive, end_date=_f("09:20"), distance_km=1.0)
+    with pytest.raises(ValidationError):
+        TripCreate(start_date=naive, end_date=datetime.fromisoformat("2026-11-05T09:20:00"), distance_km=1.0)
 
 
 # ── gap detection ───────────────────────────────────────────────────────────────────────────

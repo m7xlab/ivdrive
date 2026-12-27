@@ -159,6 +159,11 @@ class TripCreate(BaseModel):
 
     @model_validator(mode="after")
     def _coords_in_pairs(self) -> "TripCreate":
+        # Reject timezone-naive timestamps up front (422): the trip columns are TIMESTAMPTZ, so a
+        # naive value would otherwise 500 — a TypeError on the aware/naive comparison, or an asyncpg
+        # DataError in the overlap query. The web client always sends UTC ISO (…Z).
+        if self.start_date.tzinfo is None or self.end_date.tzinfo is None:
+            raise ValueError("start_date and end_date must include a timezone.")
         if (self.start_lat is None) != (self.start_lon is None):
             raise ValueError("start_lat and start_lon must be provided together.")
         if (self.end_lat is None) != (self.end_lon is None):
