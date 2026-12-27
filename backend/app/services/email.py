@@ -273,8 +273,9 @@ def _build_login_reminder_html(display_name: str | None, reminder_number: int) -
       {greeting}
     </p>
     <p style="margin:0 0 16px;font-size:15px;color:#c8c8d0;line-height:1.6;">
-      iVDrive has stopped collecting data for your vehicle because your
-      <strong style="color:#e0f7fa;">MyŠkoda login</strong> needs reconnecting.
+      iVDrive has stopped collecting your vehicle data because your
+      <strong style="color:#e0f7fa;">MyŠkoda login</strong> needs reconnecting. This affects
+      only MyŠkoda-login data collection; any separate Public&#8209;API key keeps working on its own.
     </p>
     <p style="margin:0 0 24px;font-size:15px;color:#888;line-height:1.6;">
       To start monitoring again, reconnect your MyŠkoda login under
@@ -330,8 +331,9 @@ def _build_login_reminder_plain(display_name: str | None, reminder_number: int) 
     return (
         f"iVDrive — Action Needed\n\n"
         f"{greeting}\n\n"
-        f"iVDrive has stopped collecting data for your vehicle because your "
-        f"MyŠkoda login needs reconnecting.\n\n"
+        f"iVDrive has stopped collecting your vehicle data because your "
+        f"MyŠkoda login needs reconnecting. This affects only MyŠkoda-login data "
+        f"collection; any separate Public-API key keeps working on its own.\n\n"
         f"{reconnect_line}"
         f"{settings_line}"
         f"After repeated reminders, an administrator may remove an inactive account.\n\n"

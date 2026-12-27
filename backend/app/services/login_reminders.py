@@ -18,7 +18,7 @@ from sqlalchemy import or_, select
 
 from app.models.user import User
 from app.services.email import send_login_reminder_email
-from app.services.login_status import dead_login_user_ids
+from app.services.login_status import dead_login_user_ids, public_api_active
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +62,10 @@ async def process_login_reminders(db) -> dict:
     reset = 0
 
     for user in users:
-        is_dead = str(user.id) in dead_ids
+        # A dead MyŠkoda login that is STILL collecting via the Public-API key is not "stopped":
+        # don't remind or escalate it. It falls through to the reset branch so any prior reminder
+        # state is cleared while the Public-API path keeps working (#246).
+        is_dead = str(user.id) in dead_ids and not public_api_active(user)
 
         if is_dead:
             # Already flagged for admin removal → stop reminding; wait for the admin.
@@ -98,7 +101,8 @@ async def process_login_reminders(db) -> dict:
                 # a single crash between this send and this commit.
                 await db.commit()
         else:
-            # Login recovered → reset the escalation, but KEEP login_reminder_last_at as the
+            # Login recovered, or still dead but collecting via the Public-API path → reset the
+            # escalation, but KEEP login_reminder_last_at as the
             # cadence watermark, so a login that flaps dead→ok→dead can't be re-reminded before the
             # 14-day interval elapses.
             if user.login_reminder_count > 0 or user.login_removal_flagged:

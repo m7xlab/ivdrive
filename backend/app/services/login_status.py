@@ -29,3 +29,16 @@ async def dead_login_user_ids(db) -> set[str]:
         if status_ in LOGIN_DEAD_STATUSES or bool(needs_reauth):
             dead.add(str(uid))
     return dead
+
+
+def public_api_active(user) -> bool:
+    """True when the user still collects via the official Public-API key path.
+
+    "Active" = a Public-API key is set and its last call did not error — the same signal the
+    admin Activeness column shows as API "ok" (`app.api.v1.admin._api_status`). Such a user is
+    **not** "stopped collecting data" even if their MyŠkoda login is dead, so the dead-login
+    reminder must not email them "collection stopped" nor escalate them toward removal (#246).
+    """
+    if not getattr(user, "skoda_public_api_key_encrypted", None):
+        return False
+    return not getattr(user, "skoda_public_last_error", None)
