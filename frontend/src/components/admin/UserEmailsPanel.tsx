@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Mail, Send, Loader2, AlertTriangle } from "lucide-react";
 
 import { api } from "@/lib/api";
@@ -40,16 +40,22 @@ export function UserEmailsPanel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Monotonic request id: a slower earlier fetch (e.g. 'custom' = all users) must never overwrite
+  // the audience of a template the admin has since switched to — otherwise "Select all" could strike
+  // users who don't match the selected rule.
+  const reqRef = useRef(0);
+
   const loadAudience = useCallback((key: string, defaultBody: string) => {
+    const req = ++reqRef.current;
     setLoadingAudience(true);
     setSelected(new Set());
     setResult(null);
     setError(null);
     setBody(defaultBody);
     api.adminAnnouncementAudience(key)
-      .then((a) => setAudience(a))
-      .catch(() => { setAudience([]); setError("Could not load recipients."); })
-      .finally(() => setLoadingAudience(false));
+      .then((a) => { if (req === reqRef.current) setAudience(a); })
+      .catch(() => { if (req === reqRef.current) { setAudience([]); setError("Could not load recipients."); } })
+      .finally(() => { if (req === reqRef.current) setLoadingAudience(false); });
   }, []);
 
   useEffect(() => {
@@ -85,7 +91,11 @@ export function UserEmailsPanel() {
       setSelected(new Set());
       // Refresh strike/flag state WITHOUT resetting the result banner or the admin's typed body
       // (loadAudience would setResult(null)/setBody(default) in the same batch and hide the result).
-      api.adminAnnouncementAudience(template.key).then((a) => setAudience(a)).catch(() => {});
+      // Guarded by the same request id so a template switch mid-send can't apply a stale refresh.
+      const req = ++reqRef.current;
+      api.adminAnnouncementAudience(template.key)
+        .then((a) => { if (req === reqRef.current) setAudience(a); })
+        .catch(() => {});
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not send.");
     } finally {

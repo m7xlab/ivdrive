@@ -78,6 +78,26 @@ describe("UserEmailsPanel (#admin-user-emails)", () => {
     expect(host.querySelector('[data-testid="send-result"]')?.textContent).toMatch(/Sent\s*1/);
   });
 
+  it("ignores a stale audience response from a template the admin switched away from", async () => {
+    const resolvers: Array<(v: unknown) => void> = [];
+    audience.mockImplementation(() => new Promise((res) => resolvers.push(res)));
+    act(() => root.render(<UserEmailsPanel />));
+    await flush();                                   // credentials load in flight (resolvers[0])
+    act(() => button("A message from iVDrive").click());
+    await flush();                                   // custom load in flight (resolvers[1])
+
+    const CUSTOM = [{ id: "c1", email: "custom@example.com", display_name: null, kind: "user", strikes: 0, flagged: false }];
+    const CRED = [{ id: "x1", email: "cred@example.com", display_name: null, kind: "user", strikes: 1, flagged: false }];
+    // the current (custom) request resolves first, then the superseded (credentials) one resolves late
+    await act(async () => { resolvers[1](CUSTOM); await Promise.resolve(); });
+    await act(async () => { resolvers[0](CRED); await Promise.resolve(); });
+    await flush();
+
+    const text = host.textContent || "";
+    expect(text).toContain("custom@example.com");    // current template's audience wins
+    expect(text).not.toContain("cred@example.com");  // stale response discarded
+  });
+
   it("refuses to send the custom template with an empty body", async () => {
     audience.mockResolvedValue([AUDIENCE[0]]);
     act(() => root.render(<UserEmailsPanel />));
