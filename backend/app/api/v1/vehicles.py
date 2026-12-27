@@ -4,7 +4,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import case, func, select, text
+from sqlalchemy import case, func, or_, select, text
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -50,7 +50,9 @@ from app.schemas.telemetry import (
     RangeHistoryItem,
     StateBandItem,
     StatisticsPeriod,
+    TripCreate,
     TripEdit,
+    TripGap,
     TripItem,
     TripAnalyticsItem,
     TripElevationStats,
@@ -1182,6 +1184,135 @@ async def delete_trip(
     await db.delete(trip)
     await db.commit()
     await invalidate_vehicle_cache(str(trip.user_vehicle_id))
+
+
+def _haversine_km(a_lat: float, a_lon: float, b_lat: float, b_lon: float) -> float:
+    """Great-circle distance in km between two WGS84 points, for telling whether two trip
+    endpoints are the same place or the car moved between them (#298)."""
+    import math
+
+    r = 6371.0088
+    p1, p2 = math.radians(a_lat), math.radians(b_lat)
+    dphi = math.radians(b_lat - a_lat)
+    dlmb = math.radians(b_lon - a_lon)
+    h = math.sin(dphi / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dlmb / 2) ** 2
+    return 2 * r * math.asin(min(1.0, math.sqrt(h)))
+
+
+@router.post("/{vehicle_id}/trips", response_model=TripItem, status_code=status.HTTP_201_CREATED)
+async def create_trip(
+    vehicle_id: uuid.UUID,
+    body: TripCreate,
+    user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Create a user-entered trip to fill a gap between two recorded trips (#298).
+
+    The trip is stored with **no** position samples, so it draws as a dashed/direct line and never
+    becomes a recorded route. It is marked ``data_quality="inferred"`` and ``manually_edited`` so
+    automatic syncs and repair tools leave it alone. The request is rejected (409) if it would
+    overlap an existing trip's time span."""
+    vehicle = await _get_user_vehicle(vehicle_id, user, db)
+    if body.end_date < body.start_date:
+        raise HTTPException(status_code=422, detail="The trip cannot end before it starts.")
+    if body.end_date == body.start_date:
+        raise HTTPException(status_code=422, detail="The trip needs a start and end a moment apart.")
+    if (body.end_date - body.start_date) > timedelta(hours=48):
+        raise HTTPException(status_code=422, detail="A trip cannot last more than 48 hours.")
+    # No two trips may occupy the same time span. An in-progress trip (no end) is treated as ongoing.
+    overlap = (await db.execute(
+        select(Trip.id).where(
+            Trip.user_vehicle_id == vehicle.id,
+            Trip.start_date < body.end_date,
+            or_(Trip.end_date.is_(None), Trip.end_date > body.start_date),
+        )
+    )).first()
+    if overlap:
+        raise HTTPException(status_code=409, detail="This time range overlaps an existing trip.")
+    trip = Trip(
+        user_vehicle_id=vehicle.id,
+        start_date=body.start_date,
+        end_date=body.end_date,
+        start_lat=body.start_lat,
+        start_lon=body.start_lon,
+        end_lat=body.end_lat,
+        end_lon=body.end_lon,
+        distance_km=body.distance_km,
+        kwh_consumed=body.kwh_consumed,
+        data_quality="inferred",
+        manually_edited=True,
+        edit_history=[{"at": datetime.now(UTC).isoformat(), "changes": {"created": "inferred gap fill"}}],
+    )
+    db.add(trip)
+    await db.commit()
+    await db.refresh(trip)
+    await invalidate_vehicle_cache(str(vehicle.id))
+    return trip
+
+
+@router.get("/{vehicle_id}/trips/gaps", response_model=list[TripGap])
+async def get_trip_gaps(
+    vehicle_id: uuid.UUID,
+    from_date: datetime | None = Query(default=None),
+    to_date: datetime | None = Query(default=None),
+    user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Gaps between consecutive recorded trips that a single trip could fill (#298).
+
+    A gap is reported between two adjacent trips when the car clearly moved between them — the
+    odometer advanced across the gap, or the previous end and next start are different places —
+    there is time between them, and both endpoints are known so a suggestion can be placed on the
+    map. The suggested distance is the odometer delta when both readings exist, otherwise left for
+    the user. Only closed trips with distance are considered. The suggestion is an estimate: two or
+    more missing trips cannot be told apart from the neighbours, so the user always confirms."""
+    vehicle = await _get_user_vehicle(vehicle_id, user, db)
+    stmt = (
+        select(Trip)
+        .where(
+            Trip.user_vehicle_id == vehicle.id,
+            Trip.distance_km > 0,
+            Trip.end_date.is_not(None),
+        )
+        .order_by(Trip.start_date.asc())
+    )
+    if from_date:
+        stmt = stmt.where(Trip.start_date >= from_date)
+    if to_date:
+        stmt = stmt.where(Trip.start_date <= to_date)
+    trips = (await db.execute(stmt)).scalars().all()
+
+    GAP_MIN_KM = 0.5    # odometer advance below this between trips is noise, not a missing trip
+    PLACE_EPS_KM = 0.1  # endpoints farther apart than this mean the car moved between the trips
+    gaps: list[TripGap] = []
+    for prev, nxt in zip(trips, trips[1:]):
+        # Need both endpoints to place a suggestion, and real time between the two trips.
+        if None in (prev.end_lat, prev.end_lon, nxt.start_lat, nxt.start_lon):
+            continue
+        if nxt.start_date <= prev.end_date:
+            continue
+        odo_delta = None
+        if prev.end_odometer is not None and nxt.start_odometer is not None:
+            odo_delta = float(nxt.start_odometer) - float(prev.end_odometer)
+        moved_place = _haversine_km(
+            prev.end_lat, prev.end_lon, nxt.start_lat, nxt.start_lon
+        ) >= PLACE_EPS_KM
+        moved_odo = odo_delta is not None and odo_delta >= GAP_MIN_KM
+        if not (moved_place or moved_odo):
+            continue
+        gaps.append(TripGap(
+            prev_trip_id=prev.id,
+            next_trip_id=nxt.id,
+            start_date=prev.end_date,
+            end_date=nxt.start_date,
+            start_lat=prev.end_lat,
+            start_lon=prev.end_lon,
+            end_lat=nxt.start_lat,
+            end_lon=nxt.start_lon,
+            distance_km=round(odo_delta, 1) if moved_odo else None,
+            distance_from_odometer=moved_odo,
+        ))
+    return gaps
 
 
 @router.get("/{vehicle_id}/trips-analytics", response_model=list[TripAnalyticsItem])

@@ -139,6 +139,51 @@ class TripEdit(BaseModel):
         return self
 
 
+class TripCreate(BaseModel):
+    """Create a user-entered trip to fill a gap between two recorded trips (#298).
+
+    The new trip carries **no** position samples, so it always renders as a dashed/direct line —
+    filling a gap never fabricates a recorded road route. ``data_quality`` is forced to
+    ``"inferred"`` and ``manually_edited`` to True by the endpoint, so syncs leave it alone."""
+    start_date: datetime
+    end_date: datetime
+    distance_km: float = Field(ge=0, le=5000)
+    kwh_consumed: float | None = Field(default=None, ge=0, le=1000)
+    start_lat: float | None = Field(default=None, ge=-90, le=90)
+    start_lon: float | None = Field(default=None, ge=-180, le=180)
+    end_lat: float | None = Field(default=None, ge=-90, le=90)
+    end_lon: float | None = Field(default=None, ge=-180, le=180)
+
+    @model_validator(mode="after")
+    def _coords_in_pairs(self) -> "TripCreate":
+        if (self.start_lat is None) != (self.start_lon is None):
+            raise ValueError("start_lat and start_lon must be provided together.")
+        if (self.end_lat is None) != (self.end_lon is None):
+            raise ValueError("end_lat and end_lon must be provided together.")
+        return self
+
+
+class TripGap(BaseModel):
+    """A gap between two consecutive recorded trips that a single trip could fill (#298).
+
+    The suggestion is derived from the neighbours: it starts where the previous trip ended and
+    ends where the next trip began. ``distance_km`` is the odometer delta across the gap when both
+    readings exist (else None — the user supplies it). It is an **estimate** the user confirms or
+    edits; the app does not claim exactly one trip is missing (two or more cannot be told apart
+    from the neighbours alone)."""
+    prev_trip_id: int
+    next_trip_id: int
+    start_date: datetime
+    end_date: datetime
+    start_lat: float | None = None
+    start_lon: float | None = None
+    end_lat: float | None = None
+    end_lon: float | None = None
+    distance_km: float | None = None
+    # True when distance_km came from an odometer delta (a known number) rather than being unknown.
+    distance_from_odometer: bool = False
+
+
 class TripAnalyticsItem(BaseModel):
     trip_id: int
     data_quality: str | None = None       # None = measured
