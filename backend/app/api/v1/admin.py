@@ -1,8 +1,9 @@
+import asyncio
 import secrets
 import uuid
-from datetime import datetime
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import delete, select, func
+from datetime import UTC, datetime
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import delete, or_, select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
@@ -10,17 +11,31 @@ from app.models.announcement import Announcement
 from app.models.invite import InviteRequest
 from app.models.user import User
 from app.models.vehicle import UserVehicle, ConnectorSession
-from app.services.login_status import LOGIN_DEAD_STATUSES
+from app.services.login_status import LOGIN_DEAD_STATUSES, dead_login_user_ids, public_api_active
 from app.models.telemetry import Trip, ChargingSession
 from app.api.v1.dependencies import get_current_superuser
-from app.schemas.announcement import AnnouncementCreate, AnnouncementResponse
+from app.schemas.announcement import (
+    AnnouncementCreate,
+    AnnouncementResponse,
+    AnnouncementAudienceItem,
+    AnnouncementTemplateInfo,
+    UserAnnouncementSend,
+    UserAnnouncementSendItem,
+    UserAnnouncementSendResult,
+)
 from app.schemas.invite import (
     InviteRequestResponse,
     InviteApprovalRequest,
     PromoteUserRequest
 )
 from app.config import settings
-from app.services.email import send_invite_email
+from app.services.email import (
+    ANNOUNCEMENT_TEMPLATES,
+    MAX_ANNOUNCEMENT_STRIKES,
+    announcement_counts_strike,
+    send_invite_email,
+    send_user_announcement_email,
+)
 
 router = APIRouter()
 
@@ -441,3 +456,213 @@ async def admin_statistics(
         "connector_status": sorted(connector_status, key=lambda x: x["value"], reverse=True),
         "sync_error_rate": round(sync_error_rate, 1)
     }
+
+
+# ── User announcements (templated strike emails) ─────────────────────────────────────────────
+
+
+@router.get("/announcement-templates", response_model=list[AnnouncementTemplateInfo])
+async def list_announcement_templates(admin: User = Depends(get_current_superuser)):
+    """The sendable email templates for the admin User-emails panel."""
+    return [
+        AnnouncementTemplateInfo(
+            key=key,
+            subject=t["subject"],
+            heading=t["heading"],
+            default_body=t["default_body"],
+            cta_label=t["cta_label"],
+            counts_strike=t["counts_strike"],
+        )
+        for key, t in ANNOUNCEMENT_TEMPLATES.items()
+    ]
+
+
+async def _audience_credentials(db: AsyncSession) -> list[AnnouncementAudienceItem]:
+    """Users whose collection credentials need attention: a dead MyŠkoda login with no working
+    Public-API fallback, or a Public-API key that is set but erroring. A dead login that still
+    collects via a healthy key is left out (it is not actually broken)."""
+    dead = await dead_login_user_ids(db)
+    dead_uuids = [uuid.UUID(x) for x in dead]
+    users = (await db.execute(
+        select(User).where(
+            User.is_active.is_(True),
+            User.is_superuser.is_(False),
+            or_(
+                User.id.in_(dead_uuids) if dead_uuids else False,
+                User.skoda_public_last_error.is_not(None),
+            ),
+        )
+    )).scalars().all()
+    out: list[AnnouncementAudienceItem] = []
+    for u in users:
+        is_dead = str(u.id) in dead
+        broken_api = bool(u.skoda_public_last_error)
+        if (is_dead and not public_api_active(u)) or broken_api:
+            out.append(AnnouncementAudienceItem(
+                id=u.id, email=u.email, display_name=u.display_name, kind="user",
+                strikes=u.cred_strikes, flagged=u.login_removal_flagged,
+            ))
+    return out
+
+
+async def _audience_no_vehicle(db: AsyncSession) -> list[AnnouncementAudienceItem]:
+    """Active, non-admin users who signed in but never added a vehicle."""
+    counts = {str(uid): n for uid, n in (await db.execute(
+        select(UserVehicle.user_id, func.count(UserVehicle.id)).group_by(UserVehicle.user_id)
+    )).all()}
+    users = (await db.execute(select(User).where(User.is_active.is_(True)))).scalars().all()
+    return [
+        AnnouncementAudienceItem(
+            id=u.id, email=u.email, display_name=u.display_name, kind="user",
+            strikes=u.novehicle_strikes, flagged=u.login_removal_flagged,
+        )
+        for u in users
+        if not u.is_superuser and counts.get(str(u.id), 0) == 0
+    ]
+
+
+async def _audience_finalize(db: AsyncSession) -> list[AnnouncementAudienceItem]:
+    """Approved invites whose sign-up was never completed (status stays 'approved', not 'used')."""
+    invites = (await db.execute(
+        select(InviteRequest).where(InviteRequest.status == "approved")
+    )).scalars().all()
+    return [
+        AnnouncementAudienceItem(
+            id=i.id, email=i.email, display_name=None, kind="invite",
+            strikes=i.finalize_strikes, flagged=i.finalize_removal_flagged,
+        )
+        for i in invites
+    ]
+
+
+@router.get("/announcement-audience", response_model=list[AnnouncementAudienceItem])
+async def announcement_audience(
+    template: str = Query(..., description="credentials | no_vehicle | finalize_login | custom"),
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(get_current_superuser),
+):
+    """Recipients matching a template's rule. 'custom' lists every active, non-admin user."""
+    if template not in ANNOUNCEMENT_TEMPLATES:
+        raise HTTPException(status_code=422, detail="Unknown template")
+    if template == "credentials":
+        return await _audience_credentials(db)
+    if template == "no_vehicle":
+        return await _audience_no_vehicle(db)
+    if template == "finalize_login":
+        return await _audience_finalize(db)
+    users = (await db.execute(select(User).where(User.is_active.is_(True)))).scalars().all()
+    return [
+        AnnouncementAudienceItem(
+            id=u.id, email=u.email, display_name=u.display_name, kind="user",
+            strikes=0, flagged=u.login_removal_flagged,
+        )
+        for u in users if not u.is_superuser
+    ]
+
+
+@router.post("/user-announcements", response_model=UserAnnouncementSendResult)
+async def send_user_announcements(
+    body: UserAnnouncementSend,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(get_current_superuser),
+):
+    """Send a template to the selected recipients. A rule template advances that recipient's strike
+    on a successful send and flags them for one-click admin removal at 3 (never auto-deleted); the
+    custom template sends with no strike. SMTP blocking is offloaded; a failed send never advances
+    the strike. Commits per successful send for crash-safety."""
+    if body.template not in ANNOUNCEMENT_TEMPLATES:
+        raise HTTPException(status_code=422, detail="Unknown template")
+    if body.template == "custom" and not body.body_text.strip():
+        raise HTTPException(status_code=422, detail="The custom template needs a message.")
+    counts_strike = announcement_counts_strike(body.template)
+    # De-duplicate (preserving order): a repeated id must not email or strike a recipient twice.
+    recipient_ids = list(dict.fromkeys(body.recipient_ids))
+    # Per-send commit would expire the ORM rows loaded below and the next attribute access would
+    # trigger implicit async IO (MissingGreenlet). The request gets a fresh session, so scope it off.
+    sync = getattr(db, "sync_session", None)
+    if sync is not None:
+        sync.expire_on_commit = False
+
+    results: list[UserAnnouncementSendItem] = []
+    sent = failed = 0
+    now = datetime.now(UTC)
+
+    if body.template == "finalize_login":
+        # Re-check status here: an invite that completed sign-up (status 'used') after the admin
+        # loaded the audience must not be emailed "finish sign-up" nor struck.
+        rows = {i.id: i for i in (await db.execute(
+            select(InviteRequest).where(
+                InviteRequest.id.in_(recipient_ids),
+                InviteRequest.status == "approved",
+            )
+        )).scalars().all()}
+        for rid in recipient_ids:
+            inv = rows.get(rid)
+            if inv is None:
+                results.append(UserAnnouncementSendItem(recipient_id=rid, sent=False, error="not found"))
+                failed += 1
+                continue
+            strike_num = inv.finalize_strikes + 1 if counts_strike else None
+            ok = await asyncio.to_thread(
+                send_user_announcement_email, inv.email, None, body.template, body.body_text, strike_num
+            )
+            if ok and counts_strike:
+                inv.finalize_strikes += 1
+                inv.finalize_strike_last_at = now
+                if inv.finalize_strikes >= MAX_ANNOUNCEMENT_STRIKES:
+                    inv.finalize_removal_flagged = True
+                await db.commit()
+            if ok:
+                results.append(UserAnnouncementSendItem(
+                    recipient_id=rid, sent=True, strikes=inv.finalize_strikes, flagged=inv.finalize_removal_flagged))
+                sent += 1
+            else:
+                results.append(UserAnnouncementSendItem(
+                    recipient_id=rid, sent=False, strikes=inv.finalize_strikes,
+                    flagged=inv.finalize_removal_flagged, error="send failed"))
+                failed += 1
+        await db.commit()
+        return UserAnnouncementSendResult(sent=sent, failed=failed, results=results)
+
+    # credentials / no_vehicle / custom → users
+    field = {"credentials": "cred_strikes", "no_vehicle": "novehicle_strikes"}.get(body.template)
+    last_field = {"credentials": "cred_strike_last_at", "no_vehicle": "novehicle_strike_last_at"}.get(body.template)
+    # Re-apply the audience guard at send time (defense in depth): an account that was deactivated
+    # or promoted to superuser after the admin loaded the list — or a crafted id — must never be
+    # emailed or struck. A dropped id is reported as skipped, exactly like a missing one.
+    rows = {u.id: u for u in (await db.execute(
+        select(User).where(
+            User.id.in_(recipient_ids),
+            User.is_active.is_(True),
+            User.is_superuser.is_(False),
+        )
+    )).scalars().all()}
+    for rid in recipient_ids:
+        u = rows.get(rid)
+        if u is None:
+            results.append(UserAnnouncementSendItem(recipient_id=rid, sent=False, error="not found"))
+            failed += 1
+            continue
+        strike_num = (getattr(u, field) + 1) if (counts_strike and field) else None
+        ok = await asyncio.to_thread(
+            send_user_announcement_email, u.email, u.display_name, body.template, body.body_text, strike_num
+        )
+        if ok and counts_strike and field:
+            setattr(u, field, getattr(u, field) + 1)
+            setattr(u, last_field, now)
+            if getattr(u, field) >= MAX_ANNOUNCEMENT_STRIKES:
+                u.login_removal_flagged = True
+                u.removal_reason = body.template
+            await db.commit()
+        strikes_now = getattr(u, field) if field else 0
+        if ok:
+            results.append(UserAnnouncementSendItem(
+                recipient_id=rid, sent=True, strikes=strikes_now, flagged=u.login_removal_flagged))
+            sent += 1
+        else:
+            results.append(UserAnnouncementSendItem(
+                recipient_id=rid, sent=False, strikes=strikes_now,
+                flagged=u.login_removal_flagged, error="send failed"))
+            failed += 1
+    await db.commit()
+    return UserAnnouncementSendResult(sent=sent, failed=failed, results=results)

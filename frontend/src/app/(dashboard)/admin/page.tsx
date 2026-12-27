@@ -75,6 +75,7 @@ import { StatisticsDashboard } from "./statistics";
 import { AIAssistantPanel } from "@/components/admin/AIAssistantPanel";
 
 import { BatteryPassportPanel } from "@/components/admin/BatteryPassportPanel";
+import { UserEmailsPanel } from "@/components/admin/UserEmailsPanel";
 
 
 
@@ -148,7 +149,7 @@ interface Announcement {
 
 
 
-type Tab = "statistics" | "invites" | "users" | "announcements" | "ai" | "passport";
+type Tab = "statistics" | "invites" | "users" | "announcements" | "ai" | "passport" | "user-emails";
 
 
 
@@ -988,6 +989,7 @@ export default function AdminPage() {
             { id: "announcements" as Tab, label: "Announcements", icon: Bell, badge: activeAnnouncementsCount },
 
             ...(user.is_superuser ? [
+              { id: "user-emails" as Tab, label: "User emails", icon: Mail, badge: 0 },
               { id: "ai" as Tab, label: "AI Assistant", icon: Sparkles, badge: 0 },
               { id: "passport" as Tab, label: "Battery Passport", icon: BatteryCharging, badge: 0 },
             ] : []),
@@ -1091,6 +1093,10 @@ export default function AdminPage() {
           onRefresh={handleRefreshUserVehicles}
 
         />
+
+      ) : tab === "user-emails" ? (
+
+        <UserEmailsPanel />
 
       ) : tab === "ai" ? (
 

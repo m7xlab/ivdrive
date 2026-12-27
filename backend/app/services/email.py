@@ -381,6 +381,215 @@ def send_login_reminder_email(
         return False
 
 
+# ── Admin user announcements (templated strike emails) ──────────────────────────────────────────
+
+# The admin picks a template, the UI lists the matching audience, and each rule template carries a
+# strike: after MAX_ANNOUNCEMENT_STRIKES the recipient is flagged for one-click admin removal (never
+# auto-deleted). The "custom" template never counts a strike. Keys match the audience rules:
+#   credentials    -> users with a dead MyŠkoda login or no working Public-API key
+#   no_vehicle     -> users who signed in but never added a vehicle
+#   finalize_login -> approved invites whose sign-up was never completed (no user yet)
+#   custom         -> free-text to any recipient, no strike
+MAX_ANNOUNCEMENT_STRIKES = 3
+
+ANNOUNCEMENT_TEMPLATES: dict[str, dict] = {
+    "credentials": {
+        "subject": "Action needed: update your iVDrive connection",
+        "eyebrow": "Action Needed",
+        "heading": "Keep your iVDrive data flowing",
+        "default_body": (
+            "We noticed your iVDrive vehicle connection needs attention — your MyŠkoda login or "
+            "API credentials have to be updated before we can collect your data again."
+        ),
+        "cta_label": "Open Settings",
+        "cta_path": "/settings",
+        "counts_strike": True,
+    },
+    "no_vehicle": {
+        "subject": "Finish setting up iVDrive — add your vehicle",
+        "eyebrow": "Getting Started",
+        "heading": "Add your vehicle to begin",
+        "default_body": (
+            "Your iVDrive account is ready, but there's no vehicle on it yet. Add your car to start "
+            "tracking range, charging and trips."
+        ),
+        "cta_label": "Add a vehicle",
+        "cta_path": "/settings",
+        "counts_strike": True,
+    },
+    "finalize_login": {
+        "subject": "Your iVDrive invite is waiting — finish signing up",
+        "eyebrow": "Invitation",
+        "heading": "Finish creating your iVDrive account",
+        "default_body": (
+            "Your iVDrive access was approved, but your account sign-up was never completed. Finish "
+            "it to start monitoring your EV."
+        ),
+        "cta_label": "Complete sign-up",
+        "cta_path": "/login",
+        "counts_strike": True,
+    },
+    "custom": {
+        "subject": "A message from iVDrive",
+        "eyebrow": "Announcement",
+        "heading": "A message from iVDrive",
+        "default_body": "",
+        "cta_label": None,
+        "cta_path": None,
+        "counts_strike": False,
+    },
+}
+
+
+def announcement_counts_strike(template_key: str) -> bool:
+    """True when sending this template advances a strike (the three rule templates, not custom)."""
+    return bool(ANNOUNCEMENT_TEMPLATES.get(template_key, {}).get("counts_strike"))
+
+
+def _announcement_href(path: str | None) -> str | None:
+    base = settings.app_base_url
+    if not base or not path:
+        return None
+    return f"{base.rstrip('/')}{path}"
+
+
+def _body_paragraphs_html(body_text: str) -> str:
+    """Admin free text -> escaped HTML paragraphs. Blank lines split paragraphs; newlines break."""
+    blocks = [b.strip() for b in body_text.split("\n\n") if b.strip()]
+    out = []
+    for block in blocks:
+        safe = html.escape(block).replace("\n", "<br>")
+        out.append(
+            f'<p style="margin:0 0 16px;font-size:15px;color:#c8c8d0;line-height:1.6;">{safe}</p>'
+        )
+    return "\n".join(out)
+
+
+def _build_announcement_html(
+    template_key: str, display_name: str | None, body_text: str, strike: int | None
+) -> str:
+    tpl = ANNOUNCEMENT_TEMPLATES[template_key]
+    greeting = f"Hi {html.escape(display_name)}," if display_name else "Hi there,"
+    body_html = _body_paragraphs_html(body_text) or _body_paragraphs_html(tpl["default_body"])
+    href = _announcement_href(tpl["cta_path"])
+    cta_html = ""
+    if tpl["cta_label"] and href:
+        cta_html = f"""
+    <table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 auto;">
+    <tr><td style="border-radius:10px;background:linear-gradient(135deg,#00e676,#00bcd4);">
+      <a href="{href}" target="_blank" style="display:inline-block;padding:14px 40px;font-size:16px;font-weight:600;color:#0a0a0f;text-decoration:none;letter-spacing:0.3px;">
+        {html.escape(tpl['cta_label'])} &rarr;
+      </a>
+    </td></tr>
+    </table>"""
+    strike_html = ""
+    if strike is not None:
+        strike_html = f"""
+    <p style="margin:28px 0 0;font-size:13px;color:#555;line-height:1.5;text-align:center;">
+      This is reminder {strike} of {MAX_ANNOUNCEMENT_STRIKES}. After {MAX_ANNOUNCEMENT_STRIKES} unanswered reminders an
+      administrator may remove an inactive account from iVDrive.
+    </p>"""
+    return f"""\
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body style="margin:0;padding:0;background-color:#0a0a0f;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#0a0a0f;">
+<tr><td align="center" style="padding:40px 20px;">
+<table role="presentation" width="560" cellspacing="0" cellpadding="0" style="background-color:#141419;border-radius:16px;border:1px solid #1e1e2a;overflow:hidden;">
+  <tr><td style="padding:40px 40px 24px;text-align:center;">
+    <h1 style="margin:0;font-size:28px;font-weight:700;letter-spacing:-0.5px;">
+      <span style="background:linear-gradient(135deg,#00e676,#00bcd4);-webkit-background-clip:text;-webkit-text-fill-color:transparent;">iV</span><span style="color:#e0f7fa;">Drive</span>
+    </h1>
+    <p style="margin:8px 0 0;font-size:13px;color:#888;text-transform:uppercase;letter-spacing:2px;font-weight:600;">{html.escape(tpl['eyebrow'])}</p>
+  </td></tr>
+  <tr><td style="padding:0 40px;">
+    <div style="height:1px;background:linear-gradient(90deg,transparent,#1e1e2a,transparent);"></div>
+  </td></tr>
+  <tr><td style="padding:32px 40px;">
+    <p style="margin:0 0 8px;font-size:18px;font-weight:600;color:#e0f7fa;">{html.escape(tpl['heading'])}</p>
+    <p style="margin:0 0 16px;font-size:16px;color:#c8c8d0;line-height:1.6;">{greeting}</p>
+    {body_html}
+    {cta_html}
+    {strike_html}
+  </td></tr>
+  <tr><td style="padding:24px 40px;border-top:1px solid #1e1e2a;">
+    <p style="margin:0;font-size:12px;color:#444;text-align:center;">
+      &copy; iVDrive &mdash; Premium EV Monitoring
+    </p>
+  </td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>"""
+
+
+def _build_announcement_plain(
+    template_key: str, display_name: str | None, body_text: str, strike: int | None
+) -> str:
+    tpl = ANNOUNCEMENT_TEMPLATES[template_key]
+    greeting = f"Hi {display_name}," if display_name else "Hi there,"
+    body = (body_text.strip() or tpl["default_body"]).strip()
+    href = _announcement_href(tpl["cta_path"])
+    cta_line = f"\n\n{tpl['cta_label']}: {href}" if tpl["cta_label"] and href else ""
+    strike_line = ""
+    if strike is not None:
+        strike_line = (
+            f"\n\nThis is reminder {strike} of {MAX_ANNOUNCEMENT_STRIKES}. After "
+            f"{MAX_ANNOUNCEMENT_STRIKES} unanswered reminders an administrator may remove an "
+            f"inactive account from iVDrive."
+        )
+    return f"iVDrive — {tpl['eyebrow']}\n\n{greeting}\n\n{body}{cta_line}{strike_line}\n\n— iVDrive"
+
+
+def send_user_announcement_email(
+    to_email: str,
+    display_name: str | None,
+    template_key: str,
+    body_text: str = "",
+    strike: int | None = None,
+) -> bool:
+    """Send an admin-composed announcement email. Returns True on success, False on failure.
+
+    Returns **False** when SMTP is not configured (no email went out), so the caller must not
+    advance the recipient's strike or flag them for removal. ``strike`` is the reminder number to
+    show (None hides the strike footer, e.g. for the custom template).
+    """
+    tpl = ANNOUNCEMENT_TEMPLATES.get(template_key)
+    if tpl is None:
+        logger.warning("Unknown announcement template requested")
+        return False
+    if not all([settings.smtp_host, settings.smtp_user, settings.smtp_pass]):
+        logger.warning("SMTP not configured — user announcement not sent; strike not counted")
+        return False
+
+    msg = MIMEMultipart("alternative")
+    msg["Subject"] = tpl["subject"]
+    msg["From"] = settings.smtp_from or settings.smtp_user
+    msg["To"] = to_email
+    msg.attach(MIMEText(_build_announcement_plain(template_key, display_name, body_text, strike), "plain"))
+    msg.attach(MIMEText(_build_announcement_html(template_key, display_name, body_text, strike), "html"))
+
+    try:
+        with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=15) as server:
+            server.ehlo()
+            if settings.smtp_port != 25:
+                server.starttls()
+                server.ehlo()
+            server.login(settings.smtp_user, settings.smtp_pass)
+            server.sendmail(msg["From"], [to_email], msg.as_string())
+        logger.info("User announcement email sent (template %s)", template_key)
+        return True
+    except Exception as exc:
+        # Log only the exception class — the recipient address must never reach the logs.
+        logger.warning("Failed to send user announcement email: %s", type(exc).__name__)
+        return False
+
+
 def send_invite_email(to_email: str, invite_link: str, token: str | None = None) -> bool:
     """Send an invitation email. Returns True on success, False on failure.
 
