@@ -58,6 +58,8 @@ def _make_user(
     count=0,
     last_at=None,
     flagged=False,
+    public_api_key=None,
+    public_last_error=None,
 ):
     return SimpleNamespace(
         id=uid,
@@ -66,6 +68,8 @@ def _make_user(
         login_reminder_count=count,
         login_reminder_last_at=last_at,
         login_removal_flagged=flagged,
+        skoda_public_api_key_encrypted=public_api_key,
+        skoda_public_last_error=public_last_error,
     )
 
 
@@ -207,6 +211,47 @@ def test_recovered_user_without_state_is_noop(monkeypatch):
     summary, calls = _run([u], set(), monkeypatch, now=datetime(2026, 1, 1, tzinfo=UTC))
 
     assert summary == {"reminded": 0, "flagged": 0, "reset": 0}
+    assert calls == []
+
+
+def test_dead_login_but_public_api_active_is_not_reminded(monkeypatch):
+    # The #246 case: MyŠkoda login is dead, but the Public-API key is set and healthy,
+    # so data still flows. No "stopped collecting" email, counter unchanged, not flagged.
+    u = _make_user(public_api_key="enc-key", public_last_error=None)
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    summary, calls = _run([u], {u.id}, monkeypatch, now=now)
+
+    assert summary == {"reminded": 0, "flagged": 0, "reset": 0}
+    assert u.login_reminder_count == 0
+    assert u.login_reminder_last_at is None
+    assert u.login_removal_flagged is False
+    assert calls == []
+
+
+def test_dead_login_public_api_errored_is_still_reminded(monkeypatch):
+    # A Public-API key that is set but whose last call errored is NOT active collection, so a
+    # dead-login user with a broken key is genuinely stopped and must still be reminded.
+    u = _make_user(public_api_key="enc-key", public_last_error="401 Unauthorized")
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    summary, calls = _run([u], {u.id}, monkeypatch, now=now)
+
+    assert summary == {"reminded": 1, "flagged": 0, "reset": 0}
+    assert u.login_reminder_count == 1
+    assert calls == [("user@example.com", None, 1)]
+
+
+def test_flagged_user_that_starts_public_api_is_reset(monkeypatch):
+    # A user already escalated for removal who begins collecting via a healthy Public-API key is
+    # taken off the removal track (reset), while the cadence watermark is kept.
+    last = datetime(2026, 1, 1, tzinfo=UTC)
+    u = _make_user(count=3, last_at=last, flagged=True, public_api_key="enc-key")
+    now = last + timedelta(days=5)
+    summary, calls = _run([u], {u.id}, monkeypatch, now=now)
+
+    assert summary == {"reminded": 0, "flagged": 0, "reset": 1}
+    assert u.login_reminder_count == 0
+    assert u.login_removal_flagged is False
+    assert u.login_reminder_last_at == last  # watermark kept
     assert calls == []
 
 
