@@ -176,6 +176,27 @@ async def test_credentials_audience_excludes_inactive_and_superusers(replay_sess
 
 
 @pytest.mark.asyncio
+async def test_send_skips_deactivated_or_superuser_recipients(replay_sessionmaker, monkeypatch):
+    # Defense in depth: even if a crafted/stale id reaches the send endpoint, a deactivated or
+    # superuser account is never emailed or struck.
+    sm = replay_sessionmaker
+    monkeypatch.setattr(admin, "send_user_announcement_email", lambda *a, **k: True)
+    deactivated = await _user(sm, "gone@example.com")
+    async with sm() as s:
+        row = await s.get(User, deactivated.id)
+        row.is_active = False
+        await s.commit()
+    boss = await _user(sm, "boss@example.com", superuser=True)
+    admin_user = await _user(sm, "adm10@example.com", superuser=True)
+    async with sm() as s:
+        res = await send_user_announcements(_send("credentials", [deactivated.id, boss.id]), s, admin_user)
+    assert res.sent == 0 and res.failed == 2
+    async with sm() as s:
+        assert (await s.get(User, deactivated.id)).cred_strikes == 0
+        assert (await s.get(User, boss.id)).cred_strikes == 0
+
+
+@pytest.mark.asyncio
 async def test_finalize_login_strikes_the_invite(replay_sessionmaker, monkeypatch):
     sm = replay_sessionmaker
     monkeypatch.setattr(admin, "send_user_announcement_email", lambda *a, **k: True)

@@ -627,8 +627,15 @@ async def send_user_announcements(
     # credentials / no_vehicle / custom → users
     field = {"credentials": "cred_strikes", "no_vehicle": "novehicle_strikes"}.get(body.template)
     last_field = {"credentials": "cred_strike_last_at", "no_vehicle": "novehicle_strike_last_at"}.get(body.template)
+    # Re-apply the audience guard at send time (defense in depth): an account that was deactivated
+    # or promoted to superuser after the admin loaded the list — or a crafted id — must never be
+    # emailed or struck. A dropped id is reported as skipped, exactly like a missing one.
     rows = {u.id: u for u in (await db.execute(
-        select(User).where(User.id.in_(recipient_ids))
+        select(User).where(
+            User.id.in_(recipient_ids),
+            User.is_active.is_(True),
+            User.is_superuser.is_(False),
+        )
     )).scalars().all()}
     for rid in recipient_ids:
         u = rows.get(rid)

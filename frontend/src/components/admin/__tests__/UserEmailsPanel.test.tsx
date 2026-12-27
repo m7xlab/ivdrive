@@ -98,6 +98,22 @@ describe("UserEmailsPanel (#admin-user-emails)", () => {
     expect(text).not.toContain("cred@example.com");  // stale response discarded
   });
 
+  it("locks the template picker while a send is in flight", async () => {
+    let resolveSend: (v: unknown) => void = () => {};
+    sendAnnouncements.mockImplementation(() => new Promise((r) => { resolveSend = r; }));
+    act(() => root.render(<UserEmailsPanel />));
+    await flush();
+    act(() => (host.querySelectorAll('input[type="checkbox"]')[0] as HTMLInputElement).click());
+    act(() => button("Send to").click());
+    await flush();
+    const tmplBtn = Array.from(host.querySelectorAll("button"))
+      .find((b) => b.textContent?.includes("message from iVDrive")) as HTMLButtonElement;
+    expect(tmplBtn.disabled).toBe(true);           // can't switch templates mid-send
+    await act(async () => { resolveSend({ sent: 1, failed: 0, results: [] }); await Promise.resolve(); });
+    await flush();
+    expect(tmplBtn.disabled).toBe(false);           // unlocked after the send settles
+  });
+
   it("refuses to send the custom template with an empty body", async () => {
     audience.mockResolvedValue([AUDIENCE[0]]);
     act(() => root.render(<UserEmailsPanel />));

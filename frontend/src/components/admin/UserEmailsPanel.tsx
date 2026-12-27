@@ -123,7 +123,9 @@ export function UserEmailsPanel() {
             key={t.key}
             type="button"
             onClick={() => setTemplateKey(t.key)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium border ${
+            // Locked during a send: switching mid-send would race the in-flight audience refresh.
+            disabled={sending}
+            className={`px-3 py-1.5 rounded-lg text-xs font-medium border disabled:opacity-50 ${
               t.key === templateKey
                 ? "border-iv-cyan/50 bg-iv-cyan/10 text-iv-cyan"
                 : "border-iv-border/60 text-iv-muted hover:text-iv-text"
