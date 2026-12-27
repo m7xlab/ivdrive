@@ -10,7 +10,7 @@ import { resolveSessionAddresses, settledPlaceLabel, syncFailedSet } from "@/lib
 
 import { format, parseISO, getYear, getMonth } from "date-fns";
 
-import { Car, Calendar, ChevronRight, Route, Clock, Gauge, ListOrdered, Hash, RotateCcw } from "lucide-react";
+import { Car, Calendar, ChevronRight, Route, Clock, Gauge, ListOrdered, Hash, RotateCcw, Plus } from "lucide-react";
 import { Panel, PanelEmpty, PanelLoading } from "@/components/ui/Panel";
 import { StatCard, StatGrid } from "@/components/ui/StatCard";
 
@@ -22,7 +22,8 @@ import { useTheme } from "next-themes";
 import { TripElevationCard } from "./TripElevationCard";
 import { ActiveTripLayer, BackgroundRouteLayer, DIRECT_DASH, PlacesLayer, TripLayer } from "./TripMapLayers";
 import { aggregatePlaces, tripMapMode, type TripPlace } from "@/lib/tripPlaces";
-import { TripDeleteDialog, TripEditDialog, TripQualityBadge, type EditableTrip } from "./TripEditDialogs";
+import { TripCreateDialog, TripDeleteDialog, TripEditDialog, TripQualityBadge, type EditableTrip } from "./TripEditDialogs";
+import type { TripGap } from "@/lib/api/statistics";
 import { getCartoTileUrl } from "@/lib/map-utils";
 
 import "leaflet/dist/leaflet.css";
@@ -181,6 +182,11 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
   const [deleting, setDeleting] = useState<EditableTrip | null>(null);
 
+  // Gaps between recorded trips a single trip could fill, and the one being filled (#298).
+  const [gaps, setGaps] = useState<TripGap[]>([]);
+
+  const [filling, setFilling] = useState<TripGap | null>(null);
+
   const [activeTripId, setActiveTripId] = useState<number | null>(null);
 
   /**
@@ -264,6 +270,16 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
         const list = await api.getTripsAnalytics(vehicleId, limit, fromStr, toStr);
 
         setAllTrips(list ?? []);
+
+        // Gap suggestions are best-effort and fully isolated: neither a rejected request nor a
+        // missing method may ever bubble into the trips try/catch and blank the list.
+        try {
+          Promise.resolve(api.getTripGaps?.(vehicleId, fromStr, toStr))
+            .then((g) => setGaps(g ?? []))
+            .catch(() => setGaps([]));
+        } catch {
+          setGaps([]);
+        }
 
         
 
@@ -647,6 +663,7 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
                     key={trip.trip_id}
                     geometry={geometry}
                     dimmed={selectedId != null}
+                    inferred={trip.data_quality === "inferred"}
                     onSelect={() => setActiveTripId(trip.trip_id)}
                   />
                 );
@@ -672,6 +689,12 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
                 <svg width="22" height="6" aria-hidden="true"><line x1="0" y1="3" x2="22" y2="3" stroke="currentColor" strokeWidth="2" strokeDasharray={DIRECT_DASH} /></svg>
                 Direct line, not the road (no positions during the trip)
               </p>
+              {displayTrips.some((t) => t.data_quality === "inferred") && (
+                <p className="flex items-center gap-1.5" data-testid="trip-map-inferred-legend">
+                  <svg width="22" height="6" aria-hidden="true"><line x1="0" y1="3" x2="22" y2="3" stroke="#f59e0b" strokeWidth="2" strokeDasharray={DIRECT_DASH} /></svg>
+                  Inferred trip you added to fill a gap (estimated, not recorded)
+                </p>
+              )}
               {mapMode === "places" && (
                 <>
                   <p className="flex items-center gap-1.5">
@@ -724,6 +747,10 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
               {listTrips.map((trip) => {
 
                 const isActive = trip.trip_id === activeTripId;
+
+                // The list is newest-first, so a gap's later trip sits above its earlier one; show
+                // the fill affordance under the later trip, i.e. visually between the two (#298).
+                const belowGap = gaps.find((g) => g.next_trip_id === trip.trip_id);
 
                 return (
 
@@ -803,6 +830,19 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
 
                     )}
 
+                    {belowGap && (
+
+                      <button
+                        type="button"
+                        onClick={() => setFilling(belowGap)}
+                        className="w-full flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-amber-500/40 bg-amber-500/5 px-3 py-1.5 text-[11px] font-medium text-amber-500 hover:bg-amber-500/10"
+                      >
+                        <Plus size={12} /> Fill missing trip
+                        {belowGap.distance_from_odometer && belowGap.distance_km != null ? ` · ~${belowGap.distance_km} km` : ""}
+                      </button>
+
+                    )}
+
                   </>
 
                 );
@@ -848,6 +888,12 @@ export function TripsDashboard({ vehicleId, dateRange, summarySubtitle }: TripsD
       {deleting && (
 
         <TripDeleteDialog vehicleId={vehicleId} trip={deleting} onClose={() => setDeleting(null)} onDone={() => { setDeleting(null); setExpandedTripId(null); setActiveTripId(null); setReloadKey(k => k + 1); }} />
+
+      )}
+
+      {filling && (
+
+        <TripCreateDialog vehicleId={vehicleId} gap={filling} onClose={() => setFilling(null)} onDone={() => { setFilling(null); setReloadKey(k => k + 1); }} />
 
       )}
 

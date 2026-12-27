@@ -19,6 +19,7 @@ const leafletMap = {
 vi.mock("@/lib/api", () => ({
   api: {
     getTripsAnalytics: (...a: unknown[]) => getTripsAnalytics(...a),
+    getTripGaps: async () => [],
     getPositions: (...a: unknown[]) => getPositions(...a),
     coordKey: (lat: number, lon: number) => `${lat},${lon}`,
     peekReverseGeocode: () => "Somewhere",

@@ -2,6 +2,21 @@ import { apiFetch } from "./core";
 import type { TimeBudget } from "@/lib/time-budget";
 import type { UserProvider } from "@/lib/providerNames";
 
+/** A gap between two recorded trips a single trip could fill (#298). Endpoints come from the
+ *  neighbours; distance_km is the odometer delta when known, else null for the user to supply. */
+export interface TripGap {
+  prev_trip_id: number;
+  next_trip_id: number;
+  start_date: string;
+  end_date: string;
+  start_lat: number | null;
+  start_lon: number | null;
+  end_lat: number | null;
+  end_lon: number | null;
+  distance_km: number | null;
+  distance_from_odometer: boolean;
+}
+
 export const statisticsApi = {
   async getBatteryHistory(id: string, limit = 10000, fromDate?: string, toDate?: string, signal?: AbortSignal) {
     const params = new URLSearchParams({ limit: String(limit) });
@@ -103,6 +118,38 @@ export const statisticsApi = {
 
   async deleteTrip(vehicleId: string, tripId: number) {
     await apiFetch(`/api/v1/vehicles/${vehicleId}/trips/${tripId}`, { method: "DELETE" });
+  },
+
+  // Create a user-entered trip to fill a gap between two recorded trips (#298). The backend stores
+  // it with no position samples, so it stays a dashed/direct line and never becomes a route.
+  async createTrip(
+    vehicleId: string,
+    body: {
+      start_date: string;
+      end_date: string;
+      distance_km: number;
+      kwh_consumed?: number;
+      start_lat?: number;
+      start_lon?: number;
+      end_lat?: number;
+      end_lon?: number;
+    },
+  ) {
+    const res = await apiFetch(`/api/v1/vehicles/${vehicleId}/trips`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    return res.json();
+  },
+
+  // Gaps between consecutive recorded trips a single trip could fill (#298).
+  async getTripGaps(vehicleId: string, fromDate?: string, toDate?: string): Promise<TripGap[]> {
+    const params = new URLSearchParams();
+    if (fromDate) params.set("from_date", fromDate);
+    if (toDate) params.set("to_date", toDate);
+    const q = params.toString();
+    const res = await apiFetch(`/api/v1/vehicles/${vehicleId}/trips/gaps${q ? `?${q}` : ""}`);
+    return res.json();
   },
 
   async getTripsAnalytics(id: string, limit = 1000, fromDate?: string, toDate?: string) {

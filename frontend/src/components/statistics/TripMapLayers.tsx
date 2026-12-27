@@ -9,6 +9,8 @@ import { geometryLine, type LatLng, type TripGeometry } from "@/lib/tripRoutes";
 
 export const TRIP_COLOR = "#475569";
 export const ACTIVE_COLOR = "#00f3ff";
+/** A manually-added gap-fill trip (#298): amber, so its dashed line reads as inferred, never recorded. */
+export const INFERRED_COLOR = "#f59e0b";
 /** Dashes for a direct start-to-end line: the direction of the trip, not the road taken. */
 export const DIRECT_DASH = "6 6";
 
@@ -43,27 +45,29 @@ function ends(g: TripGeometry): { start: LatLng | null; end: LatLng | null } {
  * One trip that is not selected. `dimmed` when another trip is: it steps back so the selected one
  * reads on top.
  */
-export function TripLayer({ geometry, dimmed, onSelect }: { geometry: TripGeometry; dimmed: boolean; onSelect: () => void }) {
+export function TripLayer({ geometry, dimmed, onSelect, inferred = false }: { geometry: TripGeometry; dimmed: boolean; onSelect: () => void; inferred?: boolean }) {
   const select = { click: onSelect };
   if (geometry.kind === "route") {
     return (
       <Polyline positions={geometry.path} pathOptions={{ color: TRIP_COLOR, weight: 2, opacity: dimmed ? 0.25 : 0.6 }} eventHandlers={select} />
     );
   }
+  // An inferred gap-fill trip is drawn amber so it never reads as a recorded direct line.
+  const color = inferred ? INFERRED_COLOR : TRIP_COLOR;
   const markerOpacity = dimmed ? 0.3 : 0.7;
   if (geometry.kind === "direct") {
     return (
       <Fragment>
         <Polyline
           positions={[geometry.start, geometry.end]}
-          pathOptions={{ color: TRIP_COLOR, weight: 2, opacity: dimmed ? 0.2 : 0.45, dashArray: DIRECT_DASH }}
+          pathOptions={{ color, weight: 2, opacity: dimmed ? 0.2 : (inferred ? 0.6 : 0.45), dashArray: DIRECT_DASH }}
           eventHandlers={select}
         />
-        <EndMarkers start={geometry.start} end={geometry.end} color={TRIP_COLOR} radius={3} opacity={markerOpacity} onClick={onSelect} />
+        <EndMarkers start={geometry.start} end={geometry.end} color={color} radius={3} opacity={markerOpacity} onClick={onSelect} />
       </Fragment>
     );
   }
-  return <EndMarkers start={geometry.start} end={geometry.end} color={TRIP_COLOR} radius={4} opacity={markerOpacity} onClick={onSelect} />;
+  return <EndMarkers start={geometry.start} end={geometry.end} color={color} radius={4} opacity={markerOpacity} onClick={onSelect} />;
 }
 
 /**
