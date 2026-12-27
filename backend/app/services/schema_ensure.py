@@ -39,6 +39,15 @@ _STATEMENTS = (
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS login_reminder_count INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS login_reminder_last_at TIMESTAMPTZ",
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS login_removal_flagged BOOLEAN NOT NULL DEFAULT FALSE",
+    # admin user announcements (migration f8b2d4a6c1e9): per-rule strike tracking + removal reason
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS removal_reason VARCHAR(40)",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS cred_strikes INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS cred_strike_last_at TIMESTAMPTZ",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS novehicle_strikes INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS novehicle_strike_last_at TIMESTAMPTZ",
+    "ALTER TABLE invite_requests ADD COLUMN IF NOT EXISTS finalize_strikes INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE invite_requests ADD COLUMN IF NOT EXISTS finalize_strike_last_at TIMESTAMPTZ",
+    "ALTER TABLE invite_requests ADD COLUMN IF NOT EXISTS finalize_removal_flagged BOOLEAN NOT NULL DEFAULT FALSE",
     # v1.3.15 (migration e7f9a1b3c5d7): a method with no result is stored as NULL, not 0 %
     "ALTER TABLE battery_health_analytics ALTER COLUMN soh_pct DROP NOT NULL",
     # #246: the refused-sign-in reason is 291 chars; VARCHAR(255) made the refusal path crash.
@@ -262,7 +271,14 @@ _PRESENT = text("""
           AND column_name IN ('tariff_eur_per_kwh', 'charging_loss_pct', 'is_charging_place')) AS gcol,
       (SELECT count(*) FROM information_schema.columns
         WHERE table_schema = current_schema() AND table_name = 'charging_sessions'
-          AND column_name IN ('geofence_id', 'place_manual')) AS cscol
+          AND column_name IN ('geofence_id', 'place_manual')) AS cscol,
+      (SELECT count(*) FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'users'
+          AND column_name IN ('removal_reason', 'cred_strikes', 'cred_strike_last_at',
+                               'novehicle_strikes', 'novehicle_strike_last_at')) AS acol,
+      (SELECT count(*) FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'invite_requests'
+          AND column_name IN ('finalize_strikes', 'finalize_strike_last_at', 'finalize_removal_flagged')) AS icol
 """)
 
 
@@ -296,6 +312,7 @@ async def ensure_trip_edit_schema(engine: AsyncEngine, attempts: int = 3) -> boo
             core_ok = (row.cols == 3 and row.tbl == 2 and row.ucol == 5 and row.soh_nullable == 1
                        and row.reason_text == 1                # refusal reason fits (#246)
                        and row.gcol == 3 and row.cscol == 2    # charging places (#188)
+                       and row.acol == 5 and row.icol == 3     # admin user-announcement strikes
                        and row.blcol == 4)                     # deleted_trips + battery_levels with its four columns (#247)
             tables_ok = row.mtbl == len(MIGRATION_ONLY_TABLE_NAMES) and row.dedup_idx == 1
             if core_ok and tables_ok:

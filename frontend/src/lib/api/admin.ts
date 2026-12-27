@@ -1,5 +1,35 @@
 import { apiFetch, clearApiCache } from "./core";
 
+// User-announcement (templated strike email) types (#admin-user-emails).
+export interface AnnouncementTemplateInfo {
+  key: "credentials" | "no_vehicle" | "finalize_login" | "custom";
+  subject: string;
+  heading: string;
+  default_body: string;
+  cta_label: string | null;
+  counts_strike: boolean;
+}
+export interface AnnouncementAudienceItem {
+  id: string;
+  email: string;
+  display_name: string | null;
+  kind: "user" | "invite";
+  strikes: number;
+  flagged: boolean;
+}
+export interface UserAnnouncementSendItem {
+  recipient_id: string;
+  sent: boolean;
+  strikes: number;
+  flagged: boolean;
+  error: string | null;
+}
+export interface UserAnnouncementSendResult {
+  sent: number;
+  failed: number;
+  results: UserAnnouncementSendItem[];
+}
+
 export const adminApi = {
   async adminListInvites() {
     const res = await apiFetch("/api/v1/admin/invites");
@@ -104,6 +134,27 @@ export const adminApi = {
 
   async adminDeleteAnnouncement(id: string) {
     await apiFetch(`/api/v1/admin/announcements/${id}`, { method: "DELETE" });
+  },
+
+  // ── User announcements (templated strike emails) ─────────────────────────────
+  async adminListAnnouncementTemplates(): Promise<AnnouncementTemplateInfo[]> {
+    const res = await apiFetch("/api/v1/admin/announcement-templates");
+    return res.json();
+  },
+  async adminAnnouncementAudience(template: string): Promise<AnnouncementAudienceItem[]> {
+    const res = await apiFetch(`/api/v1/admin/announcement-audience?template=${encodeURIComponent(template)}`);
+    return res.json();
+  },
+  async adminSendUserAnnouncements(payload: {
+    template: string;
+    recipient_ids: string[];
+    body_text: string;
+  }): Promise<UserAnnouncementSendResult> {
+    const res = await apiFetch("/api/v1/admin/user-announcements", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    return res.json();
   },
 
   // ── AI Assistant premium feature ─────────────────────────────────────────

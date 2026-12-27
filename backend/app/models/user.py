@@ -64,6 +64,16 @@ class User(TimestampMixin, Base):
     login_reminder_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     login_reminder_last_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     login_removal_flagged: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
+    # Why the user was flagged for removal (which admin-announcement rule reached 3 strikes, or the
+    # automatic dead-login sweep). Shown in the admin Users list so the one-click removal is informed.
+    removal_reason: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    # Admin-triggered announcement strikes (feat: user announcements). Separate per-rule counters so a
+    # manual nudge never collides with the automatic dead-login reminder above; 3 of either flags the
+    # user for one-click admin removal (never auto-deleted).
+    cred_strikes: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    cred_strike_last_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    novehicle_strikes: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    novehicle_strike_last_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     vehicles: Mapped[list["UserVehicle"]] = relationship(  # noqa: F821
         back_populates="user", cascade="all, delete-orphan", lazy="selectin"
