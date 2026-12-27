@@ -74,6 +74,8 @@ describe("UserEmailsPanel (#admin-user-emails)", () => {
       recipient_ids: ["u1"],
       body_text: "DEFAULT BODY",
     });
+    // the result banner must survive the post-send audience refresh (not be cleared in the batch)
+    expect(host.querySelector('[data-testid="send-result"]')?.textContent).toMatch(/Sent\s*1/);
   });
 
   it("refuses to send the custom template with an empty body", async () => {

@@ -484,10 +484,14 @@ async def _audience_credentials(db: AsyncSession) -> list[AnnouncementAudienceIt
     dead = await dead_login_user_ids(db)
     dead_uuids = [uuid.UUID(x) for x in dead]
     users = (await db.execute(
-        select(User).where(or_(
-            User.id.in_(dead_uuids) if dead_uuids else False,
-            User.skoda_public_last_error.is_not(None),
-        ))
+        select(User).where(
+            User.is_active.is_(True),
+            User.is_superuser.is_(False),
+            or_(
+                User.id.in_(dead_uuids) if dead_uuids else False,
+                User.skoda_public_last_error.is_not(None),
+            ),
+        )
     )).scalars().all()
     out: list[AnnouncementAudienceItem] = []
     for u in users:
@@ -571,6 +575,8 @@ async def send_user_announcements(
     if body.template == "custom" and not body.body_text.strip():
         raise HTTPException(status_code=422, detail="The custom template needs a message.")
     counts_strike = announcement_counts_strike(body.template)
+    # De-duplicate (preserving order): a repeated id must not email or strike a recipient twice.
+    recipient_ids = list(dict.fromkeys(body.recipient_ids))
     # Per-send commit would expire the ORM rows loaded below and the next attribute access would
     # trigger implicit async IO (MissingGreenlet). The request gets a fresh session, so scope it off.
     sync = getattr(db, "sync_session", None)
@@ -582,10 +588,15 @@ async def send_user_announcements(
     now = datetime.now(UTC)
 
     if body.template == "finalize_login":
+        # Re-check status here: an invite that completed sign-up (status 'used') after the admin
+        # loaded the audience must not be emailed "finish sign-up" nor struck.
         rows = {i.id: i for i in (await db.execute(
-            select(InviteRequest).where(InviteRequest.id.in_(body.recipient_ids))
+            select(InviteRequest).where(
+                InviteRequest.id.in_(recipient_ids),
+                InviteRequest.status == "approved",
+            )
         )).scalars().all()}
-        for rid in body.recipient_ids:
+        for rid in recipient_ids:
             inv = rows.get(rid)
             if inv is None:
                 results.append(UserAnnouncementSendItem(recipient_id=rid, sent=False, error="not found"))
@@ -617,9 +628,9 @@ async def send_user_announcements(
     field = {"credentials": "cred_strikes", "no_vehicle": "novehicle_strikes"}.get(body.template)
     last_field = {"credentials": "cred_strike_last_at", "no_vehicle": "novehicle_strike_last_at"}.get(body.template)
     rows = {u.id: u for u in (await db.execute(
-        select(User).where(User.id.in_(body.recipient_ids))
+        select(User).where(User.id.in_(recipient_ids))
     )).scalars().all()}
-    for rid in body.recipient_ids:
+    for rid in recipient_ids:
         u = rows.get(rid)
         if u is None:
             results.append(UserAnnouncementSendItem(recipient_id=rid, sent=False, error="not found"))

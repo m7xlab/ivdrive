@@ -130,6 +130,52 @@ async def test_failed_send_does_not_advance_strike(replay_sessionmaker, monkeypa
 
 
 @pytest.mark.asyncio
+async def test_duplicate_recipient_ids_strike_once(replay_sessionmaker, monkeypatch):
+    sm = replay_sessionmaker
+    calls = []
+    monkeypatch.setattr(admin, "send_user_announcement_email", lambda *a, **k: calls.append(a) or True)
+    u = await _user(sm, "dup@example.com")
+    admin_user = await _user(sm, "adm7@example.com", superuser=True)
+    async with sm() as s:
+        res = await send_user_announcements(_send("credentials", [u.id, u.id, u.id]), s, admin_user)
+    assert res.sent == 1 and len(calls) == 1              # one email despite three ids
+    async with sm() as s:
+        assert (await s.get(User, u.id)).cred_strikes == 1
+
+
+@pytest.mark.asyncio
+async def test_finalize_skips_an_invite_that_was_used(replay_sessionmaker, monkeypatch):
+    sm = replay_sessionmaker
+    monkeypatch.setattr(admin, "send_user_announcement_email", lambda *a, **k: True)
+    used = await _invite(sm, "signedup@example.com", "used")   # completed after audience load
+    admin_user = await _user(sm, "adm8@example.com", superuser=True)
+    async with sm() as s:
+        res = await send_user_announcements(_send("finalize_login", [used.id]), s, admin_user)
+    assert res.sent == 0 and res.failed == 1                   # not re-struck
+    async with sm() as s:
+        assert (await s.get(InviteRequest, used.id)).finalize_strikes == 0
+
+
+@pytest.mark.asyncio
+async def test_credentials_audience_excludes_inactive_and_superusers(replay_sessionmaker):
+    sm = replay_sessionmaker
+    # A deactivated user with a broken key, and a superuser with a broken key — neither may appear.
+    inactive = await _user(sm, "inactive@example.com", pub_key="k", pub_err="401")
+    async with sm() as s:
+        row = await s.get(User, inactive.id)
+        row.is_active = False
+        await s.commit()
+    await _user(sm, "superbroken@example.com", superuser=True, pub_key="k", pub_err="401")
+    ok = await _user(sm, "activebroken@example.com", pub_key="k", pub_err="401")
+    admin_user = await _user(sm, "adm9@example.com", superuser=True)
+    async with sm() as s:
+        emails = {i.email for i in await announcement_audience("credentials", s, admin_user)}
+    assert "activebroken@example.com" in emails
+    assert "inactive@example.com" not in emails
+    assert "superbroken@example.com" not in emails
+
+
+@pytest.mark.asyncio
 async def test_finalize_login_strikes_the_invite(replay_sessionmaker, monkeypatch):
     sm = replay_sessionmaker
     monkeypatch.setattr(admin, "send_user_announcement_email", lambda *a, **k: True)

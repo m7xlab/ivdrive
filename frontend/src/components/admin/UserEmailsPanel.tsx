@@ -82,8 +82,10 @@ export function UserEmailsPanel() {
         body_text: body,
       });
       setResult(res);
-      // Reflect new strike/flag state and clear the selection.
-      if (template) loadAudience(template.key, template.default_body);
+      setSelected(new Set());
+      // Refresh strike/flag state WITHOUT resetting the result banner or the admin's typed body
+      // (loadAudience would setResult(null)/setBody(default) in the same batch and hide the result).
+      api.adminAnnouncementAudience(template.key).then((a) => setAudience(a)).catch(() => {});
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not send.");
     } finally {
