@@ -105,6 +105,11 @@ function Shell({ title, onClose, children }: { title: string; onClose: () => voi
 // --- Edit ----------------------------------------------------------------------------------
 
 const toLocalInput = (iso: string) => format(parseISO(iso), "yyyy-MM-dd'T'HH:mm");
+/** A datetime-local value back to a UTC ISO string, or null when the input is empty/invalid. */
+const isoFromLocal = (local: string): string | null => {
+  const ms = new Date(local).getTime();
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+};
 
 export function TripEditDialog({
   vehicleId,
@@ -263,8 +268,13 @@ export function TripCreateDialog({
   onClose: () => void;
   onDone: () => void;
 }) {
-  const [start, setStart] = useState(toLocalInput(gap.start_date));
-  const [end, setEnd] = useState(toLocalInput(gap.end_date));
+  // datetime-local is minute-precision, so the gap boundaries (which carry seconds/micros) must be
+  // sent VERBATIM when the field is untouched — reformatting an untouched start to :00 would land it
+  // before prev.end_date and overlap the neighbour (409). Same pattern as the edit dialog.
+  const initialStart = toLocalInput(gap.start_date);
+  const initialEnd = toLocalInput(gap.end_date);
+  const [start, setStart] = useState(initialStart);
+  const [end, setEnd] = useState(initialEnd);
   const [km, setKm] = useState(gap.distance_km != null ? String(gap.distance_km) : "");
   const [kwh, setKwh] = useState("");
   const [startLat, setStartLat] = useState<number | null>(gap.start_lat);
@@ -280,15 +290,16 @@ export function TripCreateDialog({
       setError("Enter the trip distance in km (greater than zero).");
       return;
     }
-    // Guard the dates before building the body: a cleared datetime-local is an Invalid Date, whose
-    // comparisons are all false and whose toISOString() would throw outside the try/catch below.
-    const startMs = new Date(start).getTime();
-    const endMs = new Date(end).getTime();
-    if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) {
+    // Keep the gap's exact boundary (full precision) while the field is untouched; only reparse the
+    // minute-precision input when the user actually changed it. A cleared input is an Invalid Date,
+    // whose comparisons are all false and whose toISOString() would throw outside the try/catch.
+    const startIso = start === initialStart ? gap.start_date : isoFromLocal(start);
+    const endIso = end === initialEnd ? gap.end_date : isoFromLocal(end);
+    if (startIso == null || endIso == null) {
       setError("Enter a start and end time.");
       return;
     }
-    if (endMs <= startMs) {
+    if (new Date(endIso).getTime() <= new Date(startIso).getTime()) {
       setError("The trip must end after it starts.");
       return;
     }
@@ -312,8 +323,8 @@ export function TripCreateDialog({
       end_lat?: number;
       end_lon?: number;
     } = {
-      start_date: new Date(startMs).toISOString(),
-      end_date: new Date(endMs).toISOString(),
+      start_date: startIso,
+      end_date: endIso,
       distance_km: distance,
     };
     if (energy !== undefined) body.kwh_consumed = energy;

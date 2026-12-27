@@ -32,8 +32,10 @@ let root: Root;
 const GAP: TripGap = {
   prev_trip_id: 10,
   next_trip_id: 11,
-  start_date: "2026-12-10T08:20:00Z",
-  end_date: "2026-12-10T09:00:00Z",
+  // Non-zero seconds + microseconds, as real telemetry boundaries carry: these must be sent
+  // verbatim when the field is untouched, not truncated to the minute (which would overlap -> 409).
+  start_date: "2026-12-10T08:20:37.412891Z",
+  end_date: "2026-12-10T09:00:11.5Z",
   start_lat: 47.55,
   start_lon: 19.05,
   end_lat: 47.6,
@@ -74,8 +76,9 @@ describe("TripCreateDialog (fill a gap, #298)", () => {
     const [vehicleId, body] = createTrip.mock.calls[0];
     expect(vehicleId).toBe("veh-1");
     expect(body.distance_km).toBe(4);
-    expect(new Date(body.start_date).toISOString()).toBe("2026-12-10T08:20:00.000Z");
-    expect(new Date(body.end_date).toISOString()).toBe("2026-12-10T09:00:00.000Z");
+    // untouched times are sent exactly as the gap reported them — full precision, no minute rounding
+    expect(body.start_date).toBe("2026-12-10T08:20:37.412891Z");
+    expect(body.end_date).toBe("2026-12-10T09:00:11.5Z");
     // endpoints come from the gap suggestion (prev end -> next start)
     expect([body.start_lat, body.start_lon, body.end_lat, body.end_lon]).toEqual([47.55, 19.05, 47.6, 19.1]);
     expect(onDone).toHaveBeenCalled();
