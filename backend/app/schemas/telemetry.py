@@ -147,8 +147,11 @@ class TripCreate(BaseModel):
     ``"inferred"`` and ``manually_edited`` to True by the endpoint, so syncs leave it alone."""
     start_date: datetime
     end_date: datetime
-    distance_km: float = Field(ge=0, le=5000)
-    kwh_consumed: float | None = Field(default=None, ge=0, le=1000)
+    # A gap fill is a trip the car actually drove, so distance must be positive. Energy, if given,
+    # must be positive too — unknown energy is omitted (NULL), never stored as 0 (a 0-kWh trip with
+    # distance would skew average-consumption stats toward zero).
+    distance_km: float = Field(gt=0, le=5000)
+    kwh_consumed: float | None = Field(default=None, gt=0, le=1000)
     start_lat: float | None = Field(default=None, ge=-90, le=90)
     start_lon: float | None = Field(default=None, ge=-180, le=180)
     end_lat: float | None = Field(default=None, ge=-90, le=90)

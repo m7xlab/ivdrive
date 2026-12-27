@@ -275,14 +275,32 @@ export function TripCreateDialog({
   const [error, setError] = useState<string | null>(null);
 
   const save = async () => {
-    const distance = Number(km);
-    if (km.trim() === "" || !Number.isFinite(distance) || distance < 0) {
-      setError("Enter the trip distance in km.");
+    const distance = Number(km.replace(",", "."));
+    if (km.trim() === "" || !Number.isFinite(distance) || distance <= 0) {
+      setError("Enter the trip distance in km (greater than zero).");
       return;
     }
-    if (new Date(end) <= new Date(start)) {
+    // Guard the dates before building the body: a cleared datetime-local is an Invalid Date, whose
+    // comparisons are all false and whose toISOString() would throw outside the try/catch below.
+    const startMs = new Date(start).getTime();
+    const endMs = new Date(end).getTime();
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) {
+      setError("Enter a start and end time.");
+      return;
+    }
+    if (endMs <= startMs) {
       setError("The trip must end after it starts.");
       return;
+    }
+    // Energy is optional, but a value that is typed must be a positive number — never silently
+    // dropped (e.g. a comma decimal), and never stored as 0 (unknown energy stays omitted/NULL).
+    let energy: number | undefined;
+    if (kwh.trim() !== "") {
+      energy = Number(kwh.replace(",", "."));
+      if (!Number.isFinite(energy) || energy <= 0) {
+        setError("Energy used must be a positive number, or leave it blank.");
+        return;
+      }
     }
     const body: {
       start_date: string;
@@ -294,11 +312,11 @@ export function TripCreateDialog({
       end_lat?: number;
       end_lon?: number;
     } = {
-      start_date: new Date(start).toISOString(),
-      end_date: new Date(end).toISOString(),
+      start_date: new Date(startMs).toISOString(),
+      end_date: new Date(endMs).toISOString(),
       distance_km: distance,
     };
-    if (kwh.trim() !== "" && Number.isFinite(Number(kwh))) body.kwh_consumed = Number(kwh);
+    if (energy !== undefined) body.kwh_consumed = energy;
     // Coordinates move as a pair; only send an end when both axes are set.
     if (startLat != null && startLon != null) { body.start_lat = startLat; body.start_lon = startLon; }
     if (endLat != null && endLon != null) { body.end_lat = endLat; body.end_lon = endLon; }

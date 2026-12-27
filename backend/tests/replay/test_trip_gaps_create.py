@@ -11,7 +11,7 @@ from pydantic import ValidationError
 from sqlalchemy import text
 
 from app.api.v1.vehicles import create_trip, get_trip_gaps
-from app.models.telemetry import Trip
+from app.models.telemetry import DeletedTrip, Trip
 from app.schemas.telemetry import TripCreate
 
 from .test_trip_edit import _add, _owner, _stranger
@@ -95,8 +95,14 @@ def test_tripcreate_validates_fields():
     for bad in (dict(start_lat=91), dict(end_lon=-181)):
         with pytest.raises(ValidationError):
             TripCreate(start_date=_f("09:00"), end_date=_f("09:20"), distance_km=1.0, **bad)
-    with pytest.raises(ValidationError):  # negative distance
-        TripCreate(start_date=_f("09:00"), end_date=_f("09:20"), distance_km=-1.0)
+    # distance must be positive — negative and zero are both rejected (a 0-km fill trip would be
+    # ignored by gap detection yet block its own re-suggestion on 409).
+    for bad_distance in (-1.0, 0.0):
+        with pytest.raises(ValidationError):
+            TripCreate(start_date=_f("09:00"), end_date=_f("09:20"), distance_km=bad_distance)
+    # energy, if given, must be positive — unknown energy is omitted, never stored as 0.
+    with pytest.raises(ValidationError):
+        TripCreate(start_date=_f("09:00"), end_date=_f("09:20"), distance_km=1.0, kwh_consumed=0.0)
     with pytest.raises(ValidationError):  # half a point (lat without lon)
         TripCreate(start_date=_f("09:00"), end_date=_f("09:20"), distance_km=1.0, start_lat=47.5)
 
@@ -131,6 +137,51 @@ async def test_no_gap_when_trips_are_contiguous_at_the_same_place(replay_session
     async with replay_sessionmaker() as s:
         gaps = await get_trip_gaps(vehicle_id, None, None, user, s)
     assert gaps == []
+
+
+def _overlaps_any(gap, trips: list[Trip]) -> bool:
+    """create_trip's overlap rule: a gap must be fillable (not overlap any existing trip)."""
+    return any(
+        t.start_date < gap.end_date and (t.end_date or t.start_date) > gap.start_date
+        for t in trips
+    )
+
+
+@pytest.mark.asyncio
+async def test_every_suggested_gap_is_fillable_even_around_a_zero_distance_trip(replay_sessionmaker, vehicle_id):
+    # A zero-distance (stationary) trip sits between two recorded trips. Gap detection must treat it
+    # as a boundary, not skip it and suggest a range that spans it — which create_trip would reject
+    # with 409 (the gap would be unfillable).
+    a = _trc(vehicle_id, "08:00", "08:20", 990, 1000, s_lat=47.50, s_lon=19.00, e_lat=47.55, e_lon=19.05)
+    stationary = _trc(vehicle_id, "08:30", "08:40", 1000, 1000, s_lat=47.58, s_lon=19.08, e_lat=47.58, e_lon=19.08)
+    b = _trc(vehicle_id, "09:00", "09:30", 1004, 1020, s_lat=47.60, s_lon=19.10, e_lat=47.65, e_lon=19.15)
+    for t in (a, stationary, b):
+        await _add(replay_sessionmaker, t)
+    user = await _owner(replay_sessionmaker, vehicle_id)
+    async with replay_sessionmaker() as s:
+        gaps = await get_trip_gaps(vehicle_id, None, None, user, s)
+    assert gaps, "a real gap exists around the stationary trip"
+    # none of the suggestions may overlap any existing trip (including the stationary one)
+    assert all(not _overlaps_any(g, [a, stationary, b]) for g in gaps)
+
+
+@pytest.mark.asyncio
+async def test_a_deleted_trip_span_is_not_resurfaced_as_a_gap(replay_sessionmaker, vehicle_id):
+    # Two recorded trips with the car having moved between them → normally one gap.
+    await _add(replay_sessionmaker, _trc(vehicle_id, "08:00", "08:20", 990, 1000,
+                                         s_lat=47.50, s_lon=19.00, e_lat=47.55, e_lon=19.05))
+    await _add(replay_sessionmaker, _trc(vehicle_id, "09:00", "09:30", 1004, 1020,
+                                         s_lat=47.60, s_lon=19.10, e_lat=47.65, e_lon=19.15))
+    user = await _owner(replay_sessionmaker, vehicle_id)
+    async with replay_sessionmaker() as s:
+        assert len(await get_trip_gaps(vehicle_id, None, None, user, s)) == 1
+    # The user deletes a trip covering that span (tombstone). It must not be nudged for recreation.
+    async with replay_sessionmaker() as s:
+        s.add(DeletedTrip(user_vehicle_id=vehicle_id, start_date=_f("08:25"), end_date=_f("08:55"),
+                          start_odometer=1000.0, end_odometer=1004.0))
+        await s.commit()
+    async with replay_sessionmaker() as s:
+        assert await get_trip_gaps(vehicle_id, None, None, user, s) == []
 
 
 @pytest.mark.asyncio

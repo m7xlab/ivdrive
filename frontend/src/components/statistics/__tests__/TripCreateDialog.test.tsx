@@ -91,4 +91,15 @@ describe("TripCreateDialog (fill a gap, #298)", () => {
     expect(createTrip).not.toHaveBeenCalled();
     expect(host.querySelector('[role="alert"]')?.textContent).toMatch(/distance/i);
   });
+
+  it("refuses a zero distance (a gap fill must have driven some distance)", async () => {
+    const gap = { ...GAP, distance_km: 0, distance_from_odometer: false };
+    act(() => {
+      root.render(<TripCreateDialog vehicleId="veh-1" gap={gap} onClose={() => {}} onDone={() => {}} />);
+    });
+    act(() => button("Add trip").click());
+    await flush();
+    expect(createTrip).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')?.textContent).toMatch(/distance/i);
+  });
 });

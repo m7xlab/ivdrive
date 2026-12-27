@@ -1264,14 +1264,19 @@ async def get_trip_gaps(
     odometer advanced across the gap, or the previous end and next start are different places —
     there is time between them, and both endpoints are known so a suggestion can be placed on the
     map. The suggested distance is the odometer delta when both readings exist, otherwise left for
-    the user. Only closed trips with distance are considered. The suggestion is an estimate: two or
-    more missing trips cannot be told apart from the neighbours, so the user always confirms."""
+    the user. The suggestion is an estimate: two or more missing trips cannot be told apart from the
+    neighbours, so the user always confirms.
+
+    Adjacency is over **all** closed trips (not only those with distance), the same set
+    ``create_trip`` checks for overlap — so a stationary/zero-distance row between two trips is a
+    boundary, never spanned by a suggestion the user then cannot save (409). A gap that falls inside
+    a deleted-trip span is dropped: a trip the user deleted on purpose is never resurfaced as a
+    "fill me" prompt (``delete_trip`` tombstones it so the sync leaves it alone too)."""
     vehicle = await _get_user_vehicle(vehicle_id, user, db)
     stmt = (
         select(Trip)
         .where(
             Trip.user_vehicle_id == vehicle.id,
-            Trip.distance_km > 0,
             Trip.end_date.is_not(None),
         )
         .order_by(Trip.start_date.asc())
@@ -1282,6 +1287,18 @@ async def get_trip_gaps(
         stmt = stmt.where(Trip.start_date <= to_date)
     trips = (await db.execute(stmt)).scalars().all()
 
+    # Deleted-trip spans: a gap overlapping one is a trip the user removed on purpose — don't nudge
+    # recreating it. A tombstone with no end_date is treated as the instant at its start.
+    tombstones = (await db.execute(
+        select(DeletedTrip.start_date, DeletedTrip.end_date).where(DeletedTrip.user_vehicle_id == vehicle.id)
+    )).all()
+
+    def _in_deleted_span(gap_start: datetime, gap_end: datetime) -> bool:
+        return any(
+            ts.start_date < gap_end and (ts.end_date or ts.start_date) > gap_start
+            for ts in tombstones
+        )
+
     GAP_MIN_KM = 0.5    # odometer advance below this between trips is noise, not a missing trip
     PLACE_EPS_KM = 0.1  # endpoints farther apart than this mean the car moved between the trips
     gaps: list[TripGap] = []
@@ -1290,6 +1307,8 @@ async def get_trip_gaps(
         if None in (prev.end_lat, prev.end_lon, nxt.start_lat, nxt.start_lon):
             continue
         if nxt.start_date <= prev.end_date:
+            continue
+        if _in_deleted_span(prev.end_date, nxt.start_date):
             continue
         odo_delta = None
         if prev.end_odometer is not None and nxt.start_odometer is not None:
