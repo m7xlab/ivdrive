@@ -25,7 +25,12 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install --upgrade pip pip-audit
-      - run: pip-audit --progress-spinner off --strict -r backend/requirements.lock --require-hashes --disable-pip
+      # CVE-2026-137940 (pillow): integer overflow in ImageMath DIV_I/MOD_I reached only by decoding
+      # a crafted TIFF and then running ImageMath divide/modulo. iVDrive never does either — the
+      # battery-passport report only uses Image.new + ImageDraw + a bundled font, never Image.open or
+      # ImageMath — so it is not reachable, and no fixed pillow (13.1.0) is published yet. Remove this
+      # ignore and bump pillow once 13.1.0 ships.
+      - run: pip-audit --progress-spinner off --strict -r backend/requirements.lock --require-hashes --disable-pip --ignore-vuln CVE-2026-137940
 
   npm-audit:
     name: npm audit — frontend (production dependencies)
