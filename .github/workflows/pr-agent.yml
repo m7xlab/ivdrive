@@ -1,7 +1,8 @@
 name: PR Agent
 
 # AI review of pull requests with PR-Agent (https://github.com/the-pr-agent/pr-agent).
-# Model: MiMo through its OpenAI-compatible endpoint (same setup as fast2.dev-platform).
+# Model: MiMo through its OpenAI-compatible endpoint, Gemini Carbon as the fallback when MiMo is
+# unavailable or its quota is exhausted (same setup as fast2.dev-platform).
 # Review rules live in .pr_agent.toml, which PR-Agent reads from the default branch, so the token
 # budget that must apply to the PR introducing a change is set here as well.
 
@@ -72,8 +73,10 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OPENAI.KEY: ${{ secrets.PR_AGENT_API_KEY }}
           OPENAI.API_BASE: "https://token-plan-ams.xiaomimimo.com/v1"
+          # Fallback provider: used automatically when the primary (MiMo) errors or is out of quota.
+          GOOGLE_AI_STUDIO.GEMINI_API_KEY: ${{ secrets.PR_AGENT_GEMINI_API_KEY }}
           config.model: "openai/mimo-v2.6-pro"
-          config.fallback_models: '["openai/mimo-v2.6-pro"]'
+          config.fallback_models: '["gemini/gemini-4-carbon"]'
           config.custom_model_max_tokens: "1000000"
           # PR-Agent clips the diff at config.max_model_tokens (default 32 000) whatever the model takes.
           config.max_model_tokens: "400000"
